@@ -295,5 +295,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // 14. POST /scene/render with more than 64 characters returns 400
+        let characters = vec!["{\"skin\":\"https://example.com/skin.png\"}"; 65].join(",");
+        let res = client
+            .post(format!("http://{addr}/scene/render"))
+            .header("Content-Type", "application/json")
+            .body(format!("{{\"characters\":[{characters}]}}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
     }
 }

@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::oneshot;
 
@@ -59,7 +60,13 @@ fn parse_post_query(
         .unwrap_or("");
     let trimmed = bytes.iter().find(|&&b| !b.is_ascii_whitespace());
     if content_type.contains("application/json") || trimmed == Some(&b'{') {
-        let body_q: RenderQuery = serde_json::from_slice(&bytes)
+        // Deserialize via an explicit `Deserializer` to keep serde_json's
+        // recursion limit (default 128), which rejects deeply nested input
+        // that could otherwise exhaust the stack.
+        let mut de = serde_json::Deserializer::from_slice(&bytes);
+        let body_q = RenderQuery::deserialize(&mut de)
+            .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
+        de.end()
             .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
         Ok(query.merge_with(body_q))
     } else {
@@ -257,6 +264,9 @@ async fn handle_render(
 type CharacterTextureResult = (usize, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
 type CharacterTextureTuple = (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
 
+/// Maximum number of characters allowed in a single scene render request.
+const MAX_SCENE_CHARACTERS: usize = 64;
+
 pub async fn render_scene_handler(
     State(state): State<Arc<AppState>>,
     Json(query): Json<SceneRenderQuery>,
@@ -267,6 +277,14 @@ pub async fn render_scene_handler(
         return Err(AppError::BadRequest(
             "Scene must contain at least one character in 'characters'".to_string(),
         ));
+    }
+
+    // Bound the allocation below and the number of spawned fetch tasks.
+    let num_characters = query.characters.len();
+    if num_characters > MAX_SCENE_CHARACTERS {
+        return Err(AppError::BadRequest(format!(
+            "Scene contains {num_characters} characters, maximum is {MAX_SCENE_CHARACTERS}"
+        )));
     }
 
     let mut join_set = tokio::task::JoinSet::new();
@@ -318,7 +336,7 @@ pub async fn render_scene_handler(
         fetched_results[idx] = Some((skin_bytes, cape_bytes, elytra_bytes));
     }
 
-    let mut scene_characters = Vec::with_capacity(query.characters.len());
+    let mut scene_characters = Vec::with_capacity(num_characters);
     for (char_q, textures_opt) in query.characters.clone().into_iter().zip(fetched_results) {
         let (skin_bytes, cape_bytes, elytra_bytes) = textures_opt.ok_or_else(|| {
             AppError::Internal("Missing texture results for character".to_string())

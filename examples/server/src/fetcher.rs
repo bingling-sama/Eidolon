@@ -143,13 +143,14 @@ impl TextureFetcher {
             AppError::FetchError(format!("Failed to parse Mojang profile JSON: {e}"))
         })?;
 
-        let uuid = info["id"]
+        let player_id = info["id"]
             .as_str()
+            .filter(|id| is_valid_player_id(id))
             .ok_or_else(|| AppError::NotFound(format!("Player {name} has no valid UUID")))?;
         let official_name = info["name"].as_str().unwrap_or(name).to_string();
 
         let session_url =
-            format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}");
+            format!("https://sessionserver.mojang.com/session/minecraft/profile/{player_id}");
         let session_resp =
             self.client.get(&session_url).send().await.map_err(|e| {
                 AppError::FetchError(format!("Mojang session API request failed: {e}"))
@@ -190,7 +191,8 @@ impl TextureFetcher {
         let session_info: serde_json::Value = serde_json::from_slice(&session_bytes)
             .map_err(|e| AppError::FetchError(format!("Failed to parse session JSON: {e}")))?;
 
-        let (skin_url, cape_url, is_slim) = extract_textures_from_profile(&session_info, uuid)?;
+        let (skin_url, cape_url, is_slim) =
+            extract_textures_from_profile(&session_info, player_id)?;
         Ok((skin_url, cape_url, official_name, is_slim))
     }
 
@@ -243,13 +245,16 @@ impl TextureFetcher {
             AppError::FetchError(format!("Failed to parse LittleSkin profile JSON: {e}"))
         })?;
 
-        let uuid = info["id"].as_str().ok_or_else(|| {
-            AppError::NotFound(format!("Player {name} does not exist in LittleSkin."))
-        })?;
+        let player_id = info["id"]
+            .as_str()
+            .filter(|id| is_valid_player_id(id))
+            .ok_or_else(|| {
+                AppError::NotFound(format!("Player {name} does not exist in LittleSkin."))
+            })?;
         let official_name = info["name"].as_str().unwrap_or(name).to_string();
 
         let session_url = format!(
-            "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/profile/{uuid}"
+            "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/profile/{player_id}"
         );
         let session_resp = self.client.get(&session_url).send().await.map_err(|e| {
             AppError::FetchError(format!("LittleSkin session API request failed: {e}"))
@@ -291,14 +296,15 @@ impl TextureFetcher {
                 AppError::FetchError(format!("Failed to parse LittleSkin session JSON: {e}"))
             })?;
 
-        let (skin_url, cape_url, is_slim) = extract_textures_from_profile(&session_info, uuid)?;
+        let (skin_url, cape_url, is_slim) =
+            extract_textures_from_profile(&session_info, player_id)?;
         Ok((skin_url, cape_url, official_name, is_slim))
     }
 }
 
 fn extract_textures_from_profile(
     session_info: &serde_json::Value,
-    uuid: &str,
+    player_id: &str,
 ) -> Result<(String, Option<String>, bool), AppError> {
     if let Some(properties) = session_info["properties"].as_array() {
         for prop in properties {
@@ -322,7 +328,7 @@ fn extract_textures_from_profile(
                         (skin_url.to_string(), is_slim)
                     } else {
                         // Fallback to official default Steve/Alex texture based on player UUID
-                        let is_slim = default_model_is_alex(uuid);
+                        let is_slim = default_model_is_alex(player_id);
                         let fallback_url = if is_slim {
                             "https://textures.minecraft.net/texture/88a95d732e79ced2b24b426e2e5055fa08f1b626d37fa10b93081e646fd1a46b".to_string()
                         } else {
@@ -342,7 +348,7 @@ fn extract_textures_from_profile(
     }
 
     // If profile has no properties or no textures property, fallback to default Steve/Alex based on UUID
-    let is_slim = default_model_is_alex(uuid);
+    let is_slim = default_model_is_alex(player_id);
     let fallback_url = if is_slim {
         "https://textures.minecraft.net/texture/88a95d732e79ced2b24b426e2e5055fa08f1b626d37fa10b93081e646fd1a46b".to_string()
     } else {
@@ -351,8 +357,16 @@ fn extract_textures_from_profile(
     Ok((fallback_url, None, is_slim))
 }
 
-pub fn default_model_is_alex(uuid: &str) -> bool {
-    let clean = uuid.replace('-', "");
+/// Validate a Minecraft player ID returned by a profile API: a 32-character
+/// hexadecimal UUID, optionally with dashes. Rejects anything else before the
+/// value is embedded into downstream request URLs.
+fn is_valid_player_id(id: &str) -> bool {
+    let clean = id.replace('-', "");
+    clean.len() == 32 && clean.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn default_model_is_alex(player_id: &str) -> bool {
+    let clean = player_id.replace('-', "");
     if clean.len() != 32 {
         return false;
     }
@@ -393,6 +407,19 @@ mod tests {
         assert_eq!(url_encode("Steve 1"), "Steve%201");
         assert_eq!(url_encode("Alex/Steve"), "Alex%2FSteve");
         assert_eq!(url_encode("冰"), "%E5%86%B0");
+    }
+
+    #[test]
+    fn test_is_valid_player_id() {
+        // 32 hex characters without dashes
+        assert!(is_valid_player_id("00000000000000000000000000000001"));
+        // Standard dashed UUID form
+        assert!(is_valid_player_id("069a79f4-44e9-4726-a5be-fca90e38aaf5"));
+        // Wrong length, non-hex, and junk are rejected
+        assert!(!is_valid_player_id("069a79f4"));
+        assert!(!is_valid_player_id("zzza79f4-44e9-4726-a5be-fca90e38aaf5"));
+        assert!(!is_valid_player_id(""));
+        assert!(!is_valid_player_id("../../etc/passwd"));
     }
 
     #[test]
