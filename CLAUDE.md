@@ -140,3 +140,7 @@ Default canonical labels: `needs-triage`, `needs-info`, `ready-for-agent`, `read
 ### Domain docs
 
 Single-context repo — one `CONTEXT.md` + `docs/adr/` at root. See `docs/agents/domain.md`.
+
+### Release
+
+Publishing a version follows the scripted flow (`pnpm release <version>`); never tag an existing commit and push it directly. See `docs/agents/release.md`.

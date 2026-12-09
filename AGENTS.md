@@ -23,3 +23,7 @@ mini-trellis does not create or drive tasks.
 
 Managed by mini-trellis. Edits outside this block are preserved.
 <!-- TRELLIS:END -->
+
+## Release process
+
+Follow `docs/agents/release.md` before tagging any version: run `pnpm release <version>` (bump versions, regenerate `CHANGELOG.md`, create the `chore(release)` commit and tag). Never tag an existing commit and push it directly — stale versions break crates.io/npm publishing.

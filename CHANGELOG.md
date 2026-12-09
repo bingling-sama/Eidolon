@@ -1,6 +1,73 @@
 # Changelog
 
 All notable changes to Eidolon will be documented in this file.
+## [0.0.5-alpha.4] - 2026-12-09
+
+### Bug Fixes
+
+- *(output)* Prevent test pixel overflow and resolve clippy warnings ([c85dc53](https://github.com/bingling-sama/eidolon/commit/c85dc53f24a296756c8fc6c8e106bc34a03b08ee))
+- *(wasm-example)* Preserve global visibility toggles ([f000090](https://github.com/bingling-sama/eidolon/commit/f000090b9cc9a65c486907f24f17a5123d3c46e2))
+- *(model)* Map cape bottom face UVs to vanilla atlas row 0 ([9b52f43](https://github.com/bingling-sama/eidolon/commit/9b52f4320ddf8cd126c3d85e9e9f22d5d2b86a99))
+
+### CI/CD
+
+- Install software graphics drivers without stale apt cache ([17f182a](https://github.com/bingling-sama/eidolon/commit/17f182ab58813e166939fa70cad6a15488416fc4))
+
+### Documentation
+
+- *(spec)* Define body visibility controls ([cb59c72](https://github.com/bingling-sama/eidolon/commit/cb59c72e2e058817c76fe6397de60eaeea7454e8))
+- Document body visibility controls ([9d25a98](https://github.com/bingling-sama/eidolon/commit/9d25a984aa3c61f406d2e21f84d0f8401de998c3))
+- *(pr)* Audit merge checklist evidence ([263b823](https://github.com/bingling-sama/eidolon/commit/263b82305e25d17455422ba4f2fba3874b54f0c4))
+- *(pr)* Record visibility acceptance evidence ([b2a07b2](https://github.com/bingling-sama/eidolon/commit/b2a07b218b06775df50309f3c4478f965e5f36d6))
+- *(pr)* Finalize acceptance evidence ([9e7f098](https://github.com/bingling-sama/eidolon/commit/9e7f0987cfc100128337000f9faeabc675e06cb3))
+- *(pr)* Correct final test count ([5fa4b0e](https://github.com/bingling-sama/eidolon/commit/5fa4b0ee9e8ab6e052aeae58d7750a6760786fd9))
+
+### Features
+
+- *(core)* Add body part visibility state ([b4b5b59](https://github.com/bingling-sama/eidolon/commit/b4b5b5915b2c22e76e6611f40e9a50b449f5d654))
+- *(cli)* Configure body visibility ([c0fe760](https://github.com/bingling-sama/eidolon/commit/c0fe760020d6f2044f4312c7715a7009fd02200b))
+- *(wasm)* Expose body visibility controls ([cd3cec6](https://github.com/bingling-sama/eidolon/commit/cd3cec602f1098ba8f845ae86a1a652a3f8be492))
+- *(example)* Demonstrate body visibility rendering ([e961092](https://github.com/bingling-sama/eidolon/commit/e961092f4823a00093a113646a09484a5df6d5d6))
+- *(server-example)* Expose body visibility options ([dd80669](https://github.com/bingling-sama/eidolon/commit/dd80669a262cc9cd10b10de5c5590aa129e394ba))
+- *(wasm-example)* Add body visibility controls ([0ed213c](https://github.com/bingling-sama/eidolon/commit/0ed213cb43dcd9106f5cd2f9dc5bc41e1634d8b7))
+
+### Miscellaneous Tasks
+
+- Adopt mini-trellis memory layer ([40e9bca](https://github.com/bingling-sama/eidolon/commit/40e9bcaefc3b59c031158bf4a82c3054b75b99a9))
+
+### Performance
+
+- *(output)* Optimize AVIF animation export with zero-copy RGBA slice borrowing ([916e9ac](https://github.com/bingling-sama/eidolon/commit/916e9ac6c850673392d7b2b60643ba0b6da96857))
+- *(output)* Clarify AVIF benchmark scope and add end-to-end comparison ([1468017](https://github.com/bingling-sama/eidolon/commit/1468017e1bb44f232f83cb6b9863227222d431cc))
+- *(benchmark)* Unify frame duration calculation in AVIF comparison benchmark ([dbed2d2](https://github.com/bingling-sama/eidolon/commit/dbed2d2eaa16b79d97ac1b82d560ee2c39c7d4df))
+- *(benchmark)* Add empirical heap allocation quantification for AVIF export ([d5b5d03](https://github.com/bingling-sama/eidolon/commit/d5b5d0388100cb9ef1b19a01904c7f35b3c7ac91))
+- *(benchmark)* Isolate allocation tracking to test suite and prevent concurrency race ([3660797](https://github.com/bingling-sama/eidolon/commit/3660797aa0e7687b8c9e255c9ef09fd03cbc1dea))
+- *(bench)* Extract shared legacy_raw_to_rgba_vec helper ([52eb5af](https://github.com/bingling-sama/eidolon/commit/52eb5af6763495a9f4e85b81a5aa90a80d37e452))
+
+### Refactor
+
+- *(output)* Share avif frame prep between production and test suite ([8911f23](https://github.com/bingling-sama/eidolon/commit/8911f2381632fa7aea0b79a551e406a98b55f63d))
+- *(output)* Privatize AVIF prep module and strengthen ISOBMFF & allocation tests ([24cefe5](https://github.com/bingling-sama/eidolon/commit/24cefe54ded9162739a97f0b11ad7e94bedf6f9c))
+- *(renderer)* Satisfy visibility loop lint ([c1e0d96](https://github.com/bingling-sama/eidolon/commit/c1e0d96d344e8a233b7129cea4a5ad03a3e02179))
+
+### Styling
+
+- Format tracking allocator and verify exact vector header memory overhead ([26a4c10](https://github.com/bingling-sama/eidolon/commit/26a4c1079c4b6a7bf3da48932c9f1cca363f7c6c))
+- Fix rustfmt trailing newline in memory_allocation test ([f80f610](https://github.com/bingling-sama/eidolon/commit/f80f610398a2a0e813d6ebd2fff54dd385e6a17c))
+
+### Testing
+
+- *(perf)* Fix type access and visibility in memory allocation verification ([5a334b0](https://github.com/bingling-sama/eidolon/commit/5a334b0308459c5e6fa22e6e54a1661976a299bc))
+- *(output)* Use valid AV1 dimension for end-to-end export correctness test ([31796e4](https://github.com/bingling-sama/eidolon/commit/31796e4c4e2a3f084b93ca406ea88a8488b6fed7))
+- *(core)* Verify hidden body rendering ([1c34767](https://github.com/bingling-sama/eidolon/commit/1c3476706515901f980b2ff8b935c2b0debee8c5))
+- *(wasm)* Cover body visibility bindings ([ac8b5bf](https://github.com/bingling-sama/eidolon/commit/ac8b5bf75d29bd3dc7e274a5d7773e7a70de82ca))
+- Expand body visibility acceptance coverage ([f7ca1bd](https://github.com/bingling-sama/eidolon/commit/f7ca1bd9ef2a0f115c832c93cfc5a2efc97dd892))
+- Complete visibility lifecycle coverage ([3b2560d](https://github.com/bingling-sama/eidolon/commit/3b2560d5a032703d9d99318d00b78a9e9b78d04b))
+- *(core)* Add visibility acceptance instrumentation ([fa9570c](https://github.com/bingling-sama/eidolon/commit/fa9570c27d5efef7bfda2d58eadce5a32bf3ef2a))
+- *(cli)* Cover visibility config and preview state ([eb37681](https://github.com/bingling-sama/eidolon/commit/eb3768122f5e3ec98b8a998fb7e89e5fe1df00fd))
+- *(cli)* Add headless preview visibility smoke ([1c2a700](https://github.com/bingling-sama/eidolon/commit/1c2a700c49c52d98d79a618013537f79571f87d3))
+- *(core)* Accept GitHub Actions Mesa snapshot hash ([9a7256a](https://github.com/bingling-sama/eidolon/commit/9a7256a236e89644ed92389048432be0da557268))
+
 ## [0.0.5-alpha.3] - 2026-11-06
 
 ### CI/CD
