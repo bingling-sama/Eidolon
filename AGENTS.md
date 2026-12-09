@@ -26,4 +26,4 @@ Managed by mini-trellis. Edits outside this block are preserved.
 
 ## Release process
 
-Follow `docs/agents/release.md` before tagging any version: run `pnpm release <version>` (bump versions, regenerate `CHANGELOG.md`, create the `chore(release)` commit and tag). Never tag an existing commit and push it directly — stale versions break crates.io/npm publishing.
+Follow `docs/agents/release.md` before releasing: run `pnpm release patch|minor|major [--pre alpha|beta|rc]` (derive and bump versions, regenerate `CHANGELOG.md`, create the `chore(release)` commit on a `release/v<version>` branch). Trigger the `Release` workflow on that branch to publish; it creates the `v<version>` tag only after all enabled publishes succeed. Never tag an existing commit and push it directly — stale versions break crates.io/npm publishing.

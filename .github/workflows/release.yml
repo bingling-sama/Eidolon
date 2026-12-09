@@ -1,9 +1,35 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      npm_tag:
+        type: choice
+        description: 'npm dist-tag for @eidolonmc/wasm (auto derives from the version)'
+        required: true
+        default: auto
+        options: [auto, latest, alpha, beta, rc]
+      npm_tag_confirm:
+        type: choice
+        description: 'Repeat the npm dist-tag (must match npm_tag)'
+        required: true
+        default: auto
+        options: [auto, latest, alpha, beta, rc]
+      dry_run:
+        type: boolean
+        description: 'Validate and build only; skip publishing, tagging and the GitHub Release'
+        required: true
+        default: false
+      release_npm:
+        type: boolean
+        description: 'Publish @eidolonmc/wasm to npm'
+        required: true
+        default: true
+      release_crates:
+        type: boolean
+        description: 'Publish eidolon-core and eidolon-cli to crates.io'
+        required: true
+        default: true
 
 permissions:
   contents: write
@@ -11,6 +37,21 @@ permissions:
   id-token: write
 
 jobs:
+  validate-inputs:
+    name: Validate Inputs
+    runs-on: ubuntu-latest
+    if: ${{ inputs.release_npm }}
+    steps:
+      - name: Check npm dist-tag confirmation
+        run: |
+          if [ "${{ inputs.npm_tag }}" != "${{ inputs.npm_tag_confirm }}" ]; then
+            echo "Error: npm_tag and npm_tag_confirm must match"
+            echo "npm_tag: ${{ inputs.npm_tag }}"
+            echo "npm_tag_confirm: ${{ inputs.npm_tag_confirm }}"
+            exit 1
+          fi
+          echo "npm dist-tag validated: ${{ inputs.npm_tag }}"
+
   validate:
     name: Validate & Test
     runs-on: ubuntu-latest
@@ -120,7 +161,8 @@ jobs:
 
   publish-npm:
     name: Publish WASM to NPM
-    needs: validate
+    needs: [validate, validate-inputs]
+    if: ${{ inputs.release_npm && !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -160,12 +202,30 @@ jobs:
       - name: Build WASM package
         run: pnpm build:wasm
 
+      - name: Derive npm dist-tag
+        id: derive-tag
+        run: |
+          VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/version[[:space:]]*=[[:space:]]*"([^"]+)"/\1/')"
+          [ -n "$VERSION" ] || { echo "Error: could not read workspace version from Cargo.toml"; exit 1; }
+          TAG="${{ inputs.npm_tag }}"
+          if [ "$TAG" = "auto" ]; then
+            case "$VERSION" in
+              *-alpha*) TAG="alpha" ;;
+              *-beta*)  TAG="beta" ;;
+              *-rc*)    TAG="rc" ;;
+              *)        TAG="latest" ;;
+            esac
+          fi
+          echo "Version: $VERSION, npm dist-tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - name: Publish to NPM
-        run: pnpm --filter @eidolonmc/wasm publish --access public --no-git-checks
+        run: pnpm --filter @eidolonmc/wasm publish --access public --no-git-checks --tag "${{ steps.derive-tag.outputs.tag }}"
 
   publish-crates:
     name: Publish to Crates.io
     needs: validate
+    if: ${{ inputs.release_crates && !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -195,9 +255,11 @@ jobs:
           cargo publish -p eidolon-cli --token "$CARGO_REGISTRY_TOKEN"
 
   github-release:
-    name: Create GitHub Release
+    name: Tag & Create GitHub Release
     needs: [validate, build-cli, publish-npm, publish-crates]
-    if: always() && needs.validate.result == 'success' && needs.build-cli.result == 'success'
+    # The tag is a product of a successful publish, not its trigger: only run
+    # when every enabled publish succeeded (or was disabled), and never in dry-run.
+    if: ${{ always() && needs.validate.result == 'success' && needs.build-cli.result == 'success' && (inputs.release_npm == false || needs.publish-npm.result == 'success') && (inputs.release_crates == false || needs.publish-crates.result == 'success') && !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -210,6 +272,15 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Read release version
+        run: |
+          VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/version[[:space:]]*=[[:space:]]*"([^"]+)"/\1/')"
+          [ -n "$VERSION" ] || { echo "Error: could not read workspace version from Cargo.toml"; exit 1; }
+          echo "Release version: $VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      # Generate the notes BEFORE tagging: git-cliff --latest diffs against the
+      # previous tag, so the new tag must not exist yet at this point.
       - name: Generate Release Notes using git-cliff
         uses: orhun/git-cliff-action@v4
         with:
@@ -218,10 +289,18 @@ jobs:
         env:
           OUTPUT: RELEASE_NOTES.md
 
+      - name: Create and push release tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" -m "Release v$VERSION"
+          git push origin "v$VERSION"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: v${{ env.VERSION }}
           body_path: RELEASE_NOTES.md
           files: release-assets/*
           draft: false
-          prerelease: ${{ contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}
+          prerelease: ${{ contains(env.VERSION, 'alpha') || contains(env.VERSION, 'beta') || contains(env.VERSION, 'rc') }}

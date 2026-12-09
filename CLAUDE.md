@@ -143,4 +143,4 @@ Single-context repo — one `CONTEXT.md` + `docs/adr/` at root. See `docs/agents
 
 ### Release
 
-Publishing a version follows the scripted flow (`pnpm release <version>`); never tag an existing commit and push it directly. See `docs/agents/release.md`.
+Publishing a version follows the scripted flow (`pnpm release patch|minor|major [--pre alpha|beta|rc]`); never tag an existing commit and push it directly — the `Release` workflow creates the tag after publishes succeed. See `docs/agents/release.md`.

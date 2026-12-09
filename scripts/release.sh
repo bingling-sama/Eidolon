@@ -1,57 +1,151 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Release preparation script for Eidolon
+# Release preparation script for Eidolon.
+# Derives the next version from [workspace.package] version in Cargo.toml
+# (bump type + optional pre tag, Rspack-style rules), bumps it in
+# Cargo.toml / crates/wasm/package.json, regenerates CHANGELOG.md with
+# git-cliff, and commits everything on a release/v<version> branch.
+#
 # Usage:
-#   pnpm release <version>
-#   ./scripts/release.sh <version>
-# Example:
-#   pnpm release 0.2.0
+#   pnpm release <patch|minor|major> [--pre alpha|beta|rc]
+#   pnpm release <version>                    # explicit SemVer, e.g. 0.2.0
+#
+# Examples (current version 0.0.5-alpha.4):
+#   pnpm release patch                # 0.0.5   (promote prerelease to stable)
+#   pnpm release patch --pre alpha     # 0.0.5-alpha.5
+#   pnpm release patch --pre beta      # 0.0.5-beta.0
+#   pnpm release minor                 # 0.1.0
 
-if [ -z "${1:-}" ]; then
-  echo "Error: Version argument missing."
-  echo "Usage: pnpm release <version> (e.g. pnpm release 0.2.0)"
+usage() {
+  echo "Usage: pnpm release <patch|minor|major> [--pre alpha|beta|rc]"
+  echo "       pnpm release <version>            (explicit SemVer, e.g. 0.2.0)"
   exit 1
+}
+
+if [ $# -eq 0 ]; then
+  usage
 fi
 
-RAW_VERSION="$1"
-# Strip leading 'v' if provided
-VERSION="${RAW_VERSION#v}"
-
-# Validate semantic version format (e.g., 0.2.0, 0.2.0-alpha.1)
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
-  echo "Error: Invalid version format '$VERSION'."
-  echo "Expected SemVer format, e.g. 0.2.0 or 0.2.0-alpha.1"
-  exit 1
+ARG1="$1"
+shift
+PRE="none"
+if [ "${1:-}" = "--pre" ]; then
+  PRE="${2:-none}"
+  shift 2 >/dev/null 2>&1 || true
 fi
+if [ $# -gt 0 ]; then
+  echo "Error: unexpected argument '$1'."
+  usage
+fi
+
+# Derive VERSION. An explicit SemVer (optional 'v' prefix) passes through;
+# bump types are derived from the current workspace version in Cargo.toml.
+VERSION="$(ARG1="$ARG1" PRE="$PRE" node <<'NODE'
+const fs = require("fs");
+
+let arg1 = process.env.ARG1;
+const pre = process.env.PRE;
+
+if (arg1.startsWith("v")) arg1 = arg1.slice(1);
+
+const cargo = fs.readFileSync("Cargo.toml", "utf8");
+const m = cargo.match(/\[workspace\.package\][^]*?version\s*=\s*"([^"]+)"/m);
+if (!m) {
+  console.error("Error: [workspace.package] version not found in Cargo.toml");
+  process.exit(1);
+}
+const current = m[1];
+
+// Explicit version: pass through.
+if (/^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$/.test(arg1)) {
+  console.log(arg1);
+  process.exit(0);
+}
+
+const preTags = ["alpha", "beta", "rc"];
+const bumpTags = ["major", "minor", "patch"];
+
+if (!bumpTags.includes(arg1)) {
+  console.error(`Error: expected patch|minor|major or an explicit version, got '${arg1}'`);
+  process.exit(1);
+}
+if (pre !== "none" && !preTags.includes(pre)) {
+  console.error(`Error: --pre must be one of alpha|beta|rc, got '${pre}'`);
+  process.exit(1);
+}
+
+const cm = current.match(/^(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z0-9]+)(?:\.(\d+))?)?$/);
+if (!cm) {
+  console.error(`Error: cannot parse current version '${current}'`);
+  process.exit(1);
+}
+const [, major, minor, patch, curPre] = cm;
+
+const incBase = (maj, min, pat, bump) =>
+  bump === "major"
+    ? [maj + 1, 0, 0]
+    : bump === "minor"
+      ? [maj, min + 1, 0]
+      : [maj, min, pat + 1];
+
+let next;
+if (pre !== "none") {
+  if (curPre && preTags.includes(curPre)) {
+    if (curPre === pre) {
+      // Same pre tag: keep incrementing the trailing number.
+      const num = cm[5] === undefined ? 1 : Number(cm[5]) + 1;
+      next = `${major}.${minor}.${patch}-${pre}.${num}`;
+    } else {
+      // Switching pre tag: reset the counter.
+      next = `${major}.${minor}.${patch}-${pre}.0`;
+    }
+  } else {
+    // Bump the base version, then attach a fresh prerelease.
+    const [maj, min, pat] = incBase(Number(major), Number(minor), Number(patch), arg1);
+    next = `${maj}.${min}.${pat}-${pre}.0`;
+  }
+} else if (curPre && arg1 === "patch") {
+  // Promote the current prerelease to stable, keeping the base version.
+  next = `${major}.${minor}.${patch}`;
+} else {
+  // Plain bump; a prerelease is dropped on minor/major bumps.
+  const [maj, min, pat] = incBase(Number(major), Number(minor), Number(patch), arg1);
+  next = `${maj}.${min}.${pat}`;
+}
+
+console.log(next);
+NODE
+)"
 
 TAG="v$VERSION"
+BRANCH="release/v$VERSION"
 
-echo "==> Preparing release $TAG..."
+echo "==> Preparing release $TAG on branch '$BRANCH'..."
 
-# 1. Check git status
+# 1. Working tree must be clean and on main (release branches are cut from main).
 if [ -n "$(git status --porcelain)" ]; then
   echo "Error: Working directory has uncommitted changes. Please commit or stash first."
   git status --short
   exit 1
 fi
 
-# Check branch
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$CURRENT_BRANCH" != "main" ]; then
-  echo "Warning: You are currently on branch '$CURRENT_BRANCH', not 'main'."
-  read -r -p "Continue anyway? (y/N): " confirm
-  if [[ ! "$confirm" =~ ^[Yy]$ ]]; then
-    echo "Aborted."
-    exit 1
-  fi
+  echo "Error: Release branches are cut from 'main', but you are on '$CURRENT_BRANCH'."
+  exit 1
 fi
 
-# Check if tag exists
 if git rev-parse "$TAG" >/dev/null 2>&1; then
   echo "Error: Git tag '$TAG' already exists."
   exit 1
 fi
+if git rev-parse --verify "$BRANCH" >/dev/null 2>&1; then
+  echo "Error: Branch '$BRANCH' already exists. Delete it first if you want to redo the preparation."
+  exit 1
+fi
+
+git checkout -b "$BRANCH"
 
 # 2. Check git-cliff availability
 if command -v git-cliff >/dev/null 2>&1; then
@@ -104,22 +198,33 @@ cargo check -p eidolon-cli --quiet >/dev/null 2>&1 || cargo metadata --format-ve
 echo "==> Generating CHANGELOG.md via $CLIFF_CMD..."
 $CLIFF_CMD --tag "$TAG" --output CHANGELOG.md
 
-# 6. Git commit and tag
-echo "==> Creating release commit and git tag..."
+# 6. Commit on the release branch (no local tag; the Release workflow creates
+#    the tag only after all enabled publishes succeed).
+echo "==> Creating release commit..."
 git add Cargo.toml Cargo.lock crates/wasm/package.json CHANGELOG.md
 git commit -m "chore(release): $TAG"
-git tag -a "$TAG" -m "Release $TAG"
 
 echo ""
 echo "================================================================"
-echo "  Release $TAG prepared successfully!"
+echo "  Release $TAG prepared on branch '$BRANCH' (no local tag)."
 echo "================================================================"
 echo ""
-echo "Next step: push the release commit and tag to trigger CI/CD:"
+echo "Next steps:"
 echo ""
-echo "  git push origin $CURRENT_BRANCH --tags"
+echo "  1. Push the branch and open a PR:"
+echo "       git push -u origin $BRANCH"
+echo "       gh pr create --base main --head $BRANCH --title 'chore: release $TAG'"
 echo ""
-echo "To undo this release before pushing:"
-echo "  git tag -d $TAG"
-echo "  git reset --hard HEAD~1"
+echo "  2. After review, trigger the Release workflow on the release branch"
+echo "     (rehearsal first, then the real release):"
+echo "       gh workflow run release.yml --ref $BRANCH -f npm_tag=auto -f npm_tag_confirm=auto -f dry_run=true"
+echo "       gh workflow run release.yml --ref $BRANCH -f npm_tag=auto -f npm_tag_confirm=auto"
+echo ""
+echo "  3. Merge the PR back to main."
+echo ""
+echo "  The workflow creates tag $TAG only after all enabled publishes succeed."
+echo ""
+echo "To undo this local preparation:"
+echo "  git checkout main"
+echo "  git branch -D $BRANCH"
 echo ""
