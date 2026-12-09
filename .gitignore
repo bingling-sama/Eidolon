@@ -13,3 +13,4 @@ skills-lock.json
 ._*
 .DS_Store
 /crates/wasm/pkg/
+.opencode
