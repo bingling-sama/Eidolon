@@ -18,11 +18,8 @@ const BODY_TOP: f32 = 1.5;
 const CAPE_Z: f32 = BODY_BACK_Z + CAPE_HALF_DEPTH;
 const CAPE_Y: f32 = BODY_TOP - 0.5;
 
-/// Build the hardcoded cape mesh and upload to GPU.
-///
-/// The geometry is centered at origin. The caller positions it on the
-/// player's upper back via the pivot transform in the shader uniform.
-pub(crate) fn build_cape(device: &wgpu::Device) -> Result<CapePart, EidolonError> {
+/// Non-indexed vertices for the hardcoded cape box, in face order.
+fn cape_vertices() -> Vec<TexturedVertex> {
     // ── 24 unique vertices (position + UV) from skinview3d BoxGeometry(10, 16, 1) ──
     // Pixel coords converted to model space: ÷ 16.
     // The top edge aligns with the body shoulder line.
@@ -69,8 +66,8 @@ pub(crate) fn build_cape(device: &wgpu::Device) -> Result<CapePart, EidolonError
         [0.0, 0.03125],       [0.015625, 0.03125], [0.015625, 0.53125],  [0.0, 0.53125],
         // Top face
         [0.015625, 0.03125],  [0.171875, 0.03125], [0.171875, 0.0],      [0.015625, 0.0],
-        // Bottom face
-        [0.171875, 0.5625],   [0.328125, 0.5625],  [0.328125, 0.53125],  [0.171875, 0.53125],
+        // Bottom face — vanilla UP strip (11,0)-(21,1); row 17 is empty.
+        [0.171875, 0.03125],  [0.328125, 0.03125], [0.328125, 0.0],      [0.171875, 0.0],
         // Front face (+Z — outward from player back)
         [0.015625, 0.53125],  [0.171875, 0.53125], [0.171875, 0.03125],  [0.015625, 0.03125],
         // Back face (-Z — against player)
@@ -113,10 +110,19 @@ pub(crate) fn build_cape(device: &wgpu::Device) -> Result<CapePart, EidolonError
         }
     }
 
-    let vertex_count = vertices_data.len() as u32;
+    vertices_data
+}
+
+/// Build the hardcoded cape mesh and upload to GPU.
+///
+/// The geometry is centered at origin. The caller positions it on the
+/// player's upper back via the pivot transform in the shader uniform.
+pub(crate) fn build_cape(device: &wgpu::Device) -> Result<CapePart, EidolonError> {
+    let vertices = cape_vertices();
+    let vertex_count = vertices.len() as u32;
     let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Cape Vertex Buffer"),
-        contents: bytemuck::cast_slice(&vertices_data),
+        contents: bytemuck::cast_slice(&vertices),
         usage: wgpu::BufferUsages::VERTEX,
     });
 
@@ -142,5 +148,60 @@ mod tests {
     fn cape_top_aligns_with_the_shoulder() {
         let cape_top = CAPE_Y + 0.5;
         assert_eq!(cape_top, BODY_TOP);
+    }
+
+    #[test]
+    fn cape_bottom_face_samples_the_vanilla_up_face() {
+        let bottom_uvs: Vec<_> = cape_vertices()
+            .iter()
+            .filter(|vertex| vertex.normal == [0.0, -1.0, 0.0])
+            .map(|vertex| vertex.texture)
+            .collect();
+
+        assert_eq!(
+            bottom_uvs,
+            [
+                [11.0 / 64.0, 1.0 / 32.0],
+                [21.0 / 64.0, 1.0 / 32.0],
+                [21.0 / 64.0, 0.0],
+                [11.0 / 64.0, 1.0 / 32.0],
+                [21.0 / 64.0, 0.0],
+                [11.0 / 64.0, 0.0],
+            ]
+        );
+    }
+
+    #[test]
+    fn cape_bottom_face_stays_in_atlas_row_zero() {
+        for vertex in cape_vertices()
+            .iter()
+            .filter(|vertex| vertex.normal == [0.0, -1.0, 0.0])
+        {
+            assert!((0.0..=1.0 / 32.0).contains(&vertex.texture[1]));
+        }
+    }
+
+    #[test]
+    fn cape_bottom_face_keeps_its_triangle_winding() {
+        let bottom_y = -0.5 + CAPE_Y;
+        let front_z = CAPE_HALF_DEPTH + CAPE_Z;
+        let back_z = -CAPE_HALF_DEPTH + CAPE_Z;
+        let positions: Vec<_> = cape_vertices()
+            .iter()
+            .filter(|vertex| vertex.normal == [0.0, -1.0, 0.0])
+            .map(|vertex| vertex.position)
+            .collect();
+
+        assert_eq!(
+            positions,
+            [
+                [-0.3125, bottom_y, front_z],
+                [0.3125, bottom_y, front_z],
+                [0.3125, bottom_y, back_z],
+                [-0.3125, bottom_y, front_z],
+                [0.3125, bottom_y, back_z],
+                [-0.3125, bottom_y, back_z],
+            ]
+        );
     }
 }
