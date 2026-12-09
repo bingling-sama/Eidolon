@@ -15,7 +15,7 @@ jobs:
     name: Validate & Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -27,10 +27,11 @@ jobs:
           save-if: false
 
       - name: Install software graphics drivers
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
-        with:
-          packages: libgl1-mesa-dri mesa-vulkan-drivers libosmesa6-dev
-          version: mesa-v1
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libegl1 libegl-mesa0 libgbm1 libgl1 libglx-mesa0 libgl1-mesa-dri \
+            libosmesa6-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers
 
       - name: Run workspace tests
         env:
@@ -65,7 +66,7 @@ jobs:
             binary: eidolon.exe
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -111,7 +112,7 @@ jobs:
           mkdir -p dist
           mv "${ARCHIVE_DIR}.zip" "${ARCHIVE_DIR}.zip.sha256" dist/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}
           path: dist/*
@@ -122,13 +123,13 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
@@ -150,7 +151,8 @@ jobs:
             .
             examples/wasm
 
-      - uses: jetli/wasm-pack-action@v0.4.0
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -166,7 +168,7 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -198,12 +200,12 @@ jobs:
     if: always() && needs.validate.result == 'success' && needs.build-cli.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Download all built CLI artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
@@ -217,7 +219,7 @@ jobs:
           OUTPUT: RELEASE_NOTES.md
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           body_path: RELEASE_NOTES.md
           files: release-assets/*

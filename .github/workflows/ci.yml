@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -16,7 +19,7 @@ jobs:
     name: Rust Format & Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -36,7 +39,7 @@ jobs:
     name: Rust Tests (Headless wgpu)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -47,10 +50,11 @@ jobs:
           shared-key: workspace-test
 
       - name: Install software graphics drivers
-        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
-        with:
-          packages: libgl1-mesa-dri mesa-vulkan-drivers libosmesa6-dev
-          version: mesa-v1
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libegl1 libegl-mesa0 libgbm1 libgl1 libglx-mesa0 libgl1-mesa-dri \
+            libosmesa6-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers
 
       - name: Run cargo tests
         env:
@@ -66,7 +70,7 @@ jobs:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -81,7 +85,7 @@ jobs:
     name: WASM Build & Playwright E2E
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Rust (WASM target)
         uses: dtolnay/rust-toolchain@stable
@@ -100,12 +104,12 @@ jobs:
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 10
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
