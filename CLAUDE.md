@@ -141,6 +141,11 @@ Default canonical labels: `needs-triage`, `needs-info`, `ready-for-agent`, `read
 
 Single-context repo — one `CONTEXT.md` + `docs/adr/` at root. See `docs/agents/domain.md`.
 
+### Test environment
+
+GPU-dependent tests and benches fail in sandboxed sessions (`Parent device is lost`): escalate to
+the host environment to run them. See `docs/agents/environment.md`.
+
 ### Release
 
 Publishing a version follows the scripted flow (`pnpm release patch|minor|major [--pre alpha|beta|rc]`); never tag an existing commit and push it directly — the `Release` workflow creates the tag after publishes succeed. See `docs/agents/release.md`.
