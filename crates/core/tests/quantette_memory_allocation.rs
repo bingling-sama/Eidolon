@@ -1,10 +1,13 @@
-//! Memory allocation quantification for the quantette spike (Issue #26).
+//! Memory allocation quantification for the quantette GIF quantization path (Issue #26).
 //!
 //! Measures the per-frame allocation profile of the quantette Wu / k-means pipelines
 //! (with Floyd-Steinberg dithering) on the same 800x600 gradient used by the legacy
 //! baseline in `gif_memory_allocation.rs` (47 calls, 501,920 B). Runs in its own
 //! integration-test process for `#[global_allocator]` hygiene so the tracking windows
 //! cannot be polluted by the legacy baseline test.
+//!
+//! The `quantette_frame` helper mirrors the production integration
+//! `output.rs::quantette_gif_frame`; keep the two in sync.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -157,7 +160,7 @@ fn quantette_frame(
     method: QuantizeMethod,
 ) -> (Vec<u8>, Vec<u8>) {
     scratch_rgb.clear();
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         if px[3] == 0 {
             scratch_rgb.extend_from_slice(&[0, 0, 0]);
         } else {
@@ -182,7 +185,7 @@ fn quantette_frame(
     palette.resize(256 * 3, 0);
 
     let mut indices = indexed.indices().to_vec();
-    for (i, px) in rgba.chunks_exact(4).enumerate() {
+    for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
         if px[3] == 0 {
             indices[i] = 255;
         }

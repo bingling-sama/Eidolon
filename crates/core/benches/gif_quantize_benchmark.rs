@@ -6,9 +6,9 @@
 //! so it runs without a wgpu device (CI / GPU-less environments); the end-to-end
 //! render + quantize + LZW benchmark `export_walk_gif_800x600_30fps` lives in that file.
 //!
-//! Besides the legacy baseline (`from_rgba_speed`), this file benchmarks quantette
-//! (Issue #26 spike candidate, MIT/Apache-2.0): k-means and Wu palette generation,
-//! each with Floyd-Steinberg dithering, on the same input.
+//! Besides the legacy baseline (`from_rgba_speed`), this file benchmarks the
+//! production quantette integration (Issue #26, MIT/Apache-2.0): k-means and Wu
+//! palette generation, each with Floyd-Steinberg dithering, on the same input.
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use gif::Frame as GifFrame;
@@ -38,7 +38,9 @@ fn gradient_rgba(width: usize, height: usize) -> Vec<u8> {
 
 /// RGB view of the gradient (stride 4 -> 3), precomputed once for the quantette benches.
 fn gradient_rgb(rgba: &[u8]) -> Vec<u8> {
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|px| px[..3].iter().copied())
         .collect()
 }

@@ -67,7 +67,7 @@ cargo run -- render --scene-config scene.json output.png
 `--posture` 与 `AnimationPreset` 使用完全相同的名称，并由静态渲染、动画渲染和窗口预览共用。
 静态渲染采用代表帧；Walk 和 Run 采用四分之一周期，其他动作采用相位 0。添加 `--animate`
 后，输出必须为 `.gif`、`.webp`、`.apng` 或 `.avif`，尺寸不超过 `2048×2048`。显式关节、披风或鞘翅覆盖会在
-每帧采样后应用。Animated WebP 与 APNG 使用无损 RGBA 编码；AVIF 编码带 alpha 的动画 AV1 序列；GIF 量化为 256 色。
+每帧采样后应用。Animated WebP 与 APNG 使用无损 RGBA 编码；AVIF 编码带 alpha 的动画 AV1 序列；GIF 量化为 256 色调色板，超过 256 种唯一色的帧采用 Floyd-Steinberg 抖动。
 
 ```bash
 eidolon render skin.png walk.gif --animate --posture walk

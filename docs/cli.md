@@ -146,7 +146,7 @@ The output path must not contain `..` components (directory traversal is rejecte
 rendering, and preview. Static rendering samples a representative frame; Walk and Run use the
 quarter-cycle frame, while the other actions use phase zero. With `--animate`, explicit joint,
 Cape, and Elytra overrides are applied after every sample. Animated WebP preserves full alpha and
-uses lossless encoding; APNG preserves 8-bit RGBA frames losslessly; AVIF encodes animated AV1 frames with alpha; GIF uses a 256-color RGBA quantization path. Animated output dimensions
+uses lossless encoding; APNG preserves 8-bit RGBA frames losslessly; AVIF encodes animated AV1 frames with alpha; GIF quantizes to a 256-color palette, with Floyd-Steinberg dithering for frames exceeding 256 unique colors. Animated output dimensions
 must not exceed 2048×2048.
 
 ## Preview
