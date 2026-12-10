@@ -498,6 +498,55 @@ fn bench_avif_export(c: &mut Criterion) {
     e2e_group.finish();
 }
 
+/// End-to-end walk GIF export at 800x600 30fps (Issue #26 acceptance criterion).
+///
+/// Covers render + quantize + LZW write. Requires a working wgpu device (real GPU or
+/// a software stack such as Mesa llvmpipe in CI). The isolated quantization kernel is
+/// measured separately by the headless `gif_quantize_benchmark` bench target.
+fn bench_gif_export(c: &mut Criterion) {
+    let mut e2e_group = c.benchmark_group("export_walk_gif_800x600_30fps");
+    e2e_group.sample_size(10);
+
+    // Renderer setup lives inside `bench_function` so this group only touches the
+    // GPU when it is selected by the benchmark filter.
+    e2e_group.bench_function("gif", |b| {
+        let renderer = shared_renderer();
+        let body = renderer
+            .load_body(&resource_str("bingling_sama.png"), SkinType::Classic)
+            .expect("Failed to load body");
+        let character = Character::from_body(body);
+        let camera = Camera {
+            yaw: 180.0,
+            pitch: 80.0,
+            scale: 1.0,
+            target: [0.0, 1.0, 0.0],
+        };
+        let temp_dir = TempDirGuard::new("eidolon_bench_gif");
+        let path = temp_dir.path().join("walk_800x600_30fps.gif");
+        let mut char_export = character.clone();
+        b.iter(|| {
+            write_output(
+                &path,
+                OutputIntent::Animation {
+                    format: AnimationFormat::Gif,
+                    preset: AnimationPreset::Walk,
+                    fps: 30,
+                    speed: 1.0,
+                    loop_count: 0,
+                    size: (800, 600),
+                },
+                |time| {
+                    char_export.posture = AnimationPreset::Walk.sample(time);
+                    renderer.render(&char_export, &camera, 800, 600)
+                },
+            )
+            .expect("Failed to export walk GIF");
+        });
+    });
+
+    e2e_group.finish();
+}
+
 criterion_group!(
     benches,
     bench_render_resolutions,
@@ -509,5 +558,6 @@ criterion_group!(
     bench_encoding_static,
     bench_animation_export,
     bench_avif_export,
+    bench_gif_export,
 );
 criterion_main!(benches);

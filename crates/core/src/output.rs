@@ -560,6 +560,92 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn gif_encoder_quantizes_frames_with_more_than_256_unique_colors() {
+        // 64x64 frames: the top half is a 2048-color gradient and the bottom
+        // half is fully transparent. More than 256 unique colors forces
+        // `gif::Frame::from_rgba_speed` past the exact-palette branch and into
+        // the `color_quant::NeuQuant` path, which the uniform-frame test above
+        // never exercises.
+        let schedule = AnimationSchedule::new(AnimationPreset::Walk, 4, 1.0).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "eidolon-output-gif-neuquant-{}.gif",
+            std::process::id()
+        ));
+
+        write_animation(
+            &path,
+            AnimationFormat::Gif,
+            (64, 64),
+            &schedule,
+            3,
+            &mut |time| {
+                let offset = (time.as_millis() / 250) as u32;
+                Ok(RgbaImage::from_fn(64, 64, |x, y| {
+                    let r = x * 4 + offset;
+                    let g = y * 4;
+                    let b = ((x + y) * 2) as u8;
+                    let a = if y >= 32 { 0 } else { 255 };
+                    image::Rgba([r as u8, g as u8, b, a])
+                }))
+            },
+        )
+        .unwrap();
+
+        let mut decoder = gif::DecodeOptions::new()
+            .read_info(std::io::Cursor::new(fs::read(&path).unwrap()))
+            .unwrap();
+        assert_eq!(decoder.width(), 64);
+        assert_eq!(decoder.height(), 64);
+        assert_eq!(decoder.repeat(), gif::Repeat::Finite(3));
+
+        let mut frame_count = 0;
+        let mut delays = Vec::new();
+        while let Some(frame) = decoder.read_next_frame().unwrap() {
+            frame_count += 1;
+            delays.push(frame.delay);
+            // NeuQuant always emits a full 256-entry palette (768 bytes). The
+            // exact-palette branch could never fill 256 entries from a frame
+            // with more than 256 unique colors, so a 768-byte palette proves
+            // the quantization branch ran.
+            let palette = frame
+                .palette
+                .as_ref()
+                .expect("quantized GIF frames must carry a local palette");
+            assert_eq!(palette.len(), 256 * 3);
+            assert!(
+                frame.transparent.is_some(),
+                "transparent pixels must be mapped to a transparent index"
+            );
+            assert_eq!(frame.buffer.len(), 64 * 64);
+        }
+        assert_eq!(frame_count, 4);
+        assert_eq!(delays, [25, 25, 25, 25]);
+
+        // Decoding again as RGBA verifies the transparent index resolves to
+        // fully transparent pixels in the bottom half of every frame.
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoder = options
+            .read_info(std::io::Cursor::new(fs::read(&path).unwrap()))
+            .unwrap();
+        let frame = decoder.read_next_frame().unwrap().unwrap();
+        let rgba = frame.buffer.as_ref();
+        assert_eq!(rgba.len(), 64 * 64 * 4);
+        for y in 0..64 {
+            for x in 0..64 {
+                let alpha = rgba[(y * 64 + x) * 4 + 3];
+                if y >= 32 {
+                    assert_eq!(alpha, 0, "bottom half must stay transparent");
+                } else {
+                    assert_eq!(alpha, 255, "top half must stay opaque");
+                }
+            }
+        }
+        fs::remove_file(path).ok();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn webp_encoder_writes_lossless_rgba_frames_dimensions_and_loop_metadata() {
         let schedule = AnimationSchedule::new(AnimationPreset::Walk, 4, 1.0).unwrap();
         let path =

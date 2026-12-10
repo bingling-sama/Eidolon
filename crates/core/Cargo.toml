@@ -17,6 +17,10 @@ crate-type = ["rlib"]
 name = "performance_benchmark"
 harness = false
 
+[[bench]]
+name = "gif_quantize_benchmark"
+harness = false
+
 [features]
 default = []
 winit = ["dep:winit"]
@@ -50,3 +54,5 @@ rgb.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+# Spike for Issue #26: MIT/Apache-2.0 quantizer candidate (promote to [dependencies] if adopted).
+quantette = { version = "0.6", default-features = false, features = ["kmeans", "threads"] }
