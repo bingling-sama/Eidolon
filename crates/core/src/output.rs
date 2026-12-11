@@ -248,6 +248,144 @@ fn gif_delay_cs(frame_index: u32, fps: u32) -> u32 {
     rounded_units(frame_index + 1, 100, fps) - rounded_units(frame_index, 100, fps)
 }
 
+/// Rewrites alpha to the 1-bit semantics GIF supports: nonzero alpha becomes
+/// opaque and fully transparent pixels are unified to the first transparent
+/// pixel's color so they share a single palette entry. Returns that color.
+#[cfg(not(target_arch = "wasm32"))]
+fn gif_prepass(rgba: &mut [u8]) -> Option<[u8; 3]> {
+    let mut transparent: Option<[u8; 3]> = None;
+    for pix in rgba.as_chunks_mut::<4>().0 {
+        if pix[3] != 0 {
+            pix[3] = 0xFF;
+        } else if let Some(t) = transparent {
+            pix[..3].copy_from_slice(&t);
+        } else {
+            transparent = Some([pix[0], pix[1], pix[2]]);
+        }
+    }
+    transparent
+}
+
+/// Collects the frame's unique colors (after the alpha prepass), aborting as soon
+/// as the 256-entry palette budget is exceeded. `None` means the frame needs the
+/// quantette path — the same branch condition `gif::Frame::from_rgba_speed`
+/// previously used to fall back to scalar NeuQuant.
+#[cfg(not(target_arch = "wasm32"))]
+fn gif_unique_colors(rgba: &[u8]) -> Option<std::collections::BTreeSet<(u8, u8, u8, u8)>> {
+    let mut colors = std::collections::BTreeSet::new();
+    for pix in rgba.as_chunks::<4>().0 {
+        if colors.insert((pix[0], pix[1], pix[2], pix[3])) && colors.len() > 256 {
+            return None;
+        }
+    }
+    Some(colors)
+}
+
+/// Exact-palette fast path replicating `gif::Frame::from_rgba_speed`'s <=256-color
+/// branch, so flat-color frames keep byte-identical output while the unique-color
+/// collection runs only once per frame.
+#[cfg(not(target_arch = "wasm32"))]
+fn exact_palette_gif_frame(
+    colors: std::collections::BTreeSet<(u8, u8, u8, u8)>,
+    rgba: &[u8],
+    width: u16,
+    height: u16,
+    transparent: Option<[u8; 3]>,
+) -> gif::Frame<'static> {
+    use std::collections::BTreeMap;
+
+    let colors_vec: Vec<(u8, u8, u8, u8)> = colors.into_iter().collect();
+    let palette: Vec<u8> = colors_vec
+        .iter()
+        .flat_map(|&(r, g, b, _a)| [r, g, b])
+        .collect();
+    let lookup: BTreeMap<(u8, u8, u8, u8), u8> = colors_vec.into_iter().zip(0..=255u8).collect();
+    let index_of = |pixel: &[u8; 4]| {
+        lookup
+            .get(&(pixel[0], pixel[1], pixel[2], pixel[3]))
+            .copied()
+            .unwrap_or(0)
+    };
+
+    gif::Frame {
+        width,
+        height,
+        transparent: transparent.map(|t| index_of(&[t[0], t[1], t[2], 0])),
+        palette: Some(palette),
+        buffer: std::borrow::Cow::Owned(rgba.as_chunks::<4>().0.iter().map(index_of).collect()),
+        ..Default::default()
+    }
+}
+
+/// Quantizes one frame with quantette (Wu method, Floyd-Steinberg dithering),
+/// reserving palette slot 255 as the transparent index when the frame contains
+/// fully transparent pixels (Issue #26). The 256-entry table the GIF encoder
+/// writes is padded here so indices never exceed the slice.
+#[cfg(not(target_arch = "wasm32"))]
+fn quantette_gif_frame(
+    rgba: &[u8],
+    width: u16,
+    height: u16,
+    scratch_rgb: &mut Vec<u8>,
+    has_transparency: bool,
+) -> Result<gif::Frame<'static>, EidolonError> {
+    use quantette::deps::palette::Srgb;
+    use quantette::{dither::FloydSteinberg, ImageRef, PaletteSize, Pipeline, QuantizeMethod};
+
+    scratch_rgb.clear();
+    for pix in rgba.as_chunks::<4>().0 {
+        if pix[3] == 0 {
+            scratch_rgb.extend_from_slice(&[0, 0, 0]);
+        } else {
+            scratch_rgb.extend_from_slice(&pix[..3]);
+        }
+    }
+    let srgb: &[Srgb<u8>] = bytemuck::cast_slice(scratch_rgb);
+    let image = ImageRef::new(u32::from(width), u32::from(height), srgb)
+        .map_err(|error| EidolonError::output(format!("failed to quantize GIF: {error}")))?;
+    let indexed = Pipeline::new()
+        .palette_size(PaletteSize::from_u16_clamped(if has_transparency {
+            255
+        } else {
+            256
+        }))
+        .quantize_method(QuantizeMethod::Wu)
+        .parallel(true)
+        .ditherer(FloydSteinberg::new())
+        .input_image(image)
+        .output_srgb8_indexed_image();
+
+    let mut palette = Vec::with_capacity(256 * 3);
+    for color in indexed.palette() {
+        palette.extend_from_slice(&[color.red, color.green, color.blue]);
+    }
+    let transparent = if has_transparency {
+        palette.extend_from_slice(&[0, 0, 0]);
+        Some(255)
+    } else {
+        None
+    };
+    palette.resize(256 * 3, 0);
+
+    let mut indices = indexed.indices().to_vec();
+    if has_transparency {
+        for (i, pix) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            if pix[3] == 0 {
+                indices[i] = 255;
+            }
+        }
+    }
+
+    Ok(gif::Frame {
+        width,
+        height,
+        transparent,
+        palette: Some(palette),
+        buffer: std::borrow::Cow::Owned(indices),
+        ..Default::default()
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn write_animation(
     path: &Path,
@@ -259,7 +397,7 @@ fn write_animation(
 ) -> Result<(), EidolonError> {
     match format {
         AnimationFormat::Gif => {
-            use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
+            use gif::{Encoder as GifEncoder, Repeat};
             use std::fs::File;
             use std::io::BufWriter;
 
@@ -278,12 +416,39 @@ fn write_animation(
                     EidolonError::output(format!("failed to set GIF loop: {error}"))
                 })?;
 
+            let mut scratch_rgb = Vec::with_capacity(size.0 as usize * size.1 as usize * 3);
             for frame_index in 0..schedule.frame_count() {
                 let image = frame_producer(schedule.sample_time(frame_index))?;
                 validate_frame(&image, size)?;
                 let mut rgba = image.into_raw();
-                let mut frame =
-                    GifFrame::from_rgba_speed(size.0 as u16, size.1 as u16, &mut rgba, 10);
+                // GIF supports only 1-bit transparency; unify alpha before deciding
+                // whether the frame fits the exact-palette path.
+                let transparent = gif_prepass(&mut rgba);
+                let mut frame = match gif_unique_colors(&rgba) {
+                    Some(colors) => {
+                        // Exact-palette fast path for flat-color frames,
+                        // replicating the legacy <=256-color branch byte for byte.
+                        exact_palette_gif_frame(
+                            colors,
+                            &rgba,
+                            size.0 as u16,
+                            size.1 as u16,
+                            transparent,
+                        )
+                    }
+                    None => {
+                        // More than 256 unique colors: quantize with quantette
+                        // (Wu + Floyd-Steinberg dithering) instead of the legacy
+                        // scalar NeuQuant.
+                        quantette_gif_frame(
+                            &rgba,
+                            size.0 as u16,
+                            size.1 as u16,
+                            &mut scratch_rgb,
+                            transparent.is_some(),
+                        )?
+                    }
+                };
                 frame.delay = gif_delay_cs(frame_index, schedule.fps()) as u16;
                 encoder.write_frame(&frame).map_err(|error| {
                     EidolonError::output(format!("failed to write GIF: {error}"))
@@ -556,6 +721,130 @@ mod tests {
         assert_eq!(frame_count, 4);
         assert_eq!(delays, [25, 25, 25, 25]);
         fs::remove_file(path).ok();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn gif_encoder_quantizes_frames_with_more_than_256_unique_colors() {
+        // 64x64 frames: the top half is a 2048-color gradient and the bottom
+        // half is fully transparent. More than 256 unique colors forces
+        // `gif::Frame::from_rgba_speed` past the exact-palette branch and into
+        // the `color_quant::NeuQuant` path, which the uniform-frame test above
+        // never exercises.
+        let schedule = AnimationSchedule::new(AnimationPreset::Walk, 4, 1.0).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "eidolon-output-gif-neuquant-{}.gif",
+            std::process::id()
+        ));
+
+        write_animation(
+            &path,
+            AnimationFormat::Gif,
+            (64, 64),
+            &schedule,
+            3,
+            &mut |time| {
+                let offset = (time.as_millis() / 250) as u32;
+                Ok(RgbaImage::from_fn(64, 64, |x, y| {
+                    let r = x * 4 + offset;
+                    let g = y * 4;
+                    let b = ((x + y) * 2) as u8;
+                    let a = if y >= 32 { 0 } else { 255 };
+                    image::Rgba([r as u8, g as u8, b, a])
+                }))
+            },
+        )
+        .unwrap();
+
+        let mut decoder = gif::DecodeOptions::new()
+            .read_info(std::io::Cursor::new(fs::read(&path).unwrap()))
+            .unwrap();
+        assert_eq!(decoder.width(), 64);
+        assert_eq!(decoder.height(), 64);
+        assert_eq!(decoder.repeat(), gif::Repeat::Finite(3));
+
+        let mut frame_count = 0;
+        let mut delays = Vec::new();
+        while let Some(frame) = decoder.read_next_frame().unwrap() {
+            frame_count += 1;
+            delays.push(frame.delay);
+            // NeuQuant always emits a full 256-entry palette (768 bytes). The
+            // exact-palette branch could never fill 256 entries from a frame
+            // with more than 256 unique colors, so a 768-byte palette proves
+            // the quantization branch ran.
+            let palette = frame
+                .palette
+                .as_ref()
+                .expect("quantized GIF frames must carry a local palette");
+            assert_eq!(palette.len(), 256 * 3);
+            assert!(
+                frame.transparent.is_some(),
+                "transparent pixels must be mapped to a transparent index"
+            );
+            assert_eq!(frame.buffer.len(), 64 * 64);
+        }
+        assert_eq!(frame_count, 4);
+        assert_eq!(delays, [25, 25, 25, 25]);
+
+        // Decoding again as RGBA verifies the transparent index resolves to
+        // fully transparent pixels in the bottom half of every frame.
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoder = options
+            .read_info(std::io::Cursor::new(fs::read(&path).unwrap()))
+            .unwrap();
+        let frame = decoder.read_next_frame().unwrap().unwrap();
+        let rgba = frame.buffer.as_ref();
+        assert_eq!(rgba.len(), 64 * 64 * 4);
+        for y in 0..64 {
+            for x in 0..64 {
+                let alpha = rgba[(y * 64 + x) * 4 + 3];
+                if y >= 32 {
+                    assert_eq!(alpha, 0, "bottom half must stay transparent");
+                } else {
+                    assert_eq!(alpha, 255, "top half must stay opaque");
+                }
+            }
+        }
+        fs::remove_file(path).ok();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn gif_fast_path_matches_legacy_from_rgba_speed_byte_for_byte() {
+        // Fixtures staying on the <=256-color fast path: 255 unique opaque
+        // colors, and a flat frame with a fully transparent bottom half.
+        let mut fixtures = vec![
+            (0..64 * 64)
+                .flat_map(|i| {
+                    let x = i % 64;
+                    let y = i / 64;
+                    [(x % 15) as u8 * 8, (y % 17) as u8 * 8, 128, 255]
+                })
+                .collect::<Vec<u8>>(),
+            (0..64 * 64)
+                .flat_map(|i| {
+                    let y = i / 64;
+                    if y >= 32 {
+                        [0, 0, 0, 0]
+                    } else {
+                        [10, 20, 200, 255]
+                    }
+                })
+                .collect::<Vec<u8>>(),
+        ];
+
+        for rgba in &mut fixtures {
+            let transparent = gif_prepass(rgba);
+            let colors = gif_unique_colors(rgba).expect("fixture must stay on the fast path");
+            let ours = exact_palette_gif_frame(colors, rgba, 64, 64, transparent);
+            let legacy = gif::Frame::from_rgba_speed(64, 64, rgba, 10);
+            assert_eq!(ours.width, legacy.width);
+            assert_eq!(ours.height, legacy.height);
+            assert_eq!(ours.palette, legacy.palette);
+            assert_eq!(ours.transparent, legacy.transparent);
+            assert_eq!(ours.buffer, legacy.buffer);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
