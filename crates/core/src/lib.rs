@@ -16,6 +16,7 @@ pub mod back_equipment;
 pub mod body;
 pub mod camera;
 pub mod character;
+pub mod check;
 pub mod classifier;
 pub mod constants;
 pub mod converter;
