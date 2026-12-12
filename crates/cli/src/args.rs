@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use eidolon_core::check::{CheckKind, Severity};
 use eidolon_core::visibility::BodyPartId;
 use eidolon_core::{animation::AnimationPreset, character::Posture};
 
@@ -13,7 +14,9 @@ use eidolon_core::{animation::AnimationPreset, character::Posture};
                   eidolon render skin.png out.webp --slim --posture wave\n  \
                   eidolon render skin.png walk.gif --animate --posture walk\n  \
                   eidolon preview skin.png --cam-zoom 2.0\n  \
-                  eidolon convert old_skin.png new_skin.png"
+                  eidolon convert old_skin.png new_skin.png\n  \
+                  eidolon check skin.png --kind classic --strict\n  \
+                  eidolon check cape.png --kind cape --json"
 )]
 pub struct Args {
     #[command(subcommand)]
@@ -37,6 +40,42 @@ pub enum BodyPartCli {
     LeftArm,
     RightLeg,
     LeftLeg,
+}
+
+/// Texture kind for the `check` subcommand.
+#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
+pub enum KindCli {
+    Classic,
+    Slim,
+    Cape,
+}
+
+impl From<KindCli> for CheckKind {
+    fn from(value: KindCli) -> Self {
+        match value {
+            KindCli::Classic => Self::Classic,
+            KindCli::Slim => Self::Slim,
+            KindCli::Cape => Self::Cape,
+        }
+    }
+}
+
+/// Minimum severity shown by the `check` subcommand.
+#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
+pub enum LevelCli {
+    Error,
+    Warn,
+    Info,
+}
+
+impl From<LevelCli> for Severity {
+    fn from(value: LevelCli) -> Self {
+        match value {
+            LevelCli::Error => Self::Error,
+            LevelCli::Warn => Self::Warn,
+            LevelCli::Info => Self::Info,
+        }
+    }
 }
 
 impl From<BodyPartCli> for BodyPartId {
@@ -320,6 +359,32 @@ pub enum Command {
         /// Output format in JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Validate a texture against the Minecraft asset-specification rule set.
+    ///
+    /// Judgments use only UV layout and alpha (RGB content is never read);
+    /// the image is never rewritten. Exit codes: 1 when errors are found
+    /// (with --strict, warnings too), 2 for argument/read/decode failures.
+    Check {
+        /// Path to the texture PNG image.
+        texture: PathBuf,
+        /// Texture kind the image must conform to.
+        #[arg(long, value_enum)]
+        kind: KindCli,
+        /// Output findings as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Treat warnings as failures (exit code 1).
+        #[arg(long)]
+        strict: bool,
+        /// Rule ID to skip entirely (scanning, judgment, and exit code).
+        /// Repeatable.
+        #[arg(long = "ignore", value_name = "ID")]
+        ignore: Vec<String>,
+        /// Only show findings at this severity or above; does not change the
+        /// judgment or the exit code. Defaults to info (everything).
+        #[arg(long, value_enum)]
+        level: Option<LevelCli>,
     },
 }
 
@@ -1037,5 +1102,102 @@ mod tests {
         // --help should print and exit
         let result = Args::try_parse_from(["eidolon", "render", "--help"]);
         assert!(result.is_err()); // clap exits on help by default
+    }
+
+    // ── check ──
+
+    #[test]
+    fn cli_check_minimal() {
+        let args = Args::try_parse_from(["eidolon", "check", "skin.png", "--kind", "classic"])
+            .expect("minimal check parse");
+        let Command::Check {
+            texture,
+            kind,
+            json,
+            strict,
+            ignore,
+            level,
+        } = args.command
+        else {
+            panic!("Expected Check");
+        };
+        assert_eq!(texture, PathBuf::from("skin.png"));
+        assert_eq!(kind, KindCli::Classic);
+        assert!(!json);
+        assert!(!strict);
+        assert!(ignore.is_empty());
+        assert_eq!(level, None);
+    }
+
+    #[test]
+    fn cli_check_requires_kind() {
+        assert!(Args::try_parse_from(["eidolon", "check", "skin.png"]).is_err());
+    }
+
+    #[test]
+    fn cli_check_all_options() {
+        let args = Args::try_parse_from([
+            "eidolon",
+            "check",
+            "cape.png",
+            "--kind",
+            "cape",
+            "--json",
+            "--strict",
+            "--ignore",
+            "texture.hd_scale",
+            "--ignore",
+            "cape.region_empty",
+            "--level",
+            "warn",
+        ])
+        .expect("full check parse");
+        let Command::Check {
+            texture,
+            kind,
+            json,
+            strict,
+            ignore,
+            level,
+        } = args.command
+        else {
+            panic!("Expected Check");
+        };
+        assert_eq!(texture, PathBuf::from("cape.png"));
+        assert_eq!(kind, KindCli::Cape);
+        assert!(json);
+        assert!(strict);
+        assert_eq!(ignore, vec!["texture.hd_scale", "cape.region_empty"]);
+        assert_eq!(level, Some(LevelCli::Warn));
+    }
+
+    #[test]
+    fn cli_check_accepts_every_kind_and_level() {
+        for kind in ["classic", "slim", "cape"] {
+            assert!(
+                Args::try_parse_from(["eidolon", "check", "skin.png", "--kind", kind]).is_ok(),
+                "{kind} should be accepted"
+            );
+        }
+        for level in ["error", "warn", "info"] {
+            assert!(
+                Args::try_parse_from([
+                    "eidolon", "check", "skin.png", "--kind", "classic", "--level", level,
+                ])
+                .is_ok(),
+                "{level} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn cli_check_rejects_unknown_kind_and_level() {
+        assert!(
+            Args::try_parse_from(["eidolon", "check", "skin.png", "--kind", "elytra"]).is_err()
+        );
+        assert!(Args::try_parse_from([
+            "eidolon", "check", "skin.png", "--kind", "classic", "--level", "fatal",
+        ])
+        .is_err());
     }
 }
