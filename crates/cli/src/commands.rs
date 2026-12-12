@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use eidolon_core::check::{self, CheckKind, CheckOptions, Report, Severity};
 use eidolon_core::{
     assets::RawSkin,
     output::{write_output, OutputIntent},
@@ -198,4 +199,399 @@ pub fn run_identify(texture: PathBuf, json: bool) -> Result<(), Box<dyn std::err
         println!("Description: {}", report.description);
     }
     Ok(())
+}
+
+/// Run the `check` subcommand and return its process exit code:
+/// `0` clean, `1` findings (errors, or warnings with `--strict`),
+/// `2` argument/read/decode failures.
+pub fn run_check(
+    texture: PathBuf,
+    kind: CheckKind,
+    json: bool,
+    strict: bool,
+    ignore: Vec<String>,
+    level: Option<Severity>,
+) -> u8 {
+    let opts = CheckOptions {
+        min_level: level.unwrap_or(Severity::Info),
+        ignore,
+    };
+
+    let bytes = match std::fs::read(&texture) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            error!("Failed to read '{}': {}", texture.display(), e);
+            return 2;
+        }
+    };
+
+    let report = match check::check_bytes(&bytes, kind, &opts) {
+        Ok(report) => report,
+        Err(e) => {
+            error!("Failed to decode '{}': {}", texture.display(), e);
+            return 2;
+        }
+    };
+
+    if json {
+        println!("{}", report_to_json(&report));
+    } else {
+        print!("{}", report_to_text(&texture, &report, strict));
+    }
+
+    if report.is_clean(strict) {
+        0
+    } else {
+        1
+    }
+}
+
+/// Render a `check` report as the human-readable text format.
+///
+/// The `Result` line always reflects the complete judgment: `FAIL` when
+/// errors are found, or when warnings are found under `strict`.
+pub(crate) fn report_to_text(path: &Path, report: &Report, strict: bool) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("File: {}\n", path.display()));
+    out.push_str(&format!("Kind: {}\n", report.kind.as_str()));
+    out.push_str(&format!("Dimensions: {}x{}\n", report.width, report.height));
+    out.push_str(&format!("Scale: {}\n", report.scale));
+    let verdict = if report.is_clean(strict) {
+        "OK"
+    } else {
+        "FAIL"
+    };
+    out.push_str(&format!(
+        "Result: {} ({} error, {} warn, {} info)\n",
+        verdict, report.summary.error, report.summary.warn, report.summary.info
+    ));
+    for finding in &report.findings {
+        out.push_str(&format!(
+            "[{}] {}: {}\n",
+            finding.severity.as_str(),
+            finding.id,
+            finding.message
+        ));
+    }
+    out
+}
+
+/// Render a `check` report as the JSON output format.
+pub(crate) fn report_to_json(report: &Report) -> String {
+    let findings: Vec<serde_json::Value> = report
+        .findings
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "id": f.id,
+                "severity": f.severity.as_str(),
+                "region": f.region,
+                "count": f.count,
+                "first_pixel": f.first_pixel.map(|p| serde_json::json!({
+                    "x": p.x, "y": p.y, "alpha": p.alpha,
+                })),
+                "message": f.message,
+            })
+        })
+        .collect();
+    let output = serde_json::json!({
+        "kind": report.kind.as_str(),
+        "width": report.width,
+        "height": report.height,
+        "scale": report.scale,
+        "findings": findings,
+        "summary": {
+            "error": report.summary.error,
+            "warn": report.summary.warn,
+            "info": report.summary.info,
+        },
+    });
+    serde_json::to_string_pretty(&output).expect("report serializes to JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eidolon_core::check::{CheckOptions, PixelRef, Severity as CheckSeverity};
+
+    fn sample_path(name: &str) -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/")).join(name)
+    }
+
+    // ── run_check exit codes against the acceptance-matrix samples ──
+
+    #[test]
+    fn check_exit_codes_match_the_acceptance_matrix() {
+        // bingling_sama: only an info statement -> 0 (also with --strict).
+        assert_eq!(
+            run_check(
+                sample_path("bingling_sama.png"),
+                CheckKind::Classic,
+                false,
+                false,
+                vec![],
+                None
+            ),
+            0
+        );
+        assert_eq!(
+            run_check(
+                sample_path("bingling_sama.png"),
+                CheckKind::Classic,
+                false,
+                true,
+                vec![],
+                None
+            ),
+            0
+        );
+        // undefinedR2: warnings only -> 0, but 1 with --strict.
+        assert_eq!(
+            run_check(
+                sample_path("undefinedR2.png"),
+                CheckKind::Classic,
+                false,
+                false,
+                vec![],
+                None
+            ),
+            0
+        );
+        assert_eq!(
+            run_check(
+                sample_path("undefinedR2.png"),
+                CheckKind::Classic,
+                false,
+                true,
+                vec![],
+                None
+            ),
+            1
+        );
+        // SSSSSteven: error -> 1.
+        assert_eq!(
+            run_check(
+                sample_path("SSSSSteven.png"),
+                CheckKind::Classic,
+                false,
+                false,
+                vec![],
+                None
+            ),
+            1
+        );
+        // Turtle_Cape: only an info statement -> 0.
+        assert_eq!(
+            run_check(
+                sample_path("Turtle_Cape.png"),
+                CheckKind::Cape,
+                false,
+                false,
+                vec![],
+                None
+            ),
+            0
+        );
+        assert_eq!(
+            run_check(
+                sample_path("Turtle_Cape.png"),
+                CheckKind::Cape,
+                false,
+                true,
+                vec![],
+                None
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn check_missing_file_exits_2() {
+        assert_eq!(
+            run_check(
+                PathBuf::from("no/such/file.png"),
+                CheckKind::Classic,
+                false,
+                false,
+                vec![],
+                None
+            ),
+            2
+        );
+    }
+
+    #[test]
+    fn check_undecodable_file_exits_2() {
+        let dir = std::env::temp_dir().join("eidolon-cli-check-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("not-an-image.png");
+        std::fs::write(&path, b"definitely not an image").unwrap();
+        assert_eq!(
+            run_check(path, CheckKind::Classic, false, false, vec![], None),
+            2
+        );
+    }
+
+    #[test]
+    fn check_ignore_removes_the_offending_rule() {
+        // Ignoring the only error makes SSSSSteven clean (non-strict).
+        assert_eq!(
+            run_check(
+                sample_path("SSSSSteven.png"),
+                CheckKind::Classic,
+                false,
+                false,
+                vec!["skin.base_alpha_not_opaque".to_owned()],
+                None,
+            ),
+            0
+        );
+        // Ignoring the warning additionally makes --strict pass.
+        assert_eq!(
+            run_check(
+                sample_path("SSSSSteven.png"),
+                CheckKind::Classic,
+                false,
+                true,
+                vec![
+                    "skin.base_alpha_not_opaque".to_owned(),
+                    "skin.unused_uv_nontransparent".to_owned(),
+                ],
+                None,
+            ),
+            0
+        );
+    }
+
+    // ── report formatting ──
+
+    #[test]
+    fn report_to_text_lists_header_result_and_findings() {
+        let bytes = std::fs::read(sample_path("SSSSSteven.png")).unwrap();
+        let report =
+            check::check_bytes(&bytes, CheckKind::Classic, &CheckOptions::default()).unwrap();
+        let text = report_to_text(Path::new("skin.png"), &report, false);
+        assert!(text.starts_with("File: skin.png\nKind: classic\nDimensions: 64x32\nScale: 1\n"));
+        assert!(text.contains("Result: FAIL (1 error, 1 warn, 1 info)\n"));
+        assert!(text.contains("[error] skin.base_alpha_not_opaque: 3 pixel(s)"));
+        assert!(text.contains("[warn] skin.unused_uv_nontransparent: 1 pixel(s)"));
+        assert!(text.contains("[info] mc.base_alpha_rewritten: 355 pixel(s)"));
+    }
+
+    #[test]
+    fn report_to_text_reflects_strict_warnings_in_the_verdict() {
+        let bytes = std::fs::read(sample_path("undefinedR2.png")).unwrap();
+        let report =
+            check::check_bytes(&bytes, CheckKind::Classic, &CheckOptions::default()).unwrap();
+
+        // Warnings only: OK without --strict, FAIL with --strict.
+        let text = report_to_text(Path::new("skin.png"), &report, false);
+        assert!(text.contains("Result: OK (0 error, 1 warn, 1 info)\n"));
+        let text = report_to_text(Path::new("skin.png"), &report, true);
+        assert!(text.contains("Result: FAIL (0 error, 1 warn, 1 info)\n"));
+    }
+
+    #[test]
+    fn report_to_json_matches_the_contract_shape() {
+        let bytes = std::fs::read(sample_path("Turtle_Cape.png")).unwrap();
+        let report = check::check_bytes(&bytes, CheckKind::Cape, &CheckOptions::default()).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&report_to_json(&report)).unwrap();
+        assert_eq!(json["kind"], "cape");
+        assert_eq!(json["width"], 64);
+        assert_eq!(json["height"], 32);
+        assert_eq!(json["scale"], 1);
+        assert_eq!(
+            json["summary"],
+            serde_json::json!({"error": 0, "warn": 0, "info": 1})
+        );
+        let finding = &json["findings"][0];
+        assert_eq!(finding["id"], "atlas.elytra_region_present");
+        assert_eq!(finding["severity"], "info");
+        assert_eq!(finding["region"], "elytra");
+        assert_eq!(finding["count"], 205);
+        assert_eq!(
+            finding["first_pixel"],
+            serde_json::json!({"x": 34, "y": 2, "alpha": 255})
+        );
+    }
+
+    #[test]
+    fn report_to_json_first_pixel_is_null_when_absent() {
+        // The region-empty finding has no matching pixel, so first_pixel is null.
+        let report = Report {
+            kind: CheckKind::Cape,
+            width: 64,
+            height: 32,
+            scale: 1,
+            findings: vec![eidolon_core::check::Finding {
+                id: "cape.region_empty".to_owned(),
+                severity: Severity::Warn,
+                region: "cape".to_owned(),
+                count: 0,
+                first_pixel: None,
+                message: "the cape region is entirely transparent".to_owned(),
+            }],
+            summary: eidolon_core::check::Summary {
+                error: 0,
+                warn: 1,
+                info: 0,
+            },
+        };
+        let json: serde_json::Value = serde_json::from_str(&report_to_json(&report)).unwrap();
+        let finding = json["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "cape.region_empty")
+            .expect("cape.region_empty finding");
+        assert_eq!(finding["first_pixel"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn level_filter_hides_findings_but_summary_stays_complete() {
+        let bytes = std::fs::read(sample_path("SSSSSteven.png")).unwrap();
+        let opts = CheckOptions::default().with_min_level(Severity::Warn);
+        let report = check::check_bytes(&bytes, CheckKind::Classic, &opts).unwrap();
+        assert_eq!(
+            report.summary,
+            eidolon_core::check::Summary {
+                error: 1,
+                warn: 1,
+                info: 1
+            }
+        );
+        let text = report_to_text(Path::new("skin.png"), &report, false);
+        assert!(text.contains("Result: FAIL (1 error, 1 warn, 1 info)\n"));
+        assert!(!text.contains("[info]"));
+        let json: serde_json::Value = serde_json::from_str(&report_to_json(&report)).unwrap();
+        assert_eq!(
+            json["summary"],
+            serde_json::json!({"error": 1, "warn": 1, "info": 1})
+        );
+        assert_eq!(json["findings"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn first_pixel_round_trips_through_text_output() {
+        let report = check::check_bytes(
+            &std::fs::read(sample_path("undefinedR2.png")).unwrap(),
+            CheckKind::Classic,
+            &CheckOptions::default(),
+        )
+        .unwrap();
+        let unused = report
+            .findings
+            .iter()
+            .find(|f| f.id == "skin.unused_uv_nontransparent")
+            .unwrap();
+        assert_eq!(
+            unused.first_pixel,
+            Some(PixelRef {
+                x: 56,
+                y: 16,
+                alpha: 255
+            })
+        );
+        assert_eq!(unused.severity, CheckSeverity::Warn);
+    }
 }
