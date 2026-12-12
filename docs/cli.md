@@ -321,7 +321,7 @@ eidolon check resources/Turtle_Cape.png --kind cape --json
 }
 ```
 
-The `--level` flag only filters the findings shown (and the corresponding text lines); the `Result` line and the JSON `summary` always reflect the complete judgment.
+The `--level` flag only filters the findings shown (and the corresponding text lines); the `Result` line and the JSON `summary` always reflect the complete judgment. `first_pixel` is an `{"x","y","alpha"}` object for the first matching pixel in scan order, or `null` for findings without a matching pixel (front gates, empty info statements).
 
 ## Help
 
