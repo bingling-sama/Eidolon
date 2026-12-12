@@ -300,10 +300,10 @@ pub(crate) fn classify_dims(kind: CheckKind, width: u32, height: u32) -> Option<
                 (width.is_multiple_of(64)
                     && height.is_multiple_of(32)
                     && width_scale == height_scale)
-                .then_some(Dims {
-                    layout: Layout::Legacy,
-                    scale: width_scale,
-                })
+                    .then_some(Dims {
+                        layout: Layout::Legacy,
+                        scale: width_scale,
+                    })
             } else {
                 None
             }
