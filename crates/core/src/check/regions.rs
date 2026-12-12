@@ -8,7 +8,7 @@
 
 use super::{CheckKind, Rect};
 
-const fn r(x0: u32, y0: u32, x1: u32, y1: u32) -> Rect {
+const fn rect(x0: u32, y0: u32, x1: u32, y1: u32) -> Rect {
     Rect::new(x0, y0, x1, y1)
 }
 
@@ -31,67 +31,67 @@ pub(crate) const CLASSIC_BASE: [BoxFaces; 6] = [
     BoxFaces {
         name: "head",
         faces: faces(
-            r(8, 0, 16, 8),
-            r(16, 0, 24, 8),
-            r(0, 8, 8, 16),
-            r(8, 8, 16, 16),
-            r(16, 8, 24, 16),
-            r(24, 8, 32, 16),
+            rect(8, 0, 16, 8),
+            rect(16, 0, 24, 8),
+            rect(0, 8, 8, 16),
+            rect(8, 8, 16, 16),
+            rect(16, 8, 24, 16),
+            rect(24, 8, 32, 16),
         ),
     },
     BoxFaces {
         name: "torso",
         faces: faces(
-            r(20, 16, 28, 20),
-            r(28, 16, 36, 20),
-            r(16, 20, 20, 32),
-            r(20, 20, 28, 32),
-            r(28, 20, 32, 32),
-            r(32, 20, 40, 32),
+            rect(20, 16, 28, 20),
+            rect(28, 16, 36, 20),
+            rect(16, 20, 20, 32),
+            rect(20, 20, 28, 32),
+            rect(28, 20, 32, 32),
+            rect(32, 20, 40, 32),
         ),
     },
     BoxFaces {
         name: "right_arm",
         faces: faces(
-            r(44, 16, 48, 20),
-            r(48, 16, 52, 20),
-            r(40, 20, 44, 32),
-            r(44, 20, 48, 32),
-            r(48, 20, 52, 32),
-            r(52, 20, 56, 32),
+            rect(44, 16, 48, 20),
+            rect(48, 16, 52, 20),
+            rect(40, 20, 44, 32),
+            rect(44, 20, 48, 32),
+            rect(48, 20, 52, 32),
+            rect(52, 20, 56, 32),
         ),
     },
     BoxFaces {
         name: "right_leg",
         faces: faces(
-            r(4, 16, 8, 20),
-            r(8, 16, 12, 20),
-            r(0, 20, 4, 32),
-            r(4, 20, 8, 32),
-            r(8, 20, 12, 32),
-            r(12, 20, 16, 32),
+            rect(4, 16, 8, 20),
+            rect(8, 16, 12, 20),
+            rect(0, 20, 4, 32),
+            rect(4, 20, 8, 32),
+            rect(8, 20, 12, 32),
+            rect(12, 20, 16, 32),
         ),
     },
     BoxFaces {
         name: "left_arm",
         faces: faces(
-            r(36, 48, 40, 52),
-            r(40, 48, 44, 52),
-            r(32, 52, 36, 64),
-            r(36, 52, 40, 64),
-            r(40, 52, 44, 64),
-            r(44, 52, 48, 64),
+            rect(36, 48, 40, 52),
+            rect(40, 48, 44, 52),
+            rect(32, 52, 36, 64),
+            rect(36, 52, 40, 64),
+            rect(40, 52, 44, 64),
+            rect(44, 52, 48, 64),
         ),
     },
     BoxFaces {
         name: "left_leg",
         faces: faces(
-            r(20, 48, 24, 52),
-            r(24, 48, 28, 52),
-            r(16, 52, 20, 64),
-            r(20, 52, 24, 64),
-            r(24, 52, 28, 64),
-            r(28, 52, 32, 64),
+            rect(20, 48, 24, 52),
+            rect(24, 48, 28, 52),
+            rect(16, 52, 20, 64),
+            rect(20, 52, 24, 64),
+            rect(24, 52, 28, 64),
+            rect(28, 52, 32, 64),
         ),
     },
 ];
@@ -101,67 +101,67 @@ pub(crate) const CLASSIC_OVERLAY: [BoxFaces; 6] = [
     BoxFaces {
         name: "hat",
         faces: faces(
-            r(40, 0, 48, 8),
-            r(48, 0, 56, 8),
-            r(32, 8, 40, 16),
-            r(40, 8, 48, 16),
-            r(48, 8, 56, 16),
-            r(56, 8, 64, 16),
+            rect(40, 0, 48, 8),
+            rect(48, 0, 56, 8),
+            rect(32, 8, 40, 16),
+            rect(40, 8, 48, 16),
+            rect(48, 8, 56, 16),
+            rect(56, 8, 64, 16),
         ),
     },
     BoxFaces {
         name: "torso",
         faces: faces(
-            r(20, 32, 28, 36),
-            r(28, 32, 36, 36),
-            r(16, 36, 20, 48),
-            r(20, 36, 28, 48),
-            r(28, 36, 32, 48),
-            r(32, 36, 40, 48),
+            rect(20, 32, 28, 36),
+            rect(28, 32, 36, 36),
+            rect(16, 36, 20, 48),
+            rect(20, 36, 28, 48),
+            rect(28, 36, 32, 48),
+            rect(32, 36, 40, 48),
         ),
     },
     BoxFaces {
         name: "right_arm",
         faces: faces(
-            r(44, 32, 48, 36),
-            r(48, 32, 52, 36),
-            r(40, 36, 44, 48),
-            r(44, 36, 48, 48),
-            r(48, 36, 52, 48),
-            r(52, 36, 56, 48),
+            rect(44, 32, 48, 36),
+            rect(48, 32, 52, 36),
+            rect(40, 36, 44, 48),
+            rect(44, 36, 48, 48),
+            rect(48, 36, 52, 48),
+            rect(52, 36, 56, 48),
         ),
     },
     BoxFaces {
         name: "right_leg",
         faces: faces(
-            r(4, 32, 8, 36),
-            r(8, 32, 12, 36),
-            r(0, 36, 4, 48),
-            r(4, 36, 8, 48),
-            r(8, 36, 12, 48),
-            r(12, 36, 16, 48),
+            rect(4, 32, 8, 36),
+            rect(8, 32, 12, 36),
+            rect(0, 36, 4, 48),
+            rect(4, 36, 8, 48),
+            rect(8, 36, 12, 48),
+            rect(12, 36, 16, 48),
         ),
     },
     BoxFaces {
         name: "left_arm",
         faces: faces(
-            r(52, 48, 56, 52),
-            r(56, 48, 60, 52),
-            r(48, 52, 52, 64),
-            r(52, 52, 56, 64),
-            r(56, 52, 60, 64),
-            r(60, 52, 64, 64),
+            rect(52, 48, 56, 52),
+            rect(56, 48, 60, 52),
+            rect(48, 52, 52, 64),
+            rect(52, 52, 56, 64),
+            rect(56, 52, 60, 64),
+            rect(60, 52, 64, 64),
         ),
     },
     BoxFaces {
         name: "left_leg",
         faces: faces(
-            r(4, 48, 8, 52),
-            r(8, 48, 12, 52),
-            r(0, 52, 4, 64),
-            r(4, 52, 8, 64),
-            r(8, 52, 12, 64),
-            r(12, 52, 16, 64),
+            rect(4, 48, 8, 52),
+            rect(8, 48, 12, 52),
+            rect(0, 52, 4, 64),
+            rect(4, 52, 8, 64),
+            rect(8, 52, 12, 64),
+            rect(12, 52, 16, 64),
         ),
     },
 ];
@@ -170,12 +170,12 @@ pub(crate) const CLASSIC_OVERLAY: [BoxFaces; 6] = [
 pub(crate) const SLIM_RIGHT_ARM: BoxFaces = BoxFaces {
     name: "right_arm",
     faces: faces(
-        r(44, 16, 47, 20),
-        r(47, 16, 50, 20),
-        r(40, 20, 44, 32),
-        r(44, 20, 47, 32),
-        r(47, 20, 51, 32),
-        r(51, 20, 54, 32),
+        rect(44, 16, 47, 20),
+        rect(47, 16, 50, 20),
+        rect(40, 20, 44, 32),
+        rect(44, 20, 47, 32),
+        rect(47, 20, 51, 32),
+        rect(51, 20, 54, 32),
     ),
 };
 
@@ -183,12 +183,12 @@ pub(crate) const SLIM_RIGHT_ARM: BoxFaces = BoxFaces {
 pub(crate) const SLIM_LEFT_ARM: BoxFaces = BoxFaces {
     name: "left_arm",
     faces: faces(
-        r(36, 48, 39, 52),
-        r(39, 48, 42, 52),
-        r(32, 52, 36, 64),
-        r(36, 52, 39, 64),
-        r(39, 52, 43, 64),
-        r(43, 52, 46, 64),
+        rect(36, 48, 39, 52),
+        rect(39, 48, 42, 52),
+        rect(32, 52, 36, 64),
+        rect(36, 52, 39, 64),
+        rect(39, 52, 43, 64),
+        rect(43, 52, 46, 64),
     ),
 };
 
@@ -196,12 +196,12 @@ pub(crate) const SLIM_LEFT_ARM: BoxFaces = BoxFaces {
 pub(crate) const SLIM_RIGHT_SLEEVE: BoxFaces = BoxFaces {
     name: "right_arm",
     faces: faces(
-        r(44, 32, 47, 36),
-        r(47, 32, 50, 36),
-        r(40, 36, 44, 48),
-        r(44, 36, 47, 48),
-        r(47, 36, 51, 48),
-        r(51, 36, 54, 48),
+        rect(44, 32, 47, 36),
+        rect(47, 32, 50, 36),
+        rect(40, 36, 44, 48),
+        rect(44, 36, 47, 48),
+        rect(47, 36, 51, 48),
+        rect(51, 36, 54, 48),
     ),
 };
 
@@ -209,12 +209,12 @@ pub(crate) const SLIM_RIGHT_SLEEVE: BoxFaces = BoxFaces {
 pub(crate) const SLIM_LEFT_SLEEVE: BoxFaces = BoxFaces {
     name: "left_arm",
     faces: faces(
-        r(52, 48, 55, 52),
-        r(55, 48, 58, 52),
-        r(48, 52, 52, 64),
-        r(52, 52, 55, 64),
-        r(55, 52, 59, 64),
-        r(59, 52, 62, 64),
+        rect(52, 48, 55, 52),
+        rect(55, 48, 58, 52),
+        rect(48, 52, 52, 64),
+        rect(52, 52, 55, 64),
+        rect(55, 52, 59, 64),
+        rect(59, 52, 62, 64),
     ),
 };
 
@@ -229,31 +229,35 @@ pub(crate) const LEGACY_BASE: [BoxFaces; 4] = [
 
 /// Cape 64x32 six faces (`10x16x1` box, texOffs `(0,0)`, UV scale `(1, 0.5)`).
 pub(crate) const CAPE_FACES: Faces = faces(
-    r(1, 0, 11, 1),
-    r(11, 0, 21, 1),
-    r(0, 1, 1, 17),
-    r(1, 1, 11, 17),
-    r(11, 1, 12, 17),
-    r(12, 1, 22, 17),
+    rect(1, 0, 11, 1),
+    rect(11, 0, 21, 1),
+    rect(0, 1, 1, 17),
+    rect(1, 1, 11, 17),
+    rect(11, 1, 12, 17),
+    rect(12, 1, 22, 17),
 );
 
 /// Elytra 64x32 six faces (+X, -X, top, bottom, +Z exterior, -Z interior).
 pub(crate) const ELYTRA_FACES: Faces = faces(
-    r(34, 2, 36, 22),
-    r(22, 2, 24, 22),
-    r(24, 0, 34, 2),
-    r(34, 0, 44, 1),
-    r(36, 2, 46, 22),
-    r(24, 2, 34, 22),
+    rect(34, 2, 36, 22),
+    rect(22, 2, 24, 22),
+    rect(24, 0, 34, 2),
+    rect(34, 0, 44, 1),
+    rect(36, 2, 46, 22),
+    rect(24, 2, 34, 22),
 );
 
 /// `setNoAlpha` rectangles the MC client force-writes to alpha 255
 /// (informational `mc.base_alpha_rewritten`).
-pub(crate) const SET_NO_ALPHA: [Rect; 3] = [r(0, 0, 32, 16), r(0, 16, 64, 32), r(16, 48, 48, 64)];
+pub(crate) const SET_NO_ALPHA: [Rect; 3] = [
+    rect(0, 0, 32, 16),
+    rect(0, 16, 64, 32),
+    rect(16, 48, 48, 64),
+];
 
 /// Legacy transparency-hack region `(32,0)-(64,32)`; only excluded from the
 /// unused-UV rule for 2:1 layouts.
-pub(crate) const HACK_REGION: Rect = r(32, 0, 64, 32);
+pub(crate) const HACK_REGION: Rect = rect(32, 0, 64, 32);
 
 /// Skin atlas layout selected by the dimensions gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,13 +399,13 @@ fn with_slim_arms(
 
 /// Auxiliary regions scaled to the image and clamped to its bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Aux {
+pub(crate) struct AuxRegions {
     pub set_no_alpha: Vec<Rect>,
     pub hack: Rect,
 }
 
-pub(crate) fn build_aux(scale: u32, width: u32, height: u32) -> Aux {
-    Aux {
+pub(crate) fn build_aux(scale: u32, width: u32, height: u32) -> AuxRegions {
+    AuxRegions {
         set_no_alpha: SET_NO_ALPHA
             .iter()
             .map(|rect| rect.scaled(scale).clamped_to(width, height))
@@ -450,12 +454,12 @@ mod tests {
     #[test]
     fn head_faces_match_the_rule_set_table() {
         let head = &CLASSIC_BASE[0].faces;
-        assert_eq!(head[0], r(8, 0, 16, 8));
-        assert_eq!(head[1], r(16, 0, 24, 8));
-        assert_eq!(head[2], r(0, 8, 8, 16));
-        assert_eq!(head[3], r(8, 8, 16, 16));
-        assert_eq!(head[4], r(16, 8, 24, 16));
-        assert_eq!(head[5], r(24, 8, 32, 16));
+        assert_eq!(head[0], rect(8, 0, 16, 8));
+        assert_eq!(head[1], rect(16, 0, 24, 8));
+        assert_eq!(head[2], rect(0, 8, 8, 16));
+        assert_eq!(head[3], rect(8, 8, 16, 16));
+        assert_eq!(head[4], rect(16, 8, 24, 16));
+        assert_eq!(head[5], rect(24, 8, 32, 16));
     }
 
     #[test]
@@ -463,23 +467,23 @@ mod tests {
         assert_eq!(
             CAPE_FACES,
             faces(
-                r(1, 0, 11, 1),
-                r(11, 0, 21, 1),
-                r(0, 1, 1, 17),
-                r(1, 1, 11, 17),
-                r(11, 1, 12, 17),
-                r(12, 1, 22, 17),
+                rect(1, 0, 11, 1),
+                rect(11, 0, 21, 1),
+                rect(0, 1, 1, 17),
+                rect(1, 1, 11, 17),
+                rect(11, 1, 12, 17),
+                rect(12, 1, 22, 17),
             )
         );
         assert_eq!(
             ELYTRA_FACES,
             faces(
-                r(34, 2, 36, 22),
-                r(22, 2, 24, 22),
-                r(24, 0, 34, 2),
-                r(34, 0, 44, 1),
-                r(36, 2, 46, 22),
-                r(24, 2, 34, 22),
+                rect(34, 2, 36, 22),
+                rect(22, 2, 24, 22),
+                rect(24, 0, 34, 2),
+                rect(34, 0, 44, 1),
+                rect(36, 2, 46, 22),
+                rect(24, 2, 34, 22),
             )
         );
     }
@@ -594,8 +598,8 @@ mod tests {
         let Atlas::Skin { base, .. } = atlas else {
             panic!("skin atlas expected");
         };
-        assert_eq!(base[0].faces[0], r(16, 0, 32, 16));
-        assert_eq!(base[0].faces[2], r(0, 16, 16, 32));
+        assert_eq!(base[0].faces[0], rect(16, 0, 32, 16));
+        assert_eq!(base[0].faces[2], rect(0, 16, 16, 32));
 
         let cape = build_atlas(
             CheckKind::Cape,
@@ -607,20 +611,27 @@ mod tests {
         let Atlas::Cape { cape, elytra } = cape else {
             panic!("cape atlas expected");
         };
-        assert_eq!(cape[0], r(2, 0, 22, 2));
-        assert_eq!(elytra[0], r(68, 4, 72, 44));
+        assert_eq!(cape[0], rect(2, 0, 22, 2));
+        assert_eq!(elytra[0], rect(68, 4, 72, 44));
     }
 
     #[test]
     fn aux_set_no_alpha_is_clamped_for_legacy_images() {
         let aux = build_aux(1, 64, 32);
-        assert_eq!(aux.set_no_alpha, vec![r(0, 0, 32, 16), r(0, 16, 64, 32)]);
-        assert_eq!(aux.hack, r(32, 0, 64, 32));
+        assert_eq!(
+            aux.set_no_alpha,
+            vec![rect(0, 0, 32, 16), rect(0, 16, 64, 32)]
+        );
+        assert_eq!(aux.hack, rect(32, 0, 64, 32));
 
         let aux = build_aux(1, 64, 64);
         assert_eq!(
             aux.set_no_alpha,
-            vec![r(0, 0, 32, 16), r(0, 16, 64, 32), r(16, 48, 48, 64)]
+            vec![
+                rect(0, 0, 32, 16),
+                rect(0, 16, 64, 32),
+                rect(16, 48, 48, 64)
+            ]
         );
     }
 

@@ -26,7 +26,7 @@
 //! (with `count == 0` when nothing matched); `mc.base_alpha_rewritten` reverts
 //! to hit-based when promoted to warn under HD.
 
-use super::regions::{self, Atlas, Aux, Dims, Layout};
+use super::regions::{self, Atlas, AuxRegions, Dims, Layout};
 use super::{CheckKind, CheckOptions, Finding, PixelRef, Rect, Report, Severity, Summary};
 use image::{DynamicImage, GenericImageView};
 
@@ -183,11 +183,29 @@ fn push(
     });
 }
 
+/// Shared `texture.hd_scale` warning (applies to every kind).
+fn push_hd_scale(out: &mut Vec<Finding>, dims: Dims, ignored: &impl Fn(&str) -> bool) {
+    if dims.scale > 1 && !ignored("texture.hd_scale") {
+        push(
+            out,
+            "texture.hd_scale",
+            Severity::Warn,
+            "global",
+            u64::from(dims.scale),
+            None,
+            format!(
+                "HD texture at scale {}x (the MC client only loads 64x32/64x64 natively)",
+                dims.scale
+            ),
+        );
+    }
+}
+
 fn check_skin(
     image: &DynamicImage,
     dims: Dims,
     atlas: &Atlas,
-    aux: &Aux,
+    aux: &AuxRegions,
     out: &mut Vec<Finding>,
     ignored: &impl Fn(&str) -> bool,
 ) {
@@ -309,20 +327,7 @@ fn check_skin(
     }
 
     // W texture.hd_scale
-    if dims.scale > 1 && !ignored("texture.hd_scale") {
-        push(
-            out,
-            "texture.hd_scale",
-            Severity::Warn,
-            "global",
-            u64::from(dims.scale),
-            None,
-            format!(
-                "HD texture at scale {}x (the MC client only loads 64x32/64x64 natively)",
-                dims.scale
-            ),
-        );
-    }
+    push_hd_scale(out, dims, ignored);
 }
 
 fn check_cape(
@@ -398,18 +403,5 @@ fn check_cape(
     }
 
     // W texture.hd_scale
-    if dims.scale > 1 && !ignored("texture.hd_scale") {
-        push(
-            out,
-            "texture.hd_scale",
-            Severity::Warn,
-            "global",
-            u64::from(dims.scale),
-            None,
-            format!(
-                "HD texture at scale {}x (the MC client only loads 64x32/64x64 natively)",
-                dims.scale
-            ),
-        );
-    }
+    push_hd_scale(out, dims, ignored);
 }
