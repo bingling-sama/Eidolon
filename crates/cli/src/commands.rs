@@ -236,7 +236,7 @@ pub fn run_check(
     if json {
         println!("{}", report_to_json(&report));
     } else {
-        print!("{}", report_to_text(&texture, &report));
+        print!("{}", report_to_text(&texture, &report, strict));
     }
 
     if report.is_clean(strict) {
@@ -247,13 +247,16 @@ pub fn run_check(
 }
 
 /// Render a `check` report as the human-readable text format.
-pub(crate) fn report_to_text(path: &Path, report: &Report) -> String {
+///
+/// The `Result` line always reflects the complete judgment: `FAIL` when
+/// errors are found, or when warnings are found under `strict`.
+pub(crate) fn report_to_text(path: &Path, report: &Report, strict: bool) -> String {
     let mut out = String::new();
     out.push_str(&format!("File: {}\n", path.display()));
     out.push_str(&format!("Kind: {}\n", report.kind.as_str()));
     out.push_str(&format!("Dimensions: {}x{}\n", report.width, report.height));
     out.push_str(&format!("Scale: {}\n", report.scale));
-    let verdict = if report.summary.error == 0 {
+    let verdict = if report.is_clean(strict) {
         "OK"
     } else {
         "FAIL"
@@ -467,12 +470,25 @@ mod tests {
         let bytes = std::fs::read(sample_path("SSSSSteven.png")).unwrap();
         let report =
             check::check_bytes(&bytes, CheckKind::Classic, &CheckOptions::default()).unwrap();
-        let text = report_to_text(Path::new("skin.png"), &report);
+        let text = report_to_text(Path::new("skin.png"), &report, false);
         assert!(text.starts_with("File: skin.png\nKind: classic\nDimensions: 64x32\nScale: 1\n"));
         assert!(text.contains("Result: FAIL (1 error, 1 warn, 1 info)\n"));
         assert!(text.contains("[error] skin.base_alpha_not_opaque: 3 pixel(s)"));
         assert!(text.contains("[warn] skin.unused_uv_nontransparent: 1 pixel(s)"));
         assert!(text.contains("[info] mc.base_alpha_rewritten: 355 pixel(s)"));
+    }
+
+    #[test]
+    fn report_to_text_reflects_strict_warnings_in_the_verdict() {
+        let bytes = std::fs::read(sample_path("undefinedR2.png")).unwrap();
+        let report =
+            check::check_bytes(&bytes, CheckKind::Classic, &CheckOptions::default()).unwrap();
+
+        // Warnings only: OK without --strict, FAIL with --strict.
+        let text = report_to_text(Path::new("skin.png"), &report, false);
+        assert!(text.contains("Result: OK (0 error, 1 warn, 1 info)\n"));
+        let text = report_to_text(Path::new("skin.png"), &report, true);
+        assert!(text.contains("Result: FAIL (0 error, 1 warn, 1 info)\n"));
     }
 
     #[test]
@@ -544,7 +560,7 @@ mod tests {
                 info: 1
             }
         );
-        let text = report_to_text(Path::new("skin.png"), &report);
+        let text = report_to_text(Path::new("skin.png"), &report, false);
         assert!(text.contains("Result: FAIL (1 error, 1 warn, 1 info)\n"));
         assert!(!text.contains("[info]"));
         let json: serde_json::Value = serde_json::from_str(&report_to_json(&report)).unwrap();
