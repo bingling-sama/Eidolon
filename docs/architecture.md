@@ -116,15 +116,15 @@ The renderer draws six body parts in a fixed order: Head → Right Arm → Left 
 
 The public API returns `EidolonError` (not `Box<dyn Error>`). Variants:
 
-| Variant | Source |
-|---------|--------|
-| `Io(std::io::Error)` | File I/O failures |
-| `Gpu(String)` | Adapter, device, pipeline, or buffer failures |
-| `Model(String)` | Missing or malformed OBJ model parts |
-| `Texture(String)` | Skin PNG decode or upload failures |
-| `Conversion(String)` | Single→double layer conversion errors |
-| `InvalidPath(String)` | Null bytes or unresolvable paths |
-| `Output(String)` | Output validation, encoding, or write failures |
+| Variant                       | Source                                              |
+| ----------------------------- | --------------------------------------------------- |
+| `Io(std::io::Error)`          | File I/O failures                                   |
+| `Gpu(String)`                 | Adapter, device, pipeline, or buffer failures       |
+| `Model(String)`               | Missing or malformed OBJ model parts                |
+| `Texture(String)`             | Skin PNG decode or upload failures                  |
+| `Conversion(String)`          | Single→double layer conversion errors               |
+| `InvalidPath(String)`         | Null bytes or unresolvable paths                    |
+| `Output(String)`              | Output validation, encoding, or write failures      |
 | `Surface(wgpu::SurfaceError)` | Window surface acquisition or presentation failures |
 
 Internal `pub(crate)` functions in `readback.rs` and `uniforms.rs` also use `EidolonError`.

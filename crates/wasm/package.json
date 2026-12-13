@@ -7,9 +7,8 @@
     "type": "git",
     "url": "https://github.com/bingling-sama/eidolon.git"
   },
+  "license": "MIT",
   "type": "module",
-  "main": "./pkg/eidolon.js",
-  "types": "./pkg/eidolon.d.ts",
   "exports": {
     ".": {
       "types": "./pkg/eidolon.d.ts",
@@ -17,6 +16,8 @@
       "default": "./pkg/eidolon.js"
     }
   },
+  "main": "./pkg/eidolon.js",
+  "types": "./pkg/eidolon.d.ts",
   "files": [
     "pkg",
     "README.md"
@@ -25,6 +26,5 @@
     "build": "wasm-pack build --target bundler --out-dir pkg && rm -f pkg/.gitignore",
     "build:dev": "wasm-pack build --dev --target bundler --out-dir pkg && rm -f pkg/.gitignore",
     "build:web": "wasm-pack build --target web --out-dir pkg/web && rm -f pkg/web/.gitignore"
-  },
-  "license": "MIT"
+  }
 }

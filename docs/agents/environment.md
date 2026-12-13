@@ -13,7 +13,7 @@ Gpu("failed to request GPU device: Parent device is lost")
 Affected: every test or benchmark that constructs a `Renderer` — e.g.
 `crates/core/tests/integration.rs`, `examples/server` HTTP tests that render scenes, and
 `cargo bench -p eidolon-core` (all groups except the headless `gif_quantize_benchmark` target).
-CPU-only checks (`cargo fmt`, `cargo clippy`, `cargo test -p eidolon-core --lib`) run fine in-sandbox.
+CPU-only checks (`dprint check`, `cargo clippy`, `cargo test -p eidolon-core --lib`) run fine in-sandbox.
 
 ## Run GPU-dependent tests and benches on the host
 

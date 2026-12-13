@@ -11,7 +11,7 @@ Contributions are welcome.
 ## Development Notes
 
 - Build with `cargo build`
-- Format with `cargo fmt --check`
+- Format with `pnpm format` (verify with `pnpm format:check` / `dprint check`)
 - Lint with `cargo clippy --all-targets --all-features`
 - Test with `cargo test`
 - Run the CLI examples from `docs/cli.md`

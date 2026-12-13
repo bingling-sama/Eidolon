@@ -15,12 +15,12 @@
 
 ## 2. 责任与评审
 
-| 责任 | 需要确认的内容 | 负责人 |
-| --- | --- | --- |
-| 功能维护者 | 范围、命名、批量操作语义、CLI 配置规则 | 待指定 |
-| Core 实现者 | 状态模型、绘制入口、资源与索引不变量 | 待指定 |
-| 适配层实现者 | CLI、场景配置、WASM 生命周期一致性 | 待指定 |
-| 测试评审者 | 像素测试有效性、浏览器覆盖、性能对比 | 待指定 |
+| 责任         | 需要确认的内容                         | 负责人 |
+| ------------ | -------------------------------------- | ------ |
+| 功能维护者   | 范围、命名、批量操作语义、CLI 配置规则 | 待指定 |
+| Core 实现者  | 状态模型、绘制入口、资源与索引不变量   | 待指定 |
+| 适配层实现者 | CLI、场景配置、WASM 生命周期一致性     | 待指定 |
+| 测试评审者   | 像素测试有效性、浏览器覆盖、性能对比   | 待指定 |
 
 本文对 issue 未定义的边界给出明确的建议决策，评审可修改；不将建议视为已经获得维护者批准的历史决策。
 
@@ -38,16 +38,16 @@
 
 ### 3.2 当前代码事实
 
-| 位置 | 当前职责及与本功能的关系 |
-| --- | --- |
-| `crates/core/src/body.rs` | Body 持有 Skin、SkinType、Renderer 归属；克隆共享不可变 GPU 资源 |
-| `crates/core/src/character.rs` | Character 持有可选 Body、Back equipment、Posture 和场景状态；禁止移除最后一项视觉资源 |
-| `crates/core/src/renderer/uniforms.rs` | 私有 `PartId` 和 `PART_CONFIGS` 定义六部件映射与固定 uniform 槽位 |
-| `crates/core/src/renderer/mod.rs` | `encode_render_pass()` 内无条件绘制每个 Body 部件的 main 和 layer；单角色、场景、离屏与窗口输出共用此入口 |
-| `crates/core/src/scene.rs` | 取景使用角色级近似包围盒，不是逐网格的可见包围盒 |
-| `crates/cli/src/scene.rs` | 将 CLI 参数或 JSON/TOML 配置转换为 Character；`SceneState` 也用于 preview 初始化 |
-| `crates/wasm/src/renderer.rs` | 同时提供单角色 API 和基于 ID 的场景 API；替换皮肤会创建并 attach 新 Body |
-| `schemas/scene.json` | 提供 JSON 场景配置的编辑器提示 |
+| 位置                                   | 当前职责及与本功能的关系                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `crates/core/src/body.rs`              | Body 持有 Skin、SkinType、Renderer 归属；克隆共享不可变 GPU 资源                                          |
+| `crates/core/src/character.rs`         | Character 持有可选 Body、Back equipment、Posture 和场景状态；禁止移除最后一项视觉资源                     |
+| `crates/core/src/renderer/uniforms.rs` | 私有 `PartId` 和 `PART_CONFIGS` 定义六部件映射与固定 uniform 槽位                                         |
+| `crates/core/src/renderer/mod.rs`      | `encode_render_pass()` 内无条件绘制每个 Body 部件的 main 和 layer；单角色、场景、离屏与窗口输出共用此入口 |
+| `crates/core/src/scene.rs`             | 取景使用角色级近似包围盒，不是逐网格的可见包围盒                                                          |
+| `crates/cli/src/scene.rs`              | 将 CLI 参数或 JSON/TOML 配置转换为 Character；`SceneState` 也用于 preview 初始化                          |
+| `crates/wasm/src/renderer.rs`          | 同时提供单角色 API 和基于 ID 的场景 API；替换皮肤会创建并 attach 新 Body                                  |
+| `schemas/scene.json`                   | 提供 JSON 场景配置的编辑器提示                                                                            |
 
 issue 中引用的旧版 `Renderer::render()` 行号不再是准确修改位置；必须修改当前共用绘制入口，不能只改某个输出封装。
 
@@ -85,12 +85,12 @@ issue 中引用的旧版 `Renderer::render()` 行号不再是准确修改位置�
 
 ## 5. 用户与使用场景
 
-| 用户 | 要完成的工作 | 主要入口 |
-| --- | --- | --- |
-| Rust 集成开发者 | 为每个角色设置局部外观、批量生成图片 | Core |
-| CLI 使用者 | 无外层输出、仅头输出、预览结果 | render / preview |
-| Web 集成开发者 | 实时切换图层，分别控制场景角色 | CanvasRenderer |
-| 皮肤作者 | 对照检查底层和外层，不丢失正在使用的皮肤 | 任一入口 |
+| 用户            | 要完成的工作                             | 主要入口         |
+| --------------- | ---------------------------------------- | ---------------- |
+| Rust 集成开发者 | 为每个角色设置局部外观、批量生成图片     | Core             |
+| CLI 使用者      | 无外层输出、仅头输出、预览结果           | render / preview |
+| Web 集成开发者  | 实时切换图层，分别控制场景角色           | CanvasRenderer   |
+| 皮肤作者        | 对照检查底层和外层，不丢失正在使用的皮肤 | 任一入口         |
 
 共同约束：开关可重复调用；切换不重置姿势、动画进度、位置、旋转、相机、SkinType 或装备。
 
@@ -107,14 +107,14 @@ issue 中引用的旧版 `Renderer::render()` 行号不再是准确修改位置�
 
 `inner` 对应现有 `BodyPart.main`；`outer` 对应现有 `BodyPart.layer`。
 
-| 部件 | Rust `BodyPartId` | Rust/配置字段 | WASM 字符串 | CLI 值 |
-| --- | --- | --- | --- | --- |
-| 头 | `Head` | `head` | `head` | `head` |
-| 躯干 | `Body` | `body` | `body` | `body` |
-| 右臂 | `RightArm` | `right_arm` | `rightArm` | `right-arm` |
-| 左臂 | `LeftArm` | `left_arm` | `leftArm` | `left-arm` |
-| 右腿 | `RightLeg` | `right_leg` | `rightLeg` | `right-leg` |
-| 左腿 | `LeftLeg` | `left_leg` | `leftLeg` | `left-leg` |
+| 部件 | Rust `BodyPartId` | Rust/配置字段 | WASM 字符串 | CLI 值      |
+| ---- | ----------------- | ------------- | ----------- | ----------- |
+| 头   | `Head`            | `head`        | `head`      | `head`      |
+| 躯干 | `Body`            | `body`        | `body`      | `body`      |
+| 右臂 | `RightArm`        | `right_arm`   | `rightArm`  | `right-arm` |
+| 左臂 | `LeftArm`         | `left_arm`    | `leftArm`   | `left-arm`  |
+| 右腿 | `RightLeg`        | `right_leg`   | `rightLeg`  | `right-leg` |
+| 左腿 | `LeftLeg`         | `left_leg`    | `leftLeg`   | `left-leg`  |
 
 左右始终是 Character 自身的左右，不随相机方向变化。躯干对外统一叫 `body`，本期不添加 `torso` 别名。`body_pitch` 仍表示整个 Character 的倾转，与躯干部件开关无关。
 
@@ -122,25 +122,25 @@ issue 中引用的旧版 `Renderer::render()` 行号不再是准确修改位置�
 
 每个 Character 保存一个 `BodyVisibility`，其中恰好有六个 `PartVisibility`，每个只有 `inner`、`outer` 两个值。不存在额外的 `part.visible` 或持久化的 `global.inner_layer` / `global.outer_layer`。
 
-| 操作 | 精确效果 |
-| --- | --- |
-| 设置部件两层 | 仅替换该部件的 `inner` 和 `outer` |
-| 显示/隐藏整个部件 | 将该部件的两个值同时设为 true/false |
+| 操作                  | 精确效果                                |
+| --------------------- | --------------------------------------- |
+| 设置部件两层          | 仅替换该部件的 `inner` 和 `outer`       |
+| 显示/隐藏整个部件     | 将该部件的两个值同时设为 true/false     |
 | `set_inner_layers(v)` | 将六部件的 `inner` 改为 v，不改 `outer` |
 | `set_outer_layers(v)` | 将六部件的 `outer` 改为 v，不改 `inner` |
-| `set_all(v)` | 将全部 12 个值改为 v |
-| 恢复默认 | 等价于 `set_all(true)` |
+| `set_all(v)`          | 将全部 12 个值改为 v                    |
+| 恢复默认              | 等价于 `set_all(true)`                  |
 
 **调用顺序就是覆盖顺序。** 例如先隐藏全部外层，再将头设为 `(true, true)`，头的外层必须显示。再调用 `set_outer_layers(true)` 会打开全部外层，包括此前隐藏的部件外层；批量方法不记忆旧状态、不提供自动恢复。
 
 部件的绘制真值表：
 
-| inner | outer | 结果 |
-| --- | --- | --- |
-| true | true | 绘制 main，再绘制 layer |
-| true | false | 仅 main |
-| false | true | 仅 layer；允许壳状外观，不补画 main |
-| false | false | 不绘制该部件，不写颜色或深度 |
+| inner | outer | 结果                                |
+| ----- | ----- | ----------------------------------- |
+| true  | true  | 绘制 main，再绘制 layer             |
+| true  | false | 仅 main                             |
+| false | true  | 仅 layer；允许壳状外观，不补画 main |
+| false | false | 不绘制该部件，不写颜色或深度        |
 
 ### 7.3 状态归属和生命周期
 
@@ -296,10 +296,10 @@ renderer.render_frame();
 
 在共享 `SceneArgs` 中新增：
 
-| 参数 | 类型/默认 | 效果 |
-| --- | --- | --- |
-| `--hide-inner` | bool / false | 隐藏六部件内层 |
-| `--hide-outer` | bool / false | 隐藏六部件外层 |
+| 参数                   | 类型/默认     | 效果             |
+| ---------------------- | ------------- | ---------------- |
+| `--hide-inner`         | bool / false  | 隐藏六部件内层   |
+| `--hide-outer`         | bool / false  | 隐藏六部件外层   |
 | `--hide-parts <PARTS>` | 枚举列表 / 空 | 隐藏指定部件两层 |
 
 `--hide-parts` 接受逗号分隔及重复参数，例如 `--hide-parts body,right-arm --hide-parts left-arm`。实现使用 CLI 专用 `ValueEnum`，转换为 Core `BodyPartId`；重复部件幂等，无效值、空值及未知别名由 Clap 拒绝，命令非零退出。
@@ -383,26 +383,26 @@ outer = false
 
 渲染测试固定尺寸、相机、姿势、背景，关闭名字牌与装备，停止动画。对照图在同一进程、同一后端生成；像素比较基于 RGBA，而非 PNG 文件字节。纯色检测需考虑既有着色与边缘像素，不能硬编码未经验证的单个屏幕坐标。
 
-| ID | 层级 | 场景与必须断言 |
-| --- | --- | --- |
-| V01 | Core 单元 | Default 的 12 个值全部 true；get/get_mut 六部件映射无串位 |
-| V02 | Core 单元 | 每部件四种组合均可设置；set_part 不改其他部件 |
-| V03 | Core 单元 | 批量内/外层只改目标层；set_all 覆盖所有值；重复操作幂等；调用顺序符合 7.2 |
-| V04 | Core 生命周期 | Character clone 独立；attach/remove Body、SkinType 切换、装备切换不重置状态；无 Body 时配置可保留 |
-| V05 | 渲染回归 | 默认与显式 set_all(true) 相同；同环境与改动前默认 RGBA 基线相同 |
-| V06 | 渲染集成 | hide-outer 输出与“外层透明对照 Skin、全部显示”的 RGBA 相同；原素材默认输出与该对照不同 |
-| V07 | 渲染集成 | 逐一测试六部件 × 四种状态；inner-only/outer-only 有预期层内容，双 false 无该部件贡献；classic/slim 均通过 |
-| V08 | 渲染集成 | 仅头时头仍有非透明像素，固定姿势下躯干/四肢专属区域为空；对照完整身体证明区域断言有效 |
-| V09 | 渲染集成 | Body 全隐藏且无装备/名字牌时 RGBA 为 clear color；透明 clear 下 alpha 全零 |
-| V10 | 渲染集成 | Body 全隐藏时 Cape/Elytra 分别仍可见；独立检查名字牌仍可见；隐藏几何不再遮挡其他角色/装备 |
-| V11 | 场景渲染 | 两个共享 Skin 的角色使用不同显隐，不相互影响；17 个以上角色跨分块仍映射正确 |
-| V12 | 渲染生命周期 | 隐藏 → 改动作/位置 → 重新显示，使用当前变换；hide/show 后可恢复同状态输出；相机和近似包围盒不变 |
-| V13 | CLI 单元 | 三参数默认值、逗号/重复列表、幂等、合法名与错误名；与 scene-config 的冲突均在参数解析时报错 |
-| V14 | CLI 集成 | render 输出符合 V06/V08/V09；动画所有采样帧保留显隐；preview 初始化走相同 SceneState，提供窗口冒烟记录 |
-| V15 | 配置 | JSON/TOML 缺省、空对象、部分字段、逐角色独立、往返一致；非法类型/未知显隐字段失败；Schema 与运行时一致 |
-| V16 | 浏览器 E2E | 单角色四个方法实际改变画布与导出；预加载设置、替换 Skin、clear/reload、classic/slim 后状态保留 |
-| V17 | 浏览器 E2E | 场景四个方法只影响目标 ID；新实体默认全显示；已删除/越界 ID 和错误 part 抛异常且无状态变更 |
-| V18 | 资源与性能 | setter 路径无纹理/网格上传或 GPU 创建；全隐藏 Body 零身体 draw；提供前后基准结果 |
+| ID  | 层级          | 场景与必须断言                                                                                            |
+| --- | ------------- | --------------------------------------------------------------------------------------------------------- |
+| V01 | Core 单元     | Default 的 12 个值全部 true；get/get_mut 六部件映射无串位                                                 |
+| V02 | Core 单元     | 每部件四种组合均可设置；set_part 不改其他部件                                                             |
+| V03 | Core 单元     | 批量内/外层只改目标层；set_all 覆盖所有值；重复操作幂等；调用顺序符合 7.2                                 |
+| V04 | Core 生命周期 | Character clone 独立；attach/remove Body、SkinType 切换、装备切换不重置状态；无 Body 时配置可保留         |
+| V05 | 渲染回归      | 默认与显式 set_all(true) 相同；同环境与改动前默认 RGBA 基线相同                                           |
+| V06 | 渲染集成      | hide-outer 输出与“外层透明对照 Skin、全部显示”的 RGBA 相同；原素材默认输出与该对照不同                    |
+| V07 | 渲染集成      | 逐一测试六部件 × 四种状态；inner-only/outer-only 有预期层内容，双 false 无该部件贡献；classic/slim 均通过 |
+| V08 | 渲染集成      | 仅头时头仍有非透明像素，固定姿势下躯干/四肢专属区域为空；对照完整身体证明区域断言有效                     |
+| V09 | 渲染集成      | Body 全隐藏且无装备/名字牌时 RGBA 为 clear color；透明 clear 下 alpha 全零                                |
+| V10 | 渲染集成      | Body 全隐藏时 Cape/Elytra 分别仍可见；独立检查名字牌仍可见；隐藏几何不再遮挡其他角色/装备                 |
+| V11 | 场景渲染      | 两个共享 Skin 的角色使用不同显隐，不相互影响；17 个以上角色跨分块仍映射正确                               |
+| V12 | 渲染生命周期  | 隐藏 → 改动作/位置 → 重新显示，使用当前变换；hide/show 后可恢复同状态输出；相机和近似包围盒不变           |
+| V13 | CLI 单元      | 三参数默认值、逗号/重复列表、幂等、合法名与错误名；与 scene-config 的冲突均在参数解析时报错               |
+| V14 | CLI 集成      | render 输出符合 V06/V08/V09；动画所有采样帧保留显隐；preview 初始化走相同 SceneState，提供窗口冒烟记录    |
+| V15 | 配置          | JSON/TOML 缺省、空对象、部分字段、逐角色独立、往返一致；非法类型/未知显隐字段失败；Schema 与运行时一致    |
+| V16 | 浏览器 E2E    | 单角色四个方法实际改变画布与导出；预加载设置、替换 Skin、clear/reload、classic/slim 后状态保留            |
+| V17 | 浏览器 E2E    | 场景四个方法只影响目标 ID；新实体默认全显示；已删除/越界 ID 和错误 part 抛异常且无状态变更                |
+| V18 | 资源与性能    | setter 路径无纹理/网格上传或 GPU 创建；全隐藏 Body 零身体 draw；提供前后基准结果                          |
 
 V07 不应依赖“绘制总数减少”单独证明层选择正确；结合差异素材、对照渲染和映射单元测试。V18 的 draw 验证可用测试专用计数或 GPU capture，不要求新增公共统计 API。
 
@@ -422,36 +422,36 @@ V07 不应依赖“绘制总数减少”单独证明层选择正确；结合差�
 
 ### 8.1 分阶段交付
 
-| 阶段 | 交付物 | 完成条件 |
-| --- | --- | --- |
-| P0：契约评审 | 确认 Character 归属、批量写入语义、snake_case WASM、配置/CLI 互斥规则 | 本文评审通过 |
-| P1：Core | visibility 模块、Character 字段、PartId 统一、条件 draw、核心测试 | V01–V12 对应测试通过 |
-| P2：适配层 | SceneArgs/SceneState、JSON/TOML DTO、Schema、WASM 单角色与 ID 方法、pending 生命周期 | V13–V17 对应测试通过 |
-| P3：发布验证 | E2E、默认基线对比、基准记录、中英文文档与示例 | V18 与全部回归通过 |
+| 阶段         | 交付物                                                                               | 完成条件             |
+| ------------ | ------------------------------------------------------------------------------------ | -------------------- |
+| P0：契约评审 | 确认 Character 归属、批量写入语义、snake_case WASM、配置/CLI 互斥规则                | 本文评审通过         |
+| P1：Core     | visibility 模块、Character 字段、PartId 统一、条件 draw、核心测试                    | V01–V12 对应测试通过 |
+| P2：适配层   | SceneArgs/SceneState、JSON/TOML DTO、Schema、WASM 单角色与 ID 方法、pending 生命周期 | V13–V17 对应测试通过 |
+| P3：发布验证 | E2E、默认基线对比、基准记录、中英文文档与示例                                        | V18 与全部回归通过   |
 
 不承诺未经估算的具体日期；P1 完成后 CLI 与 WASM 可独立开发，发布时作为同一功能交付。完整 Studio 控制面板作为后续独立范围，不阻塞 issue #16 的底层能力。
 
 ### 8.2 文件改动清单
 
-| 文件/目录 | 预期变更 |
-| --- | --- |
-| `crates/core/src/visibility.rs` | 新类型、默认值、访问/批量方法、纯 CPU 单测 |
-| `crates/core/src/lib.rs` | 暴露 visibility 模块 |
-| `crates/core/src/character.rs` | 状态字段、所有构造路径与 Debug 输出 |
-| `crates/core/src/renderer/uniforms.rs` | 使用同一公共部件枚举，保留配置与槽位顺序 |
-| `crates/core/src/renderer/mod.rs` | 共用 pass 条件绘制 |
-| `crates/core/tests/`、`src/test_support.rs` | 测试 Skin、渲染对照、生命周期/多角色测试，按现有测试布局组织 |
-| `crates/core/benches/performance_benchmark.rs` | 显隐基准场景 |
-| `crates/cli/src/args.rs` | 三参数、部件 ValueEnum、scene-config 冲突规则及帮助 |
-| `crates/cli/src/scene.rs` | DTO、转换、SceneState、配置装载与单元测试 |
-| CLI 测试及必要调用处 | 更新 SceneArgs/SceneState 构造；验证 preview 和 animation 不丢状态 |
-| `schemas/scene.json` | 新配置定义、默认说明和显隐对象未知字段约束 |
-| `crates/wasm/src/renderer.rs` | 八个方法、解析、pending、创建/销毁迁移与导出状态一致性 |
-| `examples/wasm/tests/visibility.spec.js` 及测试页面 | 实际 WASM E2E |
-| `docs/library.md`、`docs/library_zh-CN.md` | Rust 类型、使用方式与批量覆盖语义 |
-| `docs/cli.md`、`docs/cli_zh-CN.md` | 新参数、场景 JSON/TOML、互斥与全隐藏行为 |
-| `crates/wasm/README.md`、`examples/wasm/README.md` | WASM 接口、生命周期与运行测试说明 |
-| `CONTEXT.md`、必要的 ADR | 补充 Body visibility 术语；如需 ADR，评审后记录 Character 状态归属决策 |
+| 文件/目录                                           | 预期变更                                                               |
+| --------------------------------------------------- | ---------------------------------------------------------------------- |
+| `crates/core/src/visibility.rs`                     | 新类型、默认值、访问/批量方法、纯 CPU 单测                             |
+| `crates/core/src/lib.rs`                            | 暴露 visibility 模块                                                   |
+| `crates/core/src/character.rs`                      | 状态字段、所有构造路径与 Debug 输出                                    |
+| `crates/core/src/renderer/uniforms.rs`              | 使用同一公共部件枚举，保留配置与槽位顺序                               |
+| `crates/core/src/renderer/mod.rs`                   | 共用 pass 条件绘制                                                     |
+| `crates/core/tests/`、`src/test_support.rs`         | 测试 Skin、渲染对照、生命周期/多角色测试，按现有测试布局组织           |
+| `crates/core/benches/performance_benchmark.rs`      | 显隐基准场景                                                           |
+| `crates/cli/src/args.rs`                            | 三参数、部件 ValueEnum、scene-config 冲突规则及帮助                    |
+| `crates/cli/src/scene.rs`                           | DTO、转换、SceneState、配置装载与单元测试                              |
+| CLI 测试及必要调用处                                | 更新 SceneArgs/SceneState 构造；验证 preview 和 animation 不丢状态     |
+| `schemas/scene.json`                                | 新配置定义、默认说明和显隐对象未知字段约束                             |
+| `crates/wasm/src/renderer.rs`                       | 八个方法、解析、pending、创建/销毁迁移与导出状态一致性                 |
+| `examples/wasm/tests/visibility.spec.js` 及测试页面 | 实际 WASM E2E                                                          |
+| `docs/library.md`、`docs/library_zh-CN.md`          | Rust 类型、使用方式与批量覆盖语义                                      |
+| `docs/cli.md`、`docs/cli_zh-CN.md`                  | 新参数、场景 JSON/TOML、互斥与全隐藏行为                               |
+| `crates/wasm/README.md`、`examples/wasm/README.md`  | WASM 接口、生命周期与运行测试说明                                      |
+| `CONTEXT.md`、必要的 ADR                            | 补充 Body visibility 术语；如需 ADR，评审后记录 Character 状态归属决策 |
 
 不提交手工修改的 WASM 生成文件或本机截图作为源代码替代。文档增加后按仓库约定更新相关索引链接。
 
@@ -460,7 +460,7 @@ V07 不应依赖“绘制总数减少”单独证明层选择正确；结合差�
 以下是实现完成后运行的命令，不表示本文编写时已执行这些测试。GPU/浏览器所需依赖与环境变量沿用仓库开发文档。
 
 ```bash
-rtk cargo fmt --all -- --check
+rtk dprint check
 rtk cargo test -p eidolon-core -- --test-threads=1
 rtk cargo test -p eidolon-cli
 rtk cargo check -p eidolon-wasm --target wasm32-unknown-unknown
@@ -473,16 +473,16 @@ rtk cargo bench -p eidolon-core --bench performance_benchmark
 
 ### 8.4 风险与缓解
 
-| 风险 | 缓解 |
-| --- | --- |
-| Default 错用 bool 默认导致旧场景身体消失 | Core 与 DTO 分层测试全部默认为 true |
-| Skin 替换或单角色被清空后设置丢失 | Character 持有状态，WASM pending 在创建/销毁边界迁移 |
-| 只修改单角色离屏路径，浏览器/场景无效 | 修改唯一共用 pass，并跨入口验收 |
-| 部件筛选后压缩索引导致装备/后续角色变形 | 固定槽位不变，17+ 角色测试 |
-| 普通皮肤没外层，测试“假通过” | 明确有外层的合成素材与正向对照 |
-| “全局开关”被误解为永久总遮罩 | API 文档与顺序覆盖测试明确批量赋值 |
-| 将隐藏理解为卸载，误触 Character 非空校验 | 全隐藏保持资源与角色存在，装备继续渲染 |
-| 期待只头时自动放大或重新居中 | 帮助与文档明确本期不改变相机和取景 |
+| 风险                                      | 缓解                                                 |
+| ----------------------------------------- | ---------------------------------------------------- |
+| Default 错用 bool 默认导致旧场景身体消失  | Core 与 DTO 分层测试全部默认为 true                  |
+| Skin 替换或单角色被清空后设置丢失         | Character 持有状态，WASM pending 在创建/销毁边界迁移 |
+| 只修改单角色离屏路径，浏览器/场景无效     | 修改唯一共用 pass，并跨入口验收                      |
+| 部件筛选后压缩索引导致装备/后续角色变形   | 固定槽位不变，17+ 角色测试                           |
+| 普通皮肤没外层，测试“假通过”              | 明确有外层的合成素材与正向对照                       |
+| “全局开关”被误解为永久总遮罩              | API 文档与顺序覆盖测试明确批量赋值                   |
+| 将隐藏理解为卸载，误触 Character 非空校验 | 全隐藏保持资源与角色存在，装备继续渲染               |
+| 期待只头时自动放大或重新居中              | 帮助与文档明确本期不改变相机和取景                   |
 
 ### 8.5 合并检查表
 

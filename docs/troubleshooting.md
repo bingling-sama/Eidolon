@@ -75,27 +75,27 @@ The Web `CanvasRenderer` prioritizes the **WebGPU** backend for maximum performa
 
 ### Browser Compatibility Matrix
 
-| Browser Platform | Minimum Version | Graphics Backend | Status | Notes |
-| :--- | :---: | :---: | :---: | :--- |
-| **Chrome / Edge (Desktop)** | 113+ | **WebGPU** | 🟢 Full Support | WebGPU enabled by default, optimal performance |
-| **Chrome / Edge (Desktop)** | 79 ~ 112 | **WebGL2** | 🟢 Fallback | Automatically falls back to WebGL2 |
-| **Firefox (Desktop)** | 115+ | **WebGL2** | 🟢 Full Support | Stable WebGL2 execution |
-| **Firefox Nightly** | Latest | **WebGPU** | 🟡 Experimental | Requires enabling `dom.webgpu.enabled` in `about:config` |
-| **Safari (macOS / iPadOS)** | 17.0+ | **WebGL2** | 🟢 Full Support | Stable WebGL2 (WebGPU remains preview/experimental) |
-| **Safari (iOS)** | iOS 15.0+ | **WebGL2** | 🟢 Full Support | Stable WebGL2 execution on mobile |
-| **Chrome / Firefox (Android)** | Android 10+ | **WebGPU** / **WebGL2** | 🟢 Full Support | Select devices run WebGPU; others fall back to WebGL2 |
-| **IE11 / Legacy Edge (EdgeHTML)** | Any | None | 🔴 Unsupported | Lacks WebAssembly and WebGL2 support |
+| Browser Platform                  | Minimum Version |    Graphics Backend     |     Status      | Notes                                                    |
+| :-------------------------------- | :-------------: | :---------------------: | :-------------: | :------------------------------------------------------- |
+| **Chrome / Edge (Desktop)**       |      113+       |       **WebGPU**        | 🟢 Full Support | WebGPU enabled by default, optimal performance           |
+| **Chrome / Edge (Desktop)**       |    79 ~ 112     |       **WebGL2**        |   🟢 Fallback   | Automatically falls back to WebGL2                       |
+| **Firefox (Desktop)**             |      115+       |       **WebGL2**        | 🟢 Full Support | Stable WebGL2 execution                                  |
+| **Firefox Nightly**               |     Latest      |       **WebGPU**        | 🟡 Experimental | Requires enabling `dom.webgpu.enabled` in `about:config` |
+| **Safari (macOS / iPadOS)**       |      17.0+      |       **WebGL2**        | 🟢 Full Support | Stable WebGL2 (WebGPU remains preview/experimental)      |
+| **Safari (iOS)**                  |    iOS 15.0+    |       **WebGL2**        | 🟢 Full Support | Stable WebGL2 execution on mobile                        |
+| **Chrome / Firefox (Android)**    |   Android 10+   | **WebGPU** / **WebGL2** | 🟢 Full Support | Select devices run WebGPU; others fall back to WebGL2    |
+| **IE11 / Legacy Edge (EdgeHTML)** |       Any       |          None           | 🔴 Unsupported  | Lacks WebAssembly and WebGL2 support                     |
 
 ### WebGPU vs WebGL2 Performance Profile
 
-| Metric | WebGPU Backend | WebGL2 Fallback | Notes |
-| :--- | :---: | :---: | :--- |
-| **Renderer Init Latency** | ~25 – 40 ms | ~35 – 160 ms | WebGPU starts ~3–4× faster |
-| **First Frame Latency** | ~2.5 – 3.2 ms | ~22 – 35 ms | WebGL2 incurs pipeline shader compilation on first draw |
-| **Animation Framerate** | 60 FPS (16.7 ms avg) | 60 FPS (16.7 ms avg) | Zero jank frames across both backends |
-| **Capture 800×600 PNG** | ~6.7 ms (71.6 MP/s) | ~10.5 ms (45.7 MP/s) | Higher GPU readback throughput on WebGPU |
-| **Capture 1080p PNG** | ~15.6 ms (133 MP/s) | ~16.4 ms (126 MP/s) | High throughput sustained across resolutions |
-| **Memory Leak / Delta** | 0.00 MB | 0.00 MB | Zero heap growth across repeated offscreen captures |
+| Metric                    |    WebGPU Backend    |   WebGL2 Fallback    | Notes                                                   |
+| :------------------------ | :------------------: | :------------------: | :------------------------------------------------------ |
+| **Renderer Init Latency** |     ~25 – 40 ms      |     ~35 – 160 ms     | WebGPU starts ~3–4× faster                              |
+| **First Frame Latency**   |    ~2.5 – 3.2 ms     |     ~22 – 35 ms      | WebGL2 incurs pipeline shader compilation on first draw |
+| **Animation Framerate**   | 60 FPS (16.7 ms avg) | 60 FPS (16.7 ms avg) | Zero jank frames across both backends                   |
+| **Capture 800×600 PNG**   | ~6.7 ms (71.6 MP/s)  | ~10.5 ms (45.7 MP/s) | Higher GPU readback throughput on WebGPU                |
+| **Capture 1080p PNG**     | ~15.6 ms (133 MP/s)  | ~16.4 ms (126 MP/s)  | High throughput sustained across resolutions            |
+| **Memory Leak / Delta**   |       0.00 MB        |       0.00 MB        | Zero heap growth across repeated offscreen captures     |
 
 ## Output Looks Cropped Or Too Small
 
@@ -106,7 +106,7 @@ cargo run -- render skin.png --cam-yaw 210 --cam-pitch 80 --cam-zoom 1.2 --width
 ```
 
 `--cam-zoom` must be greater than `0`. Larger values magnify by narrowing the field of view;
-  the orbit radius stays fixed.
+the orbit radius stays fixed.
 
 ## Skin Arms Look Wrong
 

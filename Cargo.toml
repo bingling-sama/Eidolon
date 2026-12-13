@@ -1,10 +1,10 @@
 [workspace]
 members = [
-    "crates/core",
-    "crates/cli",
-    "crates/wasm",
-    "examples/rust",
-    "examples/server",
+  "crates/core",
+  "crates/cli",
+  "crates/wasm",
+  "examples/rust",
+  "examples/server",
 ]
 resolver = "2"
 
@@ -21,8 +21,8 @@ eidolon-core = { path = "crates/core", version = "0.0.5-alpha.4" }
 
 # Graphics and system
 windows = { version = "0.62", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_DirectComposition",
+  "Win32_Foundation",
+  "Win32_Graphics_DirectComposition",
 ] }
 wgpu = "30"
 winit = "0.30"

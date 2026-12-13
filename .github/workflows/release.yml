@@ -5,29 +5,29 @@ on:
     inputs:
       npm_tag:
         type: choice
-        description: 'npm dist-tag for @eidolonmc/wasm (auto derives from the version)'
+        description: "npm dist-tag for @eidolonmc/wasm (auto derives from the version)"
         required: true
         default: auto
         options: [auto, latest, alpha, beta, rc]
       npm_tag_confirm:
         type: choice
-        description: 'Repeat the npm dist-tag (must match npm_tag)'
+        description: "Repeat the npm dist-tag (must match npm_tag)"
         required: true
         default: auto
         options: [auto, latest, alpha, beta, rc]
       dry_run:
         type: boolean
-        description: 'Validate and build only; skip publishing, tagging and the GitHub Release'
+        description: "Validate and build only; skip publishing, tagging and the GitHub Release"
         required: true
         default: false
       release_npm:
         type: boolean
-        description: 'Publish @eidolonmc/wasm to npm'
+        description: "Publish @eidolonmc/wasm to npm"
         required: true
         default: true
       release_crates:
         type: boolean
-        description: 'Publish eidolon-core and eidolon-cli to crates.io'
+        description: "Publish eidolon-core and eidolon-cli to crates.io"
         required: true
         default: true
 
@@ -174,7 +174,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          registry-url: 'https://registry.npmjs.org'
+          registry-url: "https://registry.npmjs.org"
           cache: pnpm
 
       - name: Upgrade npm for OIDC Trusted Publishing

@@ -4,10 +4,15 @@
   "type": "module",
   "scripts": {
     "release": "bash scripts/release.sh",
+    "format": "dprint fmt",
+    "format:check": "dprint check",
     "build:wasm": "pnpm --filter @eidolonmc/wasm run build",
     "build:wasm:web": "pnpm --filter @eidolonmc/wasm run build:web",
     "dev": "pnpm --filter eidolon-wasm-example run dev",
     "build": "pnpm --filter eidolon-wasm-example run build",
     "test:e2e": "pnpm --filter eidolon-wasm-example run test:e2e"
+  },
+  "devDependencies": {
+    "dprint": "^0.66.3"
   }
 }

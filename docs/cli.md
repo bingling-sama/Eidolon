@@ -12,56 +12,56 @@ eidolon render [OPTIONS] <SKIN> [OUTPUT]
 
 **Positional arguments:**
 
-| Arg | Description | Default |
-|-----|-------------|---------|
-| `<SKIN>` | Path to the skin PNG file. Required unless `--scene-config` is specified | *(required unless --scene-config)* |
+| Arg        | Description                                                                   | Default                                         |
+| ---------- | ----------------------------------------------------------------------------- | ----------------------------------------------- |
+| `<SKIN>`   | Path to the skin PNG file. Required unless `--scene-config` is specified      | _(required unless --scene-config)_              |
 | `[OUTPUT]` | Output path. Static: `.png`/`.webp`; animated: `.gif`/`.webp`/`.apng`/`.avif` | `output.png`, or `output.webp` with `--animate` |
 
 **Options:**
 
-| Flag | Description | Default |
-|------|-------------|---------|
-| `--scene-config <PATH>` | Path to scene configuration file (JSON or TOML) | *(none)* |
-| `--width <PX>` | Output width in pixels | `800` |
-| `--height <PX>` | Output height in pixels | `600` |
-| `--animate` | Render a complete animation cycle instead of one frame | *(disabled)* |
-| `--fps <1..60>` | Animation frame rate; requires `--animate` | `30` |
-| `--speed <0.25..4.0>` | Animation playback speed; requires `--animate` | `1.0` |
-| `--loop-count <N>` | Animation loop metadata; `0` means infinite; requires `--animate` | `0` |
-| `--slim` | Use slim arm geometry (Alex-style, 3px arms) | *(classic, 4px)* |
-| `--nametag <TEXT>` | Render a Minecraft-style player name above the model | *(hidden)* |
-| `--disable-nametag-see-through` | Fully hide nametag pixels occluded by scene geometry | *(translucent when occluded)* |
-| `--cape <PNG>` | Render a Cape using the specified Back equipment atlas | *(no cape)* |
-| `--elytra <PNG>` | Render elytra using a 2:1 cape atlas (64x32 or HD) | *(no elytra)* |
-| `--hide-inner` | Hide all base skin meshes; cannot be combined with `--scene-config` | *(disabled)* |
-| `--hide-outer` | Hide all overlay meshes; cannot be combined with `--scene-config` | *(disabled)* |
-| `--hide-parts <PARTS>` | Hide both layers of comma-separated parts: `head`, `body`, `right-arm`, `left-arm`, `right-leg`, `left-leg` | *(none)* |
-| `--cape-pitch <DEG>` | Override the selected posture's cape angle | *(posture value)* |
-| `--elytra-pitch <DEG>` | Override the selected posture's elytra pitch | *(posture value)* |
-| `--elytra-spread <DEG>` | Override the selected posture's elytra opening angle | *(posture value)* |
-| `--cam-yaw <DEG>` | Camera orbit yaw in degrees | `180` |
-| `--cam-pitch <DEG>` | Camera orbit pitch in degrees | `90` |
-| `--cam-zoom <FLOAT>` | Camera zoom; higher = larger. Narrowing the field of view, not moving the camera. Must be > 0 | `1.0` |
-| `--posture <ACTION>` | Action: `idle`, `walk`, `run`, `wave`, `fly` | `idle` |
+| Flag                            | Description                                                                                                 | Default                       |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `--scene-config <PATH>`         | Path to scene configuration file (JSON or TOML)                                                             | _(none)_                      |
+| `--width <PX>`                  | Output width in pixels                                                                                      | `800`                         |
+| `--height <PX>`                 | Output height in pixels                                                                                     | `600`                         |
+| `--animate`                     | Render a complete animation cycle instead of one frame                                                      | _(disabled)_                  |
+| `--fps <1..60>`                 | Animation frame rate; requires `--animate`                                                                  | `30`                          |
+| `--speed <0.25..4.0>`           | Animation playback speed; requires `--animate`                                                              | `1.0`                         |
+| `--loop-count <N>`              | Animation loop metadata; `0` means infinite; requires `--animate`                                           | `0`                           |
+| `--slim`                        | Use slim arm geometry (Alex-style, 3px arms)                                                                | _(classic, 4px)_              |
+| `--nametag <TEXT>`              | Render a Minecraft-style player name above the model                                                        | _(hidden)_                    |
+| `--disable-nametag-see-through` | Fully hide nametag pixels occluded by scene geometry                                                        | _(translucent when occluded)_ |
+| `--cape <PNG>`                  | Render a Cape using the specified Back equipment atlas                                                      | _(no cape)_                   |
+| `--elytra <PNG>`                | Render elytra using a 2:1 cape atlas (64x32 or HD)                                                          | _(no elytra)_                 |
+| `--hide-inner`                  | Hide all base skin meshes; cannot be combined with `--scene-config`                                         | _(disabled)_                  |
+| `--hide-outer`                  | Hide all overlay meshes; cannot be combined with `--scene-config`                                           | _(disabled)_                  |
+| `--hide-parts <PARTS>`          | Hide both layers of comma-separated parts: `head`, `body`, `right-arm`, `left-arm`, `right-leg`, `left-leg` | _(none)_                      |
+| `--cape-pitch <DEG>`            | Override the selected posture's cape angle                                                                  | _(posture value)_             |
+| `--elytra-pitch <DEG>`          | Override the selected posture's elytra pitch                                                                | _(posture value)_             |
+| `--elytra-spread <DEG>`         | Override the selected posture's elytra opening angle                                                        | _(posture value)_             |
+| `--cam-yaw <DEG>`               | Camera orbit yaw in degrees                                                                                 | `180`                         |
+| `--cam-pitch <DEG>`             | Camera orbit pitch in degrees                                                                               | `90`                          |
+| `--cam-zoom <FLOAT>`            | Camera zoom; higher = larger. Narrowing the field of view, not moving the camera. Must be > 0               | `1.0`                         |
+| `--posture <ACTION>`            | Action: `idle`, `walk`, `run`, `wave`, `fly`                                                                | `idle`                        |
 
 **Power-user options** (show in `--help` but not `-h`):
 
-| Flag | Description |
-|------|-------------|
-| `--head-yaw <DEG>` | Override head yaw (0° = forward) |
-| `--head-pitch <DEG>` | Override head pitch (0° = level) |
-| `--left-arm-roll <DEG>` | Override left arm roll |
-| `--left-arm-pitch <DEG>` | Override left arm pitch |
-| `--right-arm-roll <DEG>` | Override right arm roll |
-| `--right-arm-pitch <DEG>` | Override right arm pitch |
-| `--left-leg-pitch <DEG>` | Override left leg pitch (0° = straight down) |
+| Flag                      | Description                                   |
+| ------------------------- | --------------------------------------------- |
+| `--head-yaw <DEG>`        | Override head yaw (0° = forward)              |
+| `--head-pitch <DEG>`      | Override head pitch (0° = level)              |
+| `--left-arm-roll <DEG>`   | Override left arm roll                        |
+| `--left-arm-pitch <DEG>`  | Override left arm pitch                       |
+| `--right-arm-roll <DEG>`  | Override right arm roll                       |
+| `--right-arm-pitch <DEG>` | Override right arm pitch                      |
+| `--left-leg-pitch <DEG>`  | Override left leg pitch (0° = straight down)  |
 | `--right-leg-pitch <DEG>` | Override right leg pitch (0° = straight down) |
-| `--pos-x <FLOAT>` | Character position X | `0` |
-| `--pos-y <FLOAT>` | Character position Y | `0` |
-| `--pos-z <FLOAT>` | Character position Z | `0` |
-| `--rot-x <DEG>` | Character rotation X | `0` |
-| `--rot-y <DEG>` | Character rotation Y | `0` |
-| `--rot-z <DEG>` | Character rotation Z | `0` |
+| `--pos-x <FLOAT>`         | Character position X                          | `0` |
+| `--pos-y <FLOAT>`         | Character position Y                          | `0` |
+| `--pos-z <FLOAT>`         | Character position Z                          | `0` |
+| `--rot-x <DEG>`           | Character rotation X                          | `0` |
+| `--rot-y <DEG>`           | Character rotation Y                          | `0` |
+| `--rot-z <DEG>`           | Character rotation Z                          | `0` |
 
 ### Examples
 
@@ -109,6 +109,7 @@ eidolon render skin.png dance.avif --animate --posture dance
 When rendering or previewing multi-character scenes via `--scene-config <PATH>`, configuration can be provided as JSON or TOML. A formal JSON Schema definition is provided at `schemas/scene.json`.
 
 Example `scene.json`:
+
 ```json
 {
   "$schema": "./schemas/scene.json",
@@ -137,6 +138,7 @@ Example `scene.json`:
   ]
 }
 ```
+
 If the `camera` block is omitted, the camera automatically auto-frames to encompass all characters in the scene.
 
 Format is inferred from the output filename extension. Static output supports PNG (`.png`) and WebP (`.webp`). Animated output supports GIF (`.gif`), WebP (`.webp`), APNG (`.apng`), and AVIF (`.avif`).
@@ -190,10 +192,10 @@ Convert a legacy single-layer skin atlas (`width == height × 2`) to a square do
 eidolon convert <INPUT> [OUTPUT]
 ```
 
-| Arg | Description | Default |
-|-----|-------------|---------|
-| `<INPUT>` | Input PNG (width must be twice the height) | *(required)* |
-| `[OUTPUT]` | Output PNG path | `output.png` |
+| Arg        | Description                                | Default      |
+| ---------- | ------------------------------------------ | ------------ |
+| `<INPUT>`  | Input PNG (width must be twice the height) | _(required)_ |
+| `[OUTPUT]` | Output PNG path                            | `output.png` |
 
 ### Example
 
@@ -209,10 +211,10 @@ Inspect and classify a Minecraft texture (skin, cape, elytra) and check if it is
 eidolon identify [OPTIONS] <TEXTURE>
 ```
 
-| Arg / Flag | Description | Default |
-|------------|-------------|---------|
-| `<TEXTURE>` | Path to the texture PNG image | *(required)* |
-| `--json` | Output the inspection report as JSON | *(human-readable text)* |
+| Arg / Flag  | Description                          | Default                 |
+| ----------- | ------------------------------------ | ----------------------- |
+| `<TEXTURE>` | Path to the texture PNG image        | _(required)_            |
+| `--json`    | Output the inspection report as JSON | _(human-readable text)_ |
 
 ### Example
 
@@ -221,6 +223,7 @@ eidolon identify resources/bingling_sama.png
 ```
 
 Sample output:
+
 ```text
 File: resources/bingling_sama.png
 Kind: SkinDoubleLayer
@@ -231,6 +234,7 @@ Description: Modern 1.8+ double-layer player skin (standard resolution)
 ```
 
 JSON output:
+
 ```bash
 eidolon identify resources/bingling_sama.png --json
 ```

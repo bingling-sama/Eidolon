@@ -1,11 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Eidolon — Minecraft Skin Studio</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
-  <style>
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Eidolon — Minecraft Skin Studio</title>
+    <link rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
+    <style>
     /* ---- Geist / Studio Design System ---- */
     :root {
       --bg-page: #f5f6f8;
@@ -804,291 +805,327 @@
       * { transition: none !important; animation: none !important; }
     }
   </style>
-</head>
-<body>
-  <div class="app">
-    <!-- Header -->
-    <header class="app-header">
-      <div class="brand-group">
-        <div class="brand-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
-            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
-            <line x1="12" y1="22.08" x2="12" y2="12"/>
-          </svg>
-        </div>
-        <div>
-          <div class="brand-title-row">
-            <h1>Eidolon Studio</h1>
-            <span class="badge">WebGPU</span>
+  </head>
+  <body>
+    <div class="app">
+      <!-- Header -->
+      <header class="app-header">
+        <div class="brand-group">
+          <div class="brand-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path
+                d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+              <line x1="12" y1="22.08" x2="12" y2="12" />
+            </svg>
           </div>
-          <p class="brand-subtitle">High-fidelity Minecraft skin & cosmetic renderer</p>
+          <div>
+            <div class="brand-title-row">
+              <h1>Eidolon Studio</h1>
+              <span class="badge">WebGPU</span>
+            </div>
+            <p class="brand-subtitle">High-fidelity Minecraft skin & cosmetic renderer</p>
+          </div>
         </div>
-      </div>
-      <div class="header-actions">
-        <button id="btn-copy" class="btn btn-secondary" disabled title="Copy rendered PNG to clipboard">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-          </svg>
-          <span>Copy Image</span>
-        </button>
-        <button id="btn-export" class="btn btn-primary" disabled title="Save rendered PNG">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="7 10 12 15 17 10"/>
-            <line x1="12" y1="15" x2="12" y2="3"/>
-          </svg>
-          <span id="btn-export-text">Export PNG</span>
-        </button>
-      </div>
-    </header>
+        <div class="header-actions">
+          <button id="btn-copy" class="btn btn-secondary" disabled
+            title="Copy rendered PNG to clipboard">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+            <span>Copy Image</span>
+          </button>
+          <button id="btn-export" class="btn btn-primary" disabled title="Save rendered PNG">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span id="btn-export-text">Export PNG</span>
+          </button>
+        </div>
+      </header>
 
-    <!-- Main Workspace -->
-    <main class="studio-layout">
-      <!-- Left Column: 3D Viewport & Playback Bar -->
-      <section class="viewport-section">
-        <div class="viewport-card">
-          <!-- 3D Canvas Result Area -->
-          <div class="result" id="result">
-            <div class="result-hint" id="result-hint">
-              <div class="empty-state">
-                <div class="icon">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="3" width="18" height="18" rx="2"/>
-                    <circle cx="8.5" cy="8.5" r="1.5"/>
-                    <path d="m21 15-5-5L5 21"/>
-                  </svg>
+      <!-- Main Workspace -->
+      <main class="studio-layout">
+        <!-- Left Column: 3D Viewport & Playback Bar -->
+        <section class="viewport-section">
+          <div class="viewport-card">
+            <!-- 3D Canvas Result Area -->
+            <div class="result" id="result">
+              <div class="result-hint" id="result-hint">
+                <div class="empty-state">
+                  <div class="icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                      stroke-linejoin="round">
+                      <rect x="3" y="3" width="18" height="18" rx="2" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <path d="m21 15-5-5L5 21" />
+                    </svg>
+                  </div>
+                  <h2>No skin loaded</h2>
+                  <p>Upload a Minecraft skin PNG to start rendering in full 3D.</p>
+                  <label class="btn btn-primary empty-upload-label" for="file-input">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" stroke-width="2">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
+                    </svg>
+                    <span>Select Skin File</span>
+                  </label>
                 </div>
-                <h2>No skin loaded</h2>
-                <p>Upload a Minecraft skin PNG to start rendering in full 3D.</p>
-                <label class="btn btn-primary empty-upload-label" for="file-input">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
-                  <span>Select Skin File</span>
+              </div>
+              <div class="viewport-overlay">
+                <span class="view-hint">Left Drag: Orbit · Right Drag: Pan · Scroll: Zoom</span>
+              </div>
+            </div>
+
+            <!-- Playback Controller Attached Below Viewport -->
+            <div class="playback-bar">
+              <button id="btn-play" class="btn btn-primary btn-play" type="button"
+                aria-label="Pause Animation" title="Pause Animation">&#10074;&#10074;</button>
+              <div class="timeline-wrap">
+                <input id="input-timeline" class="angle-slider timeline" type="range" min="0"
+                  max="4" value="0" step="0.001" aria-label="Animation Timeline">
+                <output id="output-timeline" class="timeline-value"
+                  for="input-timeline">0.00 / 4.00</output>
+              </div>
+              <div class="playback-options">
+                <select id="select-speed" class="select select-compact" aria-label="Playback Speed">
+                  <option value="0.25">0.25x</option>
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1.0x</option>
+                  <option value="2">2.0x</option>
+                  <option value="4">4.0x</option>
+                </select>
+                <label class="loop-control" for="input-loop">
+                  <input id="input-loop" type="checkbox" checked>
+                  <span>Loop</span>
                 </label>
               </div>
             </div>
-            <div class="viewport-overlay">
-              <span class="view-hint">Left Drag: Orbit · Right Drag: Pan · Scroll: Zoom</span>
-            </div>
           </div>
+        </section>
 
-          <!-- Playback Controller Attached Below Viewport -->
-          <div class="playback-bar">
-            <button id="btn-play" class="btn btn-primary btn-play" type="button" aria-label="Pause Animation" title="Pause Animation">&#10074;&#10074;</button>
-            <div class="timeline-wrap">
-              <input id="input-timeline" class="angle-slider timeline" type="range" min="0" max="4" value="0" step="0.001" aria-label="Animation Timeline">
-              <output id="output-timeline" class="timeline-value" for="input-timeline">0.00 / 4.00</output>
+        <!-- Right Column: Controls Inspector -->
+        <aside class="inspector-panel">
+          <!-- 1. Textures & Cosmetics -->
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Textures & Assets</span>
             </div>
-            <div class="playback-options">
-              <select id="select-speed" class="select select-compact" aria-label="Playback Speed">
-                <option value="0.25">0.25x</option>
-                <option value="0.5">0.5x</option>
-                <option value="1" selected>1.0x</option>
-                <option value="2">2.0x</option>
-                <option value="4">4.0x</option>
-              </select>
-              <label class="loop-control" for="input-loop">
-                <input id="input-loop" type="checkbox" checked>
-                <span>Loop</span>
-              </label>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Right Column: Controls Inspector -->
-      <aside class="inspector-panel">
-        <!-- 1. Textures & Cosmetics -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Textures & Assets</span>
-          </div>
-          <div class="asset-list">
-            <!-- Skin -->
-            <div class="asset-row">
-              <span class="asset-badge">Skin</span>
-              <input id="file-input" type="file" accept="image/png">
-              <span class="file-name" id="file-name"></span>
-              <div class="asset-actions">
-                <label class="btn btn-secondary btn-compact" for="file-input">Choose</label>
-                <button id="btn-clear-skin" class="btn btn-ghost btn-compact hidden" title="Clear skin">Clear</button>
+            <div class="asset-list">
+              <!-- Skin -->
+              <div class="asset-row">
+                <span class="asset-badge">Skin</span>
+                <input id="file-input" type="file" accept="image/png">
+                <span class="file-name" id="file-name"></span>
+                <div class="asset-actions">
+                  <label class="btn btn-secondary btn-compact" for="file-input">Choose</label>
+                  <button id="btn-clear-skin" class="btn btn-ghost btn-compact hidden"
+                    title="Clear skin">Clear</button>
+                </div>
               </div>
-            </div>
 
-            <!-- Merged Cape / Elytra -->
-            <div class="asset-row" id="accessory-row">
-              <span class="asset-badge">Cape/Elytra</span>
-              <input id="accessory-input" type="file" accept="image/png">
-              <span class="file-name" id="accessory-file-name"></span>
-              <div class="asset-actions">
-                <label id="btn-upload-accessory" class="btn btn-secondary btn-compact btn-upload-accessory" for="accessory-input">Choose</label>
-                <div id="accessory-mode-wrap" class="accessory-mode-wrap hidden">
-                  <select id="select-accessory-mode" class="select select-compact" style="width: 84px;" aria-label="Select Accessory Mode">
-                    <option value="cape">Cape</option>
-                    <option value="elytra">Elytra</option>
-                  </select>
-                  <label class="btn btn-ghost btn-compact" for="accessory-input" title="Change file">Change</label>
-                  <button id="btn-clear-accessory" class="btn btn-ghost btn-compact" title="Clear texture">Clear</button>
+              <!-- Merged Cape / Elytra -->
+              <div class="asset-row" id="accessory-row">
+                <span class="asset-badge">Cape/Elytra</span>
+                <input id="accessory-input" type="file" accept="image/png">
+                <span class="file-name" id="accessory-file-name"></span>
+                <div class="asset-actions">
+                  <label id="btn-upload-accessory"
+                    class="btn btn-secondary btn-compact btn-upload-accessory"
+                    for="accessory-input">Choose</label>
+                  <div id="accessory-mode-wrap" class="accessory-mode-wrap hidden">
+                    <select id="select-accessory-mode" class="select select-compact"
+                      style="width: 84px;" aria-label="Select Accessory Mode">
+                      <option value="cape">Cape</option>
+                      <option value="elytra">Elytra</option>
+                    </select>
+                    <label class="btn btn-ghost btn-compact" for="accessory-input"
+                      title="Change file">Change</label>
+                    <button id="btn-clear-accessory" class="btn btn-ghost btn-compact"
+                      title="Clear texture">Clear</button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- 2. Model & Animation -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Model & Pose</span>
-          </div>
-          <div class="form-grid-2">
-            <div class="field">
-              <label class="field-label" for="select-skin-type">Model Geometry</label>
-              <select id="select-skin-type" class="select">
-                <option value="classic">Classic (4px arms)</option>
-                <option value="slim">Slim (3px arms)</option>
-              </select>
+          <!-- 2. Model & Animation -->
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Model & Pose</span>
             </div>
-            <div class="field">
-              <label class="field-label" for="select-animation">Animation Preset</label>
-              <select id="select-animation" class="select">
-                <option value="idle">Idle</option>
-                <option value="walk">Walk</option>
-                <option value="run">Run</option>
-                <option value="wave">Wave</option>
-                <option value="fly">Fly</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <!-- 3. Body Visibility -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Body Visibility</span>
-          </div>
-          <div class="nametag-grid">
-            <label class="see-through-box" for="input-hide-inner" title="Hide base skin meshes">
-              <input type="checkbox" id="input-hide-inner">
-              <span>Hide inner</span>
-            </label>
-            <label class="see-through-box" for="input-hide-outer" title="Hide overlay meshes">
-              <input type="checkbox" id="input-hide-outer">
-              <span>Hide outer</span>
-            </label>
-          </div>
-          <div class="visibility-grid">
-            <label><input type="checkbox" data-body-part="head" checked> Show head</label>
-            <label><input type="checkbox" data-body-part="body" checked> Show body</label>
-            <label><input type="checkbox" data-body-part="rightArm" checked> Show right arm</label>
-            <label><input type="checkbox" data-body-part="leftArm" checked> Show left arm</label>
-            <label><input type="checkbox" data-body-part="rightLeg" checked> Show right leg</label>
-            <label><input type="checkbox" data-body-part="leftLeg" checked> Show left leg</label>
-          </div>
-        </div>
-
-        <!-- 3. Nametag -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Nametag Display</span>
-          </div>
-          <div class="nametag-grid">
-            <div class="field">
-              <label class="field-label" for="input-nametag">Text</label>
-              <input type="text" id="input-nametag" class="input-text" placeholder="Player name (Unicode/CJK supported)" maxlength="64">
-            </div>
-            <label class="see-through-box" for="input-nametag-see-through" title="Show nametag through obstacles">
-              <input type="checkbox" id="input-nametag-see-through" checked>
-              <span>See-through</span>
-            </label>
-          </div>
-        </div>
-
-        <!-- 4. Elytra Angle Tuning -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Elytra Pose Tuning</span>
-            <button id="btn-reset-elytra" class="btn-text">Reset Pose</button>
-          </div>
-          <div class="form-grid-2">
-            <div class="field">
-              <div class="field-label">
-                <label for="input-elytra-pitch">Pitch Angle</label>
-                <output id="output-elytra-pitch" class="angle-value" for="input-elytra-pitch">15°</output>
+            <div class="form-grid-2">
+              <div class="field">
+                <label class="field-label" for="select-skin-type">Model Geometry</label>
+                <select id="select-skin-type" class="select">
+                  <option value="classic">Classic (4px arms)</option>
+                  <option value="slim">Slim (3px arms)</option>
+                </select>
               </div>
-              <div class="angle-control">
-                <input type="range" id="input-elytra-pitch" class="angle-slider" min="0" max="90" value="15" step="1">
-              </div>
-            </div>
-            <div class="field">
-              <div class="field-label">
-                <label for="input-elytra-spread">Wing Spread</label>
-                <output id="output-elytra-spread" class="angle-value" for="input-elytra-spread">15°</output>
-              </div>
-              <div class="angle-control">
-                <input type="range" id="input-elytra-spread" class="angle-slider" min="0" max="90" value="15" step="1">
+              <div class="field">
+                <label class="field-label" for="select-animation">Animation Preset</label>
+                <select id="select-animation" class="select">
+                  <option value="idle">Idle</option>
+                  <option value="walk">Walk</option>
+                  <option value="run">Run</option>
+                  <option value="wave">Wave</option>
+                  <option value="fly">Fly</option>
+                </select>
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- 5. Stage & Output Size -->
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Stage Background</span>
-          </div>
-          <div class="bg-row">
-            <div class="bg-presets" id="bg-presets">
-              <button class="bg-swatch transparent active" data-color="#000000" data-alpha="0" title="Transparent"></button>
-              <button class="bg-swatch" style="background:#ffffff" data-color="#ffffff" data-alpha="100" title="White"></button>
-              <button class="bg-swatch" style="background:#f2f2f2" data-color="#f2f2f2" data-alpha="100" title="Light gray"></button>
-              <button class="bg-swatch" style="background:#1e1e2e" data-color="#1e1e2e" data-alpha="100" title="Classic dark"></button>
-              <input type="color" id="input-bg-custom" class="bg-custom-input" value="#1e1e2e" title="Custom color">
-              <label class="bg-swatch custom" for="input-bg-custom" title="Custom color">
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 11 11 1M3.5 0 12 8.5 9 11.5.6 3Z" stroke="currentColor" stroke-width="1.2"/></svg>
+          <!-- 3. Body Visibility -->
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Body Visibility</span>
+            </div>
+            <div class="nametag-grid">
+              <label class="see-through-box" for="input-hide-inner" title="Hide base skin meshes">
+                <input type="checkbox" id="input-hide-inner">
+                <span>Hide inner</span>
+              </label>
+              <label class="see-through-box" for="input-hide-outer" title="Hide overlay meshes">
+                <input type="checkbox" id="input-hide-outer">
+                <span>Hide outer</span>
               </label>
             </div>
-            <div class="field" style="flex-direction:row;align-items:center;gap:6px;">
-              <span style="font-size:11px;color:var(--text-muted);">Alpha:</span>
-              <input type="range" id="input-bg-alpha" class="alpha-slider" min="0" max="100" value="0" title="Background opacity">
+            <div class="visibility-grid">
+              <label><input type="checkbox" data-body-part="head" checked> Show head</label>
+              <label><input type="checkbox" data-body-part="body" checked> Show body</label>
+              <label><input type="checkbox" data-body-part="rightArm" checked> Show right arm</label>
+              <label><input type="checkbox" data-body-part="leftArm" checked> Show left arm</label>
+              <label><input type="checkbox" data-body-part="rightLeg" checked> Show right leg</label>
+              <label><input type="checkbox" data-body-part="leftLeg" checked> Show left leg</label>
             </div>
           </div>
-        </div>
 
-        <div class="panel-section">
-          <div class="section-header">
-            <span class="section-title">Export Settings</span>
-          </div>
-          <div class="format-row">
-            <span class="field-label" style="margin-bottom:0">Format</span>
-            <div class="format-presets" id="format-presets">
-              <button type="button" class="format-preset active" data-format="png">PNG</button>
-              <button type="button" class="format-preset" data-format="webp">WebP</button>
-              <button type="button" class="format-preset" data-format="jpeg">JPEG</button>
+          <!-- 3. Nametag -->
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Nametag Display</span>
             </div>
-            <select id="select-export-format" class="visually-hidden" aria-label="Export Format">
-              <option value="png" selected>PNG</option>
-              <option value="webp">WebP</option>
-              <option value="jpeg">JPEG</option>
-            </select>
-          </div>
-          <div class="resolution-row">
-            <div class="size-presets" id="size-presets">
-              <button class="size-preset active" data-w="800" data-h="600">800×600</button>
-              <button class="size-preset" data-w="1920" data-h="1080">1080p</button>
-              <button class="size-preset" data-w="3840" data-h="2160">4K</button>
-            </div>
-            <div class="size-inputs">
-              <input type="number" id="input-size-w" class="input-num" value="800" min="64" max="4096" step="16" disabled>
-              <span class="size-sep">×</span>
-              <input type="number" id="input-size-h" class="input-num" value="600" min="64" max="4096" step="16" disabled>
+            <div class="nametag-grid">
+              <div class="field">
+                <label class="field-label" for="input-nametag">Text</label>
+                <input type="text" id="input-nametag" class="input-text"
+                  placeholder="Player name (Unicode/CJK supported)" maxlength="64">
+              </div>
+              <label class="see-through-box" for="input-nametag-see-through"
+                title="Show nametag through obstacles">
+                <input type="checkbox" id="input-nametag-see-through" checked>
+                <span>See-through</span>
+              </label>
             </div>
           </div>
-        </div>
-      </aside>
-    </main>
-  </div>
 
-  <script type="module" src="/main.js"></script>
-</body>
+          <!-- 4. Elytra Angle Tuning -->
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Elytra Pose Tuning</span>
+              <button id="btn-reset-elytra" class="btn-text">Reset Pose</button>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <div class="field-label">
+                  <label for="input-elytra-pitch">Pitch Angle</label>
+                  <output id="output-elytra-pitch" class="angle-value"
+                    for="input-elytra-pitch">15°</output>
+                </div>
+                <div class="angle-control">
+                  <input type="range" id="input-elytra-pitch" class="angle-slider" min="0" max="90"
+                    value="15" step="1">
+                </div>
+              </div>
+              <div class="field">
+                <div class="field-label">
+                  <label for="input-elytra-spread">Wing Spread</label>
+                  <output id="output-elytra-spread" class="angle-value"
+                    for="input-elytra-spread">15°</output>
+                </div>
+                <div class="angle-control">
+                  <input type="range" id="input-elytra-spread" class="angle-slider" min="0" max="90"
+                    value="15" step="1">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. Stage & Output Size -->
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Stage Background</span>
+            </div>
+            <div class="bg-row">
+              <div class="bg-presets" id="bg-presets">
+                <button class="bg-swatch transparent active" data-color="#000000" data-alpha="0"
+                  title="Transparent"></button>
+                <button class="bg-swatch" style="background:#ffffff" data-color="#ffffff"
+                  data-alpha="100" title="White"></button>
+                <button class="bg-swatch" style="background:#f2f2f2" data-color="#f2f2f2"
+                  data-alpha="100" title="Light gray"></button>
+                <button class="bg-swatch" style="background:#1e1e2e" data-color="#1e1e2e"
+                  data-alpha="100" title="Classic dark"></button>
+                <input type="color" id="input-bg-custom" class="bg-custom-input" value="#1e1e2e"
+                  title="Custom color">
+                <label class="bg-swatch custom" for="input-bg-custom" title="Custom color">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                    <path d="M1 11 11 1M3.5 0 12 8.5 9 11.5.6 3Z" stroke="currentColor"
+                      stroke-width="1.2" />
+                  </svg>
+                </label>
+              </div>
+              <div class="field" style="flex-direction:row;align-items:center;gap:6px;">
+                <span style="font-size:11px;color:var(--text-muted);">Alpha:</span>
+                <input type="range" id="input-bg-alpha" class="alpha-slider" min="0" max="100"
+                  value="0" title="Background opacity">
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-header">
+              <span class="section-title">Export Settings</span>
+            </div>
+            <div class="format-row">
+              <span class="field-label" style="margin-bottom:0">Format</span>
+              <div class="format-presets" id="format-presets">
+                <button type="button" class="format-preset active" data-format="png">PNG</button>
+                <button type="button" class="format-preset" data-format="webp">WebP</button>
+                <button type="button" class="format-preset" data-format="jpeg">JPEG</button>
+              </div>
+              <select id="select-export-format" class="visually-hidden" aria-label="Export Format">
+                <option value="png" selected>PNG</option>
+                <option value="webp">WebP</option>
+                <option value="jpeg">JPEG</option>
+              </select>
+            </div>
+            <div class="resolution-row">
+              <div class="size-presets" id="size-presets">
+                <button class="size-preset active" data-w="800" data-h="600">800×600</button>
+                <button class="size-preset" data-w="1920" data-h="1080">1080p</button>
+                <button class="size-preset" data-w="3840" data-h="2160">4K</button>
+              </div>
+              <div class="size-inputs">
+                <input type="number" id="input-size-w" class="input-num" value="800" min="64"
+                  max="4096" step="16" disabled>
+                <span class="size-sep">×</span>
+                <input type="number" id="input-size-h" class="input-num" value="600" min="64"
+                  max="4096" step="16" disabled>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="/main.js"></script>
+  </body>
 </html>

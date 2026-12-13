@@ -81,6 +81,7 @@ eidolon render skin.png dance.avif --animate --posture dance
 通过 `--scene-config <配置文件路径>` 进行多角色场景渲染或预览时，支持 JSON 或 TOML 格式。仓库根目录提供了规范的 JSON Schema 描述文件：`schemas/scene.json`。
 
 `scene.json` 示例：
+
 ```json
 {
   "$schema": "./schemas/scene.json",
@@ -109,6 +110,7 @@ eidolon render skin.png dance.avif --animate --posture dance
   ]
 }
 ```
+
 如果配置文件中省略了 `camera` 块，渲染器会自动根据场景所有角色的合并包围盒进行自动取景构图（auto-frame）。
 
 ## Preview
@@ -182,6 +184,7 @@ cargo run -- identify resources/bingling_sama.png
 ```
 
 输出示例：
+
 ```text
 File: resources/bingling_sama.png
 Kind: SkinDoubleLayer
@@ -192,6 +195,7 @@ Description: Modern 1.8+ double-layer player skin (standard resolution)
 ```
 
 以 JSON 格式输出：
+
 ```bash
 cargo run -- identify resources/bingling_sama.png --json
 ```

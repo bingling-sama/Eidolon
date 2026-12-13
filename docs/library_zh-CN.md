@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 核心要点：
+
 - `Character` 持有角色自己的可视资源，并且必须至少包含 `Body` 或后背装备。
 - `Body` 将 Skin 与 `SkinType` 组合在一起；单层 Skin 在加载时会自动转换为双层。
 - 克隆 `Character`、`Body` 或 `BackEquipmentAtlas` 会共享不可变 GPU 资源。这些资源只能由创建它们的 `Renderer` 渲染；另一个 Renderer 必须重新加载资源。
@@ -188,6 +189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 多角色功能特性：
+
 - `Scene::new(camera)` 创建带独立相机的多角色容器。
 - `scene.add_character(character)` 添加角色实体。角色通过 `character.position` 和 `character.rotation`（`cgmath::Vector3<f32>`）在世界空间中定位与旋转。
 - `scene.compute_bounding_box()` 计算所有角色在场景空间的合并 AABB 包围盒 `(Point3<f32>, Point3<f32>)`。
@@ -218,13 +220,13 @@ let posture = Posture {
 
 预设姿势可通过 `DefaultPostures` 访问：
 
-| 常量 | 描述 |
-|------|------|
-| `DefaultPostures::STAND` | 中立站立姿势；披风 10.8° |
-| `DefaultPostures::WAVE` | 左臂举起挥手；披风 10.8° |
-| `DefaultPostures::WALKING` | 四肢行走摆动；披风基线 10.8° |
-| `DefaultPostures::RUNNING` | 四肢奔跑摆动；披风基线 54° |
-| `DefaultPostures::FLYING` | 角色水平飞行动作，四肢中立，20° 俯仰，60° 鞘翅开合 |
+| 常量                       | 描述                                               |
+| -------------------------- | -------------------------------------------------- |
+| `DefaultPostures::STAND`   | 中立站立姿势；披风 10.8°                           |
+| `DefaultPostures::WAVE`    | 左臂举起挥手；披风 10.8°                           |
+| `DefaultPostures::WALKING` | 四肢行走摆动；披风基线 10.8°                       |
+| `DefaultPostures::RUNNING` | 四肢奔跑摆动；披风基线 54°                         |
+| `DefaultPostures::FLYING`  | 角色水平飞行动作，四肢中立，20° 俯仰，60° 鞘翅开合 |
 
 ## 程序化动画
 

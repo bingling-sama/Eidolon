@@ -11,7 +11,7 @@
 ## 开发说明
 
 - 使用 `cargo build` 构建
-- 使用 `cargo fmt --check` 检查格式
+- 使用 `pnpm format` 格式化（`pnpm format:check` / `dprint check` 校验格式）
 - 使用 `cargo clippy --all-targets --all-features` 检查 lint
 - 使用 `cargo test` 运行测试
 - 参考 `docs/cli.md` 中的命令行示例
