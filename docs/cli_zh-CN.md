@@ -235,6 +235,7 @@ eidolon check resources/bingling_sama.png --kind classic
 ```
 
 输出示例：
+
 ```text
 File: resources/bingling_sama.png
 Kind: classic

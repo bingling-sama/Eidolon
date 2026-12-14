@@ -248,14 +248,14 @@ eidolon check <TEXTURE> --kind classic|slim|cape [--json] [--strict]
              [--ignore <ID>]... [--level error|warn|info]
 ```
 
-| Arg / Flag | Description | Default |
-|------------|-------------|---------|
-| `<TEXTURE>` | Path to the texture PNG image | *(required)* |
-| `--kind <KIND>` | Texture kind the image must conform to: `classic`, `slim`, or `cape` (cape/elytra share one rule set) | *(required)* |
-| `--json` | Output findings as JSON | *(human-readable text)* |
-| `--strict` | Treat warnings as failures (exit code 1) | *(errors only)* |
-| `--ignore <ID>` | Rule ID skipped entirely (scanning, judgment, and exit code); repeatable | *(none)* |
-| `--level <LEVEL>` | Only show findings at this severity or above; filters the output only, never the judgment or exit code | `info` |
+| Arg / Flag        | Description                                                                                            | Default                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------ | ----------------------- |
+| `<TEXTURE>`       | Path to the texture PNG image                                                                          | _(required)_            |
+| `--kind <KIND>`   | Texture kind the image must conform to: `classic`, `slim`, or `cape` (cape/elytra share one rule set)  | _(required)_            |
+| `--json`          | Output findings as JSON                                                                                | _(human-readable text)_ |
+| `--strict`        | Treat warnings as failures (exit code 1)                                                               | _(errors only)_         |
+| `--ignore <ID>`   | Rule ID skipped entirely (scanning, judgment, and exit code); repeatable                               | _(none)_                |
+| `--level <LEVEL>` | Only show findings at this severity or above; filters the output only, never the judgment or exit code | `info`                  |
 
 **Exit codes:** `0` clean, `1` when errors are found (or warnings with `--strict`), `2` for argument, file-read, or decode failures.
 
@@ -291,6 +291,7 @@ eidolon check resources/bingling_sama.png --kind classic
 ```
 
 Sample output:
+
 ```text
 File: resources/bingling_sama.png
 Kind: classic
@@ -301,6 +302,7 @@ Result: OK (0 error, 0 warn, 1 info)
 ```
 
 JSON output:
+
 ```bash
 eidolon check resources/Turtle_Cape.png --kind cape --json
 ```
