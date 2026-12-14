@@ -35,8 +35,8 @@ eidolon-core = "0.0.3-alpha"
 
 ### Feature Flags
 
-- `winit` *(optional)*: Enables integration with `winit` for windowed rendering surfaces (`Renderer::new_windowed`).
-- `webgl` *(optional)*: Enables WebGL fallback support for `wasm32-unknown-unknown` targets.
+- `winit` _(optional)_: Enables integration with `winit` for windowed rendering surfaces (`Renderer::new_windowed`).
+- `webgl` _(optional)_: Enables WebGL fallback support for `wasm32-unknown-unknown` targets.
 
 ## Quick Start
 
@@ -143,6 +143,7 @@ fn render_walk_cycle(
 ## Documentation
 
 For architectural details, advanced APIs, and guides, refer to the project documentation:
+
 - [Library Guide](https://github.com/bingling-sama/eidolon/blob/main/docs/library.md)
 - [Architecture Overview](https://github.com/bingling-sama/eidolon/blob/main/docs/architecture.md)
 - [Command Line Interface (eidolon-cli)](https://github.com/bingling-sama/eidolon/blob/main/docs/cli.md)

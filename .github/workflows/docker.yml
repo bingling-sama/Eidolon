@@ -4,21 +4,21 @@ on:
   push:
     branches: [main]
     paths:
-      - 'examples/server/**'
-      - 'crates/**'
-      - 'resources/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/docker.yml'
+      - "examples/server/**"
+      - "crates/**"
+      - "resources/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/docker.yml"
   pull_request:
     branches: [main]
     paths:
-      - 'examples/server/**'
-      - 'crates/**'
-      - 'resources/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/docker.yml'
+      - "examples/server/**"
+      - "crates/**"
+      - "resources/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/docker.yml"
   workflow_dispatch:
 
 permissions:

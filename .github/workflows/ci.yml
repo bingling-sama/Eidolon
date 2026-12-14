@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   rust-lint:
-    name: Rust Format & Clippy
+    name: Format & Clippy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,13 +24,15 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: clippy
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
       - name: Check code formatting
-        run: cargo fmt --all -- --check
+        uses: dprint/check@v2
+        with:
+          cache: true
 
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

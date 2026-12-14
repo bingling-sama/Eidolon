@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Key points:
+
 - `Character` owns its per-character visual resources. It must contain a `Body` or Back equipment.
 - `Body` combines a Skin with `SkinType`; single-layer Skins are expanded automatically when loaded.
 - Cloning a `Character`, `Body`, or `BackEquipmentAtlas` shares immutable GPU resources. Resources can only be rendered by the `Renderer` that loaded them; load them again for another Renderer.
@@ -189,6 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Multi-character features:
+
 - `Scene::new(camera)` creates a multi-character container with its own camera.
 - `scene.add_character(character)` appends character entities. Characters are positioned and rotated in world space via `character.position` and `character.rotation` (`cgmath::Vector3<f32>`).
 - `scene.compute_bounding_box()` calculates the combined scene-space AABB bounding box `(Point3<f32>, Point3<f32>)` across all characters.
@@ -219,13 +221,13 @@ let posture = Posture {
 
 Presets are available via `DefaultPostures`:
 
-| Constant | Description |
-|----------|-------------|
-| `DefaultPostures::STAND` | Neutral standing pose; cape 10.8° |
-| `DefaultPostures::WAVE` | Left arm raised in a wave; cape 10.8° |
-| `DefaultPostures::WALKING` | Arms and legs in walking swing; cape baseline 10.8° |
-| `DefaultPostures::RUNNING` | Arms and legs in running swing; cape baseline 54° |
-| `DefaultPostures::FLYING` | Horizontal player with neutral limbs, 20° pitch, and 60° elytra spread |
+| Constant                   | Description                                                            |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `DefaultPostures::STAND`   | Neutral standing pose; cape 10.8°                                      |
+| `DefaultPostures::WAVE`    | Left arm raised in a wave; cape 10.8°                                  |
+| `DefaultPostures::WALKING` | Arms and legs in walking swing; cape baseline 10.8°                    |
+| `DefaultPostures::RUNNING` | Arms and legs in running swing; cape baseline 54°                      |
+| `DefaultPostures::FLYING`  | Horizontal player with neutral limbs, 20° pitch, and 60° elytra spread |
 
 ## Procedural Animation
 

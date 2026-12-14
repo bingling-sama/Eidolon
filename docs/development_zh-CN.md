@@ -12,10 +12,18 @@ cargo build
 
 渲染器会从 `resources/` 加载模型和示例纹理，因此建议从仓库根目录执行命令，除非传入绝对路径。
 
+代码格式化由 [dprint](https://dprint.dev) 统一管理（配置见仓库根目录 `dprint.json`）。
+`pnpm install` 会安装 dprint 可执行文件，格式化或校验：
+
+```bash
+pnpm format
+pnpm format:check
+```
+
 ## 常用命令
 
 ```bash
-cargo fmt --check
+dprint check
 cargo clippy --workspace --all-targets --all-features
 cargo test -p eidolon-core --lib -- --test-threads=1
 cargo test -p eidolon-cli

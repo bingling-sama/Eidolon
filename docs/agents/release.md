@@ -23,14 +23,14 @@ pnpm release patch|minor|major [--pre alpha|beta|rc]
 
 ### Version derivation rules
 
-| Current version | Command | Result |
-|---|---|---|
-| `0.0.5` | `pnpm release patch` | `0.0.6` |
-| `0.0.5-alpha.4` | `pnpm release patch` | `0.0.5` (promotes the prerelease to stable) |
-| `0.0.5-alpha.4` | `pnpm release minor` | `0.1.0` |
-| `0.0.5` | `pnpm release patch --pre alpha` | `0.0.6-alpha.0` |
-| `0.0.5-alpha.4` | `pnpm release patch --pre alpha` | `0.0.5-alpha.5` |
-| `0.0.5-alpha.4` | `pnpm release patch --pre beta` | `0.0.5-beta.0` |
+| Current version | Command                          | Result                                      |
+| --------------- | -------------------------------- | ------------------------------------------- |
+| `0.0.5`         | `pnpm release patch`             | `0.0.6`                                     |
+| `0.0.5-alpha.4` | `pnpm release patch`             | `0.0.5` (promotes the prerelease to stable) |
+| `0.0.5-alpha.4` | `pnpm release minor`             | `0.1.0`                                     |
+| `0.0.5`         | `pnpm release patch --pre alpha` | `0.0.6-alpha.0`                             |
+| `0.0.5-alpha.4` | `pnpm release patch --pre alpha` | `0.0.5-alpha.5`                             |
+| `0.0.5-alpha.4` | `pnpm release patch --pre beta`  | `0.0.5-beta.0`                              |
 
 ## Publishing
 

@@ -10,13 +10,21 @@ Install the latest stable Rust toolchain, then build the workspace:
 cargo build
 ```
 
+Formatting is managed by [dprint](https://dprint.dev) (`dprint.json` at the repo root).
+`pnpm install` brings the dprint binary; format or verify with:
+
+```bash
+pnpm format
+pnpm format:check
+```
+
 The renderer loads models and sample textures from `resources/`, so run commands from the repository
 root unless you pass absolute paths.
 
 ## Useful Commands
 
 ```bash
-cargo fmt --check
+dprint check
 cargo clippy --workspace --all-targets --all-features
 cargo test -p eidolon-core --lib -- --test-threads=1
 cargo test -p eidolon-cli

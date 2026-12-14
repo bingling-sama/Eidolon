@@ -38,14 +38,14 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 
 ## CLI / 环境变量配置
 
-| 参数标志 | 环境变量 | 默认值 | 说明 |
-|---|---|---|---|
-| `--host` | `EIDOLON_HOST` | `0.0.0.0` | 监听地址 |
-| `-p, --port` | `EIDOLON_PORT` | `8080` | 监听端口 |
-| `-w, --workers` | `EIDOLON_WORKERS` | `2` | 专有 GPU 渲染 Worker 线程数 |
-| `--queue-capacity` | `EIDOLON_QUEUE_CAPACITY` | `256` | 待渲染任务队列容量 |
-| `--cache-entries` | `EIDOLON_CACHE_ENTRIES` | `2048` | 内存纹理缓存最大数量 |
-| `--cache-ttl` | `EIDOLON_CACHE_TTL` | `3600` | 纹理缓存存活时间（秒） |
+| 参数标志           | 环境变量                 | 默认值    | 说明                        |
+| ------------------ | ------------------------ | --------- | --------------------------- |
+| `--host`           | `EIDOLON_HOST`           | `0.0.0.0` | 监听地址                    |
+| `-p, --port`       | `EIDOLON_PORT`           | `8080`    | 监听端口                    |
+| `-w, --workers`    | `EIDOLON_WORKERS`        | `2`       | 专有 GPU 渲染 Worker 线程数 |
+| `--queue-capacity` | `EIDOLON_QUEUE_CAPACITY` | `256`     | 待渲染任务队列容量          |
+| `--cache-entries`  | `EIDOLON_CACHE_ENTRIES`  | `2048`    | 内存纹理缓存最大数量        |
+| `--cache-ttl`      | `EIDOLON_CACHE_TTL`      | `3600`    | 纹理缓存存活时间（秒）      |
 
 ## API 端点
 
@@ -55,10 +55,12 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 
 ![SkinRenderMC 预览](../../docs/skinrendermc-preview.png)
 
-*图：双视角（`both`）渲染输出效果，包含 `#FFFFFF` 不透明纯白背景（`transparent=false`）与头顶 `nametag` 名牌。*
+_图：双视角（`both`）渲染输出效果，包含 `#FFFFFF` 不透明纯白背景（`transparent=false`）与头顶 `nametag` 名牌。_
 
 #### 1. `GET /`
+
 返回 SkinRenderMC 状态载荷：
+
 ```json
 {
   "status": 200,
@@ -67,6 +69,7 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 ```
 
 #### 2. `GET /url/image/{view}` 与 `POST /url/image/{view}`
+
 根据皮肤/披风 URL 渲染指定视角（`front`、`back` 或 `both`）。POST 请求全面支持 `application/json`、`application/x-www-form-urlencoded` 表单或 URL 查询参数。
 
 - **路径参数**：`{view}` - `front`、`back` 或 `both`。
@@ -93,9 +96,11 @@ curl -X POST "http://127.0.0.1:8080/url/image/both" \
 ```
 
 #### 3. `GET /url/json/all`
+
 同时渲染 `front`、`back` 和 `both` 三个视角，并以 Base64 编码字符串随 JSON 返回。当 `transparent=false` 时同样支持混合浅灰背景。接口响应头包含 `Cache-Control: no-store, no-cache, must-revalidate`，避免中间代理缓存动态时间戳。
 
 - **返回示例**：
+
 ```json
 {
   "front_b64": "...",
@@ -109,6 +114,7 @@ curl -X POST "http://127.0.0.1:8080/url/image/both" \
 ```
 
 #### 4. `GET /mojang/image/{view}`
+
 直接查询 Mojang 官方 Session 服务器，根据玩家用户名解析皮肤、披风纹理及 slim 模型元数据，然后渲染指定视角（`front`、`back` 或 `both`）。
 
 - **查询参数**：
@@ -122,6 +128,7 @@ curl "http://127.0.0.1:8080/mojang/image/both?name=Steve" -o steve.png
 ```
 
 #### 5. `GET /littleskin/image/{view}`
+
 查询 LittleSkin Yggdrasil API，根据用户名解析玩家皮肤、披风纹理及 slim 模型元数据，然后渲染指定视角。
 
 - **查询参数**：
@@ -141,23 +148,23 @@ curl "http://127.0.0.1:8080/littleskin/image/both?name=BinglingTX" -o bingling.p
 
 #### 参数列表
 
-| 参数 | 类型 | 默认值 | 说明 |
-|---|---|---|---|
-| `skinUrl`（或 `skin_url`, `skin`） | string | **必填** | 皮肤 PNG 图片 URL 或本地文件路径 |
-| `capeUrl`（或 `cape_url`, `cape`） | string | `None` | 披风 PNG 图片 URL 或本地文件路径 |
-| `elytraUrl`（或 `elytra_url`, `elytra`） | string | `None` | 鞘翅 PNG 图片 URL 或本地文件路径 |
-| `slim` | bool / string | `false` | Alex 纤细手臂模型（`true`, `false`, `1`, `0`） |
-| `posture` | string | `idle` | 姿态：`idle`, `walk`, `run`, `wave`, `fly` |
-| `width` | u32 | `512` | 输出图像宽度（像素） |
-| `height` | u32 | `512` | 输出图像高度（像素） |
-| `format` | string | `png` | `png` 或 `webp` |
-| `nametag` | string | `None` | 头顶名牌文本 |
-| `hideInner` / `hide_inner` | bool | `false` | 隐藏所有基础皮肤网格 |
-| `hideOuter` / `hide_outer` | bool | `false` | 隐藏所有外层覆盖网格 |
-| `hideParts` / `hide_parts` | 逗号分隔字符串 | `None` | 隐藏 `head`、`body`、`right-arm`、`left-arm`、`right-leg`、`left-leg` 的两层网格 |
-| `cam_yaw` | f32 | `180.0` | 相机水平偏航角（度） |
-| `cam_pitch` | f32 | `90.0` | 相机俯仰角（度） |
-| `cam_zoom` | f32 | `1.0` | 相机缩放倍数 |
+| 参数                                     | 类型           | 默认值   | 说明                                                                             |
+| ---------------------------------------- | -------------- | -------- | -------------------------------------------------------------------------------- |
+| `skinUrl`（或 `skin_url`, `skin`）       | string         | **必填** | 皮肤 PNG 图片 URL 或本地文件路径                                                 |
+| `capeUrl`（或 `cape_url`, `cape`）       | string         | `None`   | 披风 PNG 图片 URL 或本地文件路径                                                 |
+| `elytraUrl`（或 `elytra_url`, `elytra`） | string         | `None`   | 鞘翅 PNG 图片 URL 或本地文件路径                                                 |
+| `slim`                                   | bool / string  | `false`  | Alex 纤细手臂模型（`true`, `false`, `1`, `0`）                                   |
+| `posture`                                | string         | `idle`   | 姿态：`idle`, `walk`, `run`, `wave`, `fly`                                       |
+| `width`                                  | u32            | `512`    | 输出图像宽度（像素）                                                             |
+| `height`                                 | u32            | `512`    | 输出图像高度（像素）                                                             |
+| `format`                                 | string         | `png`    | `png` 或 `webp`                                                                  |
+| `nametag`                                | string         | `None`   | 头顶名牌文本                                                                     |
+| `hideInner` / `hide_inner`               | bool           | `false`  | 隐藏所有基础皮肤网格                                                             |
+| `hideOuter` / `hide_outer`               | bool           | `false`  | 隐藏所有外层覆盖网格                                                             |
+| `hideParts` / `hide_parts`               | 逗号分隔字符串 | `None`   | 隐藏 `head`、`body`、`right-arm`、`left-arm`、`right-leg`、`left-leg` 的两层网格 |
+| `cam_yaw`                                | f32            | `180.0`  | 相机水平偏航角（度）                                                             |
+| `cam_pitch`                              | f32            | `90.0`   | 相机俯仰角（度）                                                                 |
+| `cam_zoom`                               | f32            | `1.0`    | 相机缩放倍数                                                                     |
 
 #### 示例请求
 
@@ -234,6 +241,7 @@ cargo test -p eidolon-server
 ```
 
 测试套件涵盖：
+
 - HTTP 路由分发与状态码映射（`GET /`、`/health`、参数错误拦截）
 - POST 参数多源合并（Query 串与 Request Body 组合覆盖）
 - 分辨率缩放乘数计算（`0.8..=3.5`）

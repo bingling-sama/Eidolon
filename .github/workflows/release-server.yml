@@ -4,12 +4,12 @@ on:
   push:
     branches: [main]
     paths:
-      - 'examples/server/**'
-      - 'crates/**'
-      - 'resources/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/release-server.yml'
+      - "examples/server/**"
+      - "crates/**"
+      - "resources/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/release-server.yml"
   workflow_dispatch:
 
 permissions:

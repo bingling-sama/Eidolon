@@ -1,7 +1,7 @@
 {
   "name": "eidolon-wasm-example",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "scripts": {
     "build:wasm": "wasm-pack build --target bundler --out-dir ../../examples/wasm/pkg ../../crates/wasm",

@@ -38,14 +38,14 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 
 ## CLI / Environment Options
 
-| Flag | Env Variable | Default | Description |
-|---|---|---|---|
-| `--host` | `EIDOLON_HOST` | `0.0.0.0` | Bind address |
-| `-p, --port` | `EIDOLON_PORT` | `8080` | Port to listen on |
-| `-w, --workers` | `EIDOLON_WORKERS` | `2` | Number of dedicated GPU worker threads |
-| `--queue-capacity` | `EIDOLON_QUEUE_CAPACITY` | `256` | Maximum pending render queue depth |
-| `--cache-entries` | `EIDOLON_CACHE_ENTRIES` | `2048` | Max in-memory texture cache count |
-| `--cache-ttl` | `EIDOLON_CACHE_TTL` | `3600` | Texture cache TTL in seconds |
+| Flag               | Env Variable             | Default   | Description                            |
+| ------------------ | ------------------------ | --------- | -------------------------------------- |
+| `--host`           | `EIDOLON_HOST`           | `0.0.0.0` | Bind address                           |
+| `-p, --port`       | `EIDOLON_PORT`           | `8080`    | Port to listen on                      |
+| `-w, --workers`    | `EIDOLON_WORKERS`        | `2`       | Number of dedicated GPU worker threads |
+| `--queue-capacity` | `EIDOLON_QUEUE_CAPACITY` | `256`     | Maximum pending render queue depth     |
+| `--cache-entries`  | `EIDOLON_CACHE_ENTRIES`  | `2048`    | Max in-memory texture cache count      |
+| `--cache-ttl`      | `EIDOLON_CACHE_TTL`      | `3600`    | Texture cache TTL in seconds           |
 
 ## API Endpoints
 
@@ -55,10 +55,12 @@ The server provides 1:1 drop-in replacement endpoints matching the [SerinaNya/Sk
 
 ![SkinRenderMC Preview](../../docs/skinrendermc-preview.png)
 
-*Figure: Dual-view (`both`) rendered output with `#FFFFFF` opaque background (`transparent=false`) and overhead `nametag`.*
+_Figure: Dual-view (`both`) rendered output with `#FFFFFF` opaque background (`transparent=false`) and overhead `nametag`._
 
 #### 1. `GET /`
+
 Returns the SkinRenderMC status payload.
+
 ```json
 {
   "status": 200,
@@ -67,6 +69,7 @@ Returns the SkinRenderMC status payload.
 ```
 
 #### 2. `GET /url/image/{view}` and `POST /url/image/{view}`
+
 Renders character images by texture URL for a given view (`front`, `back`, or `both`). POST requests seamlessly accept `application/json`, `application/x-www-form-urlencoded`, or URL query parameters.
 
 - **Path Parameter**: `{view}` - `front`, `back`, or `both`.
@@ -93,9 +96,11 @@ curl -X POST "http://127.0.0.1:8080/url/image/both" \
 ```
 
 #### 3. `GET /url/json/all`
+
 Renders `front`, `back`, and `both` views simultaneously and returns them as Base64 strings in a JSON payload. Respects `transparent=false` by compositing on `#FFFFFF`.
 
 - **Output**:
+
 ```json
 {
   "front_b64": "...",
@@ -109,6 +114,7 @@ Renders `front`, `back`, and `both` views simultaneously and returns them as Bas
 ```
 
 #### 4. `GET /mojang/image/{view}`
+
 Directly queries official Mojang session servers to resolve skin and cape textures and slim model metadata by player username, then renders the requested view (`front`, `back`, or `both`).
 
 - **Query Parameters**:
@@ -122,6 +128,7 @@ curl "http://127.0.0.1:8080/mojang/image/both?name=Steve" -o steve.png
 ```
 
 #### 5. `GET /littleskin/image/{view}`
+
 Queries LittleSkin Yggdrasil API to resolve player skin, cape textures, and slim model metadata by username, then renders the requested view.
 
 - **Query Parameters**:
@@ -141,23 +148,23 @@ curl "http://127.0.0.1:8080/littleskin/image/both?name=BinglingTX" -o bingling.p
 
 #### Parameters
 
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `skinUrl` (or `skin_url`, `skin`) | string | **Required** | URL or local path to player skin PNG |
-| `capeUrl` (or `cape_url`, `cape`) | string | `None` | URL or local path to cape PNG |
-| `elytraUrl` (or `elytra_url`, `elytra`) | string | `None` | URL or local path to elytra PNG |
-| `slim` | bool / string | `false` | Alex slim arm geometry (`true`, `false`, `1`, `0`) |
-| `posture` | string | `idle` | `idle`, `walk`, `run`, `wave`, `fly` |
-| `width` | u32 | `512` | Image width in pixels |
-| `height` | u32 | `512` | Image height in pixels |
-| `format` | string | `png` | `png` or `webp` |
-| `nametag` | string | `None` | Player nameplate rendered above head |
-| `hideInner` / `hide_inner` | bool | `false` | Hide all base skin meshes |
-| `hideOuter` / `hide_outer` | bool | `false` | Hide all overlay meshes |
-| `hideParts` / `hide_parts` | comma-separated string | `None` | Hide both layers of `head`, `body`, `right-arm`, `left-arm`, `right-leg`, or `left-leg` |
-| `cam_yaw` | f32 | `180.0` | Camera orbit yaw (degrees) |
-| `cam_pitch` | f32 | `90.0` | Camera orbit pitch (degrees) |
-| `cam_zoom` | f32 | `1.0` | Camera zoom multiplier |
+| Parameter                               | Type                   | Default      | Description                                                                             |
+| --------------------------------------- | ---------------------- | ------------ | --------------------------------------------------------------------------------------- |
+| `skinUrl` (or `skin_url`, `skin`)       | string                 | **Required** | URL or local path to player skin PNG                                                    |
+| `capeUrl` (or `cape_url`, `cape`)       | string                 | `None`       | URL or local path to cape PNG                                                           |
+| `elytraUrl` (or `elytra_url`, `elytra`) | string                 | `None`       | URL or local path to elytra PNG                                                         |
+| `slim`                                  | bool / string          | `false`      | Alex slim arm geometry (`true`, `false`, `1`, `0`)                                      |
+| `posture`                               | string                 | `idle`       | `idle`, `walk`, `run`, `wave`, `fly`                                                    |
+| `width`                                 | u32                    | `512`        | Image width in pixels                                                                   |
+| `height`                                | u32                    | `512`        | Image height in pixels                                                                  |
+| `format`                                | string                 | `png`        | `png` or `webp`                                                                         |
+| `nametag`                               | string                 | `None`       | Player nameplate rendered above head                                                    |
+| `hideInner` / `hide_inner`              | bool                   | `false`      | Hide all base skin meshes                                                               |
+| `hideOuter` / `hide_outer`              | bool                   | `false`      | Hide all overlay meshes                                                                 |
+| `hideParts` / `hide_parts`              | comma-separated string | `None`       | Hide both layers of `head`, `body`, `right-arm`, `left-arm`, `right-leg`, or `left-leg` |
+| `cam_yaw`                               | f32                    | `180.0`      | Camera orbit yaw (degrees)                                                              |
+| `cam_pitch`                             | f32                    | `90.0`       | Camera orbit pitch (degrees)                                                            |
+| `cam_zoom`                              | f32                    | `1.0`        | Camera zoom multiplier                                                                  |
 
 #### Example Request
 
@@ -234,6 +241,7 @@ cargo test -p eidolon-server
 ```
 
 The test suite covers:
+
 - Route matching and HTTP status code mappings (`GET /`, `/health`, error handlers)
 - POST parameter decoding and Query/Body parameter merging
 - Definition resolution scaling calculations (`0.8..=3.5`)

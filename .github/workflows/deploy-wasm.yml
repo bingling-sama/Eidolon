@@ -4,14 +4,14 @@ on:
   push:
     branches: [main]
     paths:
-      - 'crates/**'
-      - 'examples/wasm/**'
-      - 'resources/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/deploy-wasm.yml'
+      - "crates/**"
+      - "examples/wasm/**"
+      - "resources/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/deploy-wasm.yml"
   workflow_dispatch:
 
 permissions:
