@@ -1,6 +1,6 @@
 # 命令行参考
 
-Eidolon 提供一个可执行程序，包含四个子命令：`render`、`preview`、`convert`、`identify`。
+Eidolon 提供一个可执行程序，包含五个子命令：`render`、`preview`、`convert`、`identify`、`check`。
 
 ## Render
 
@@ -195,6 +195,52 @@ Description: Modern 1.8+ double-layer player skin (standard resolution)
 ```bash
 cargo run -- identify resources/bingling_sama.png --json
 ```
+
+## Check
+
+按分级规则集校验纹理是否符合 Minecraft 素材规范。与 `identify`（分类识别）不同，`check` 判断的是「素材是否按规范制作」：判据只使用 UV 布局与 alpha 通道，不读取 RGB 内容，也不改写图片或做 `single2double` 转换。
+
+```bash
+eidolon check <纹理 PNG> --kind classic|slim|cape [--json] [--strict]
+             [--ignore <ID>]... [--level error|warn|info]
+```
+
+参数与选项：
+
+- `<纹理 PNG>` 待校验纹理的 PNG 文件路径
+- `--kind <KIND>` 纹理类型，必填：`classic`、`slim` 或 `cape`（披风与鞘翅共用同一规则集）
+- `--json` 以 JSON 格式输出 findings
+- `--strict` 将 warn 也视为失败（退出码 1）
+- `--ignore <ID>` 完全跳过指定规则 ID（扫描、判定与退出码均不参与），可重复
+- `--level <LEVEL>` 仅显示该级别及以上的 findings，只过滤输出，不改变判定与退出码，默认 `info`
+
+**退出码**：`0` 通过；发现 error 时为 `1`（`--strict` 下发现 warn 也为 `1`）；参数、读取或解码失败为 `2`。
+
+规则集概览：
+
+- 前置门槛（所有类型通用）：`texture.format`（error，实际解码格式非 PNG，按文件头判定）；`texture.dimensions`（error，`classic` 接受 64×64 / 64×32 及 HD 倍率，`slim` 仅接受 64×64 及 HD 倍率，`cape` 接受 64×32 整数倍）
+- 皮肤规则集：`skin.base_alpha_not_opaque`（error）、`skin.overlay_fully_opaque`（warn）、`skin.unused_uv_nontransparent`（warn，hack 区排除仅对 2:1 布局生效）、`skin.legacy_hat_hack`（warn）、`mc.base_alpha_rewritten`（info 陈述式，HD 下提为 warn）、`texture.hd_scale`（warn）
+- 披风/鞘翅规则集：`cape.partial_alpha`（warn）、`cape.region_empty`（warn）、`atlas.elytra_region_present`（info 陈述式，鞘翅区缺失是合法输入）、`texture.hd_scale`（warn）
+
+info 级别为陈述式：开启时无条件输出一条事实陈述（`count` 为 0 也照常输出），且永不参与退出码（包括 `--strict`）。
+
+示例：
+
+```bash
+eidolon check resources/bingling_sama.png --kind classic
+```
+
+输出示例：
+```text
+File: resources/bingling_sama.png
+Kind: classic
+Dimensions: 64x64
+Scale: 1
+Result: OK (0 error, 0 warn, 1 info)
+[info] mc.base_alpha_rewritten: 416 pixel(s) in the setNoAlpha rectangles have alpha != 255 (first at (0,0) alpha=0)
+```
+
+JSON 输出（`--json`）包含 `kind`、`width`、`height`、`scale`、`findings`（含 `id`、`severity`、`region`、`count`、`first_pixel`、`message`）与 `summary`；`first_pixel` 为 `{"x","y","alpha"}` 对象，无命中像素时为 `null`。`--level` 只过滤 `findings` 与文本行，`Result` 行与 JSON `summary` 始终反映完整判定。
 
 ## 帮助
 

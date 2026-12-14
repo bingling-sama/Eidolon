@@ -26,6 +26,9 @@ cargo run -- convert old_skin.png new_skin.png
 # Identify / inspect texture format and HD status
 cargo run -- identify resources/bingling_sama.png
 
+# Check a texture against the asset-specification rule set
+cargo run -- check resources/bingling_sama.png --kind classic
+
 # Run core tests (use --test-threads=1 to prevent wgpu parallel test timeout)
 cargo test -p eidolon-core --lib -- --test-threads=1
 
@@ -57,7 +60,7 @@ This is a **Minecraft skin off-screen renderer** structured as a Cargo + pnpm mo
 ### Workspace packages
 
 - **`crates/core`** (`eidolon-core`, lib `eidolon_core`): Pure rendering engine library.
-- **`crates/cli`** (`eidolon-cli`, bin `eidolon`): CLI binary supporting `render`, `preview`, `convert`, `identify`.
+- **`crates/cli`** (`eidolon-cli`, bin `eidolon`): CLI binary supporting `render`, `preview`, `convert`, `identify`, `check`.
 - **`crates/wasm`** (`eidolon-wasm`, npm `@eidolonmc/wasm`): WebAssembly bindings for WebGPU in the browser.
 - **`examples/rust`** (`eidolon-example`): Standalone Rust examples consuming `eidolon-core`.
 - **`examples/wasm`**: Vite web studio application and Playwright E2E suite.
@@ -77,6 +80,10 @@ crates/
 │       ├── body.rs           # Body: Renderer-bound Skin + classic/slim geometry selection
 │       ├── camera.rs         # Camera: yaw/pitch/scale → view + projection matrices
 │       ├── character.rs      # Character: Body/Back equipment ownership, posture, position, rotation
+│       ├── check/            # Texture-spec validation: region tables + tiered rule engine
+│       │   ├── mod.rs        # Public API: CheckKind, Report, Finding, check_bytes/check_image
+│       │   ├── regions.rs    # UV region tables (classic/slim/cape/elytra) with HD scaling
+│       │   └── rules.rs      # Rule definitions (error/warn/info) and the scanning engine
 │       ├── classifier.rs     # Texture classifier (skin/cape/elytra, HD detection)
 │       ├── constants.rs      # WGSL vertex + fragment shaders
 │       ├── converter.rs      # single2double() public conversion wrapper
@@ -94,9 +101,9 @@ crates/
 ├── cli/
 │   ├── Cargo.toml
 │   └── src/
-│       ├── main.rs           # Minimal 31-line entry point dispatching subcommands
-│       ├── args.rs           # Clap CLI arguments (Command::Render/Preview/Convert/Identify)
-│       ├── commands.rs       # Execution handlers for render, convert, identify (supports --scene-config)
+│       ├── main.rs           # Entry point dispatching subcommands; maps check exit codes
+│       ├── args.rs           # Clap CLI arguments (Command::Render/Preview/Convert/Identify/Check)
+│       ├── commands.rs       # Execution handlers for render, preview, convert, identify, check
 │       ├── dcomp.rs          # DirectComposition visual for a transparent preview window (Windows)
 │       ├── preview.rs        # Winit desktop preview window loop (single and multi-character)
 │       └── scene.rs          # Scene args, JSON/TOML scene config parsing, camera resolution

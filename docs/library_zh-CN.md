@@ -280,6 +280,37 @@ println!("是否支持自动升级为双层: {}", report.can_auto_upgrade);
 
 支持类型包括 `SkinDoubleLayer`、`SkinSingleLayer`、`Cape`、`Elytra`、`CapeAndElytra` 及 `Unknown`。
 
+## 纹理规范校验
+
+按 Minecraft 素材规范规则集（`.trellis/research/check-texture-rules.md`）校验纹理。判据只使用 UV 布局与 alpha，不读取 RGB 内容，也不改写图片或做 `single2double` 转换：
+
+```rust
+use eidolon::check::{check_bytes, CheckKind, CheckOptions};
+
+let bytes = std::fs::read("skin.png")?;
+let opts = CheckOptions::default(); // min_level: Info，无忽略规则
+let report = check_bytes(&bytes, CheckKind::Classic, &opts)?;
+
+// summary 始终反映完整判定；findings 按 opts.min_level 过滤展示
+println!("汇总: {} error, {} warn, {} info", report.summary.error, report.summary.warn, report.summary.info);
+for finding in &report.findings {
+    println!("[{}] {}: {}", finding.severity.as_str(), finding.id, finding.message);
+}
+
+// 退出码语义：有 error（strict 下有 warn）即不通过
+assert!(report.is_clean(false));
+```
+
+主要 API：
+
+- `CheckKind::{Classic, Slim, Cape}` —— 待校验纹理类型（`Cape` 覆盖披风/鞘翅图集）
+- `CheckOptions { min_level, ignore }` —— `min_level` 只过滤返回的 `findings`（`summary` 始终完整）；`ignore` 按规则 ID 完全移除规则（扫描、判定与退出码均不参与）；提供 `with_min_level` / `with_ignore` 构造助手
+- `check_bytes(&[u8], kind, &opts) -> Result<Report, EidolonError>` —— 校验原始字节，按文件头（非扩展名）执行仅 PNG 门槛；可解码的非 PNG 产出 `texture.format` error finding，无法解码返回 `Err`
+- `check_image(&DynamicImage, kind, &opts) -> Report` —— 校验已解码数据（无格式门槛）
+- `Report { kind, width, height, scale, findings, summary }`，含 `is_clean(strict)` 与 `has_errors()`（error-only 入口，为渲染路径前置校验预留）
+- `Finding { id, severity, region, count, first_pixel, message }` —— `first_pixel` 为 `Some(PixelRef { x, y, alpha })`（首个命中像素），无命中像素时为 `None`（前置门槛、空陈述）
+- `Severity::{Error, Warn, Info}` —— info 为陈述式：可见时无条件输出一条 finding（无命中时 `count` 为 0），且永不参与 `is_clean`
+
 ## 窗口预览
 
 交互式预览使用 `Renderer::new_windowed` 配合 `winit` 窗口：

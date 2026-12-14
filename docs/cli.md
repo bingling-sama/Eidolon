@@ -1,6 +1,6 @@
 # Command Line Reference
 
-Eidolon ships a single binary with four subcommands: `render`, `preview`, `convert`, and `identify`.
+Eidolon ships a single binary with five subcommands: `render`, `preview`, `convert`, `identify`, and `check`.
 
 ## Render
 
@@ -234,6 +234,94 @@ JSON output:
 ```bash
 eidolon identify resources/bingling_sama.png --json
 ```
+
+## Check
+
+Validate a texture against the Minecraft asset-specification rule set. Unlike `identify` (classification), `check` judges whether the asset was authored per the Minecraft specification, using only UV layout and alpha — RGB content is never read, and the image is never rewritten or converted.
+
+```bash
+eidolon check <TEXTURE> --kind classic|slim|cape [--json] [--strict]
+             [--ignore <ID>]... [--level error|warn|info]
+```
+
+| Arg / Flag | Description | Default |
+|------------|-------------|---------|
+| `<TEXTURE>` | Path to the texture PNG image | *(required)* |
+| `--kind <KIND>` | Texture kind the image must conform to: `classic`, `slim`, or `cape` (cape/elytra share one rule set) | *(required)* |
+| `--json` | Output findings as JSON | *(human-readable text)* |
+| `--strict` | Treat warnings as failures (exit code 1) | *(errors only)* |
+| `--ignore <ID>` | Rule ID skipped entirely (scanning, judgment, and exit code); repeatable | *(none)* |
+| `--level <LEVEL>` | Only show findings at this severity or above; filters the output only, never the judgment or exit code | `info` |
+
+**Exit codes:** `0` clean, `1` when errors are found (or warnings with `--strict`), `2` for argument, file-read, or decode failures.
+
+### Rules
+
+Front gates (all kinds; failing either skips region matching):
+
+- `texture.format` (error) — decoded format is not PNG (detected from the file header, not the extension)
+- `texture.dimensions` (error) — dimensions do not match the kind: `classic` accepts 64×64 / 64×32 and HD multiples, `slim` accepts 64×64 and HD multiples only, `cape` accepts 64×32 integer multiples
+
+Skin rule set (`classic` / `slim`):
+
+- `skin.base_alpha_not_opaque` (error) — any base-layer pixel with `alpha != 255`
+- `skin.overlay_fully_opaque` (warn) — every overlay pixel is `alpha == 255` (strict, whole-layer check)
+- `skin.unused_uv_nontransparent` (warn) — unsampled pixels with `alpha != 0` (the legacy hat-hack region is excluded for 2:1 layouts only)
+- `skin.legacy_hat_hack` (warn) — the legacy `(32,0)-(64,32)` region is fully `alpha >= 128` (triggers `doNotchTransparencyHack`)
+- `mc.base_alpha_rewritten` (info; warn under HD) — statement of how many pixels inside the `setNoAlpha` rectangles have `alpha != 255`
+- `texture.hd_scale` (warn) — texture scale > 1
+
+Cape / elytra rule set (`cape`):
+
+- `cape.partial_alpha` (warn) — pixels with `0 < alpha < 255` in the cape or elytra faces
+- `cape.region_empty` (warn) — the cape faces are entirely transparent
+- `atlas.elytra_region_present` (info) — statement of the non-transparent pixel count in the elytra faces (a missing elytra region is valid input)
+- `texture.hd_scale` (warn) — texture scale > 1
+
+Info findings are declarative: when visible they always emit one statement (with `count: 0` when nothing matched) and never affect the exit code, even with `--strict`.
+
+### Examples
+
+```bash
+eidolon check resources/bingling_sama.png --kind classic
+```
+
+Sample output:
+```text
+File: resources/bingling_sama.png
+Kind: classic
+Dimensions: 64x64
+Scale: 1
+Result: OK (0 error, 0 warn, 1 info)
+[info] mc.base_alpha_rewritten: 416 pixel(s) in the setNoAlpha rectangles have alpha != 255 (first at (0,0) alpha=0)
+```
+
+JSON output:
+```bash
+eidolon check resources/Turtle_Cape.png --kind cape --json
+```
+
+```json
+{
+  "findings": [
+    {
+      "count": 205,
+      "first_pixel": { "alpha": 255, "x": 34, "y": 2 },
+      "id": "atlas.elytra_region_present",
+      "message": "elytra region contains 205 non-transparent pixel(s) (first at (34,2) alpha=255)",
+      "region": "elytra",
+      "severity": "info"
+    }
+  ],
+  "height": 32,
+  "kind": "cape",
+  "scale": 1,
+  "summary": { "error": 0, "info": 1, "warn": 0 },
+  "width": 64
+}
+```
+
+The `--level` flag only filters the findings shown (and the corresponding text lines); the `Result` line and the JSON `summary` always reflect the complete judgment. `first_pixel` is an `{"x","y","alpha"}` object for the first matching pixel in scan order, or `null` for findings without a matching pixel (front gates, empty info statements).
 
 ## Help
 

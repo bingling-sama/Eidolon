@@ -284,6 +284,38 @@ println!("Can auto-upgrade: {}", report.can_auto_upgrade);
 
 Supported kinds include `SkinDoubleLayer`, `SkinSingleLayer`, `Cape`, `Elytra`, `CapeAndElytra`, and `Unknown`.
 
+## Texture Specification Check
+
+Validate a texture against the Minecraft asset-specification rule set (`.trellis/research/check-texture-rules.md`). Judgments use only UV layout and alpha — RGB content is never read, and the image is never rewritten or converted:
+
+```rust
+use eidolon::check::{check_bytes, CheckKind, CheckOptions, Severity};
+
+let bytes = std::fs::read("skin.png")?;
+let opts = CheckOptions::default(); // min_level: Info, no ignored rules
+let report = check_bytes(&bytes, CheckKind::Classic, &opts)?;
+
+// The summary always reflects the complete judgment; `findings` is
+// filtered by `opts.min_level`.
+println!("Summary: {} error, {} warn, {} info", report.summary.error, report.summary.warn, report.summary.info);
+for finding in &report.findings {
+    println!("[{}] {}: {}", finding.severity.as_str(), finding.id, finding.message);
+}
+
+// Exit-code style verdict: false on errors, or on warnings with `strict`.
+assert!(report.is_clean(false));
+```
+
+Key API:
+
+- `CheckKind::{Classic, Slim, Cape}` — the texture kind to validate (`Cape` covers cape/elytra atlases).
+- `CheckOptions { min_level, ignore }` — `min_level` filters the returned `findings` (the `summary` always counts everything); `ignore` removes rule IDs (e.g. `"texture.hd_scale"`) from scanning, judgment, and exit codes entirely. `with_min_level` / `with_ignore` builder helpers are provided.
+- `check_bytes(&[u8], kind, &opts) -> Result<Report, EidolonError>` — validates raw bytes and enforces the PNG-only gate by file header (not extension). A decodable non-PNG yields a `texture.format` error finding; undecodable bytes return `Err`.
+- `check_image(&DynamicImage, kind, &opts) -> Report` — validates already-decoded data (no format gate).
+- `Report { kind, width, height, scale, findings, summary }` with `Report::is_clean(strict)` and `Report::has_errors()` (the error-only gate reserved for render/preview pre-validation).
+- `Finding { id, severity, region, count, first_pixel, message }` — `first_pixel` is `Some(PixelRef { x, y, alpha })` for the first matching pixel in scan order, `None` when the finding has no matching pixel (front gates, empty statements).
+- `Severity::{Error, Warn, Info}` — info findings are declarative statements: when visible they always emit one finding (with `count: 0` when nothing matched) and never affect `is_clean`.
+
 ## Windowed Preview
 
 For interactive preview, use `Renderer::new_windowed` with a `winit` window:
