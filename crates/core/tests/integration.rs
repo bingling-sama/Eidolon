@@ -52,6 +52,7 @@ fn camera_default() -> Camera {
         pitch: 90.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     }
 }
 
@@ -589,6 +590,7 @@ fn nametag_see_through_only_reveals_occluded_pixels() {
         pitch: 30.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
     let without_nametag = renderer
         .render(&character, &back_camera, 400, 300)
@@ -630,6 +632,7 @@ fn different_camera_angle_produces_different_output() {
                 pitch: 90.0,
                 scale: 1.0,
                 target: [0.0, 1.0, 0.0],
+                projection: Default::default(),
             },
             200,
             150,
@@ -643,6 +646,7 @@ fn different_camera_angle_produces_different_output() {
                 pitch: 90.0,
                 scale: 1.0,
                 target: [0.0, 1.0, 0.0],
+                projection: Default::default(),
             },
             200,
             150,
@@ -663,6 +667,7 @@ fn enabling_elytra_changes_the_back_view() {
         pitch: 90.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let without_elytra = renderer
@@ -689,6 +694,7 @@ fn flying_posture_changes_the_elytra_back_view() {
         pitch: 90.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
     let atlas = renderer
         .load_back_equipment_atlas(&resource_str("Turtle_Cape.png"))
@@ -868,24 +874,28 @@ fn camera_extreme_values_produce_finite_matrices() {
             pitch: 0.0,
             scale: 0.1,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         },
         Camera {
             yaw: 720.0,
             pitch: -180.0,
             scale: 10.0,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         },
         Camera {
             yaw: 360.0,
             pitch: 180.0,
             scale: 0.5,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         },
         Camera {
             yaw: -90.0,
             pitch: 45.0,
             scale: 2.0,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         },
     ];
     for cam in &test_cases {
@@ -1167,6 +1177,7 @@ fn scene_model_hybrid_classic_and_slim() {
         pitch: 90.0,
         scale: 0.8,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
     let scene = Scene::with_characters(vec![classic_char, slim_char], camera);
     let image = renderer
@@ -1215,6 +1226,7 @@ fn scene_equipment_diversity() {
             pitch: 90.0,
             scale: 0.6,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         },
     );
     let image = renderer
@@ -1244,6 +1256,7 @@ fn scene_buffer_scaling_and_chunking() {
                 pitch: 90.0,
                 scale: 0.5,
                 target: [0.0, 1.0, 0.0],
+                projection: Default::default(),
             },
         );
         let image = renderer
@@ -1282,6 +1295,7 @@ fn scene_multi_nametag_rendering() {
             pitch: 90.0,
             scale: 1.0,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         },
     );
     let img_see_through = renderer
@@ -1297,6 +1311,7 @@ fn scene_multi_nametag_rendering() {
             pitch: 90.0,
             scale: 1.0,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         },
     );
     let img_no_see_through = renderer

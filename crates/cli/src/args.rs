@@ -201,6 +201,29 @@ pub fn resolve_render_output(
 }
 
 /// Shared scene parameters for render and preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum ViewPresetArg {
+    Front,
+    Back,
+    Left,
+    Right,
+    Top,
+    Isometric,
+}
+
+impl From<ViewPresetArg> for eidolon_core::camera::ViewPreset {
+    fn from(value: ViewPresetArg) -> Self {
+        match value {
+            ViewPresetArg::Front => Self::Front,
+            ViewPresetArg::Back => Self::Back,
+            ViewPresetArg::Left => Self::Left,
+            ViewPresetArg::Right => Self::Right,
+            ViewPresetArg::Top => Self::Top,
+            ViewPresetArg::Isometric => Self::Isometric,
+        }
+    }
+}
+
 #[derive(Parser, Debug)]
 pub struct SceneArgs {
     /// Use slim arm geometry (Alex-style, 3px arms). Default is classic (Steve, 4px).
@@ -247,17 +270,21 @@ pub struct SceneArgs {
     #[arg(long)]
     pub elytra_spread: Option<f32>,
 
-    /// Camera orbit yaw in degrees.
-    #[arg(long, default_value_t = 180.0)]
-    pub cam_yaw: f32,
+    /// Named orthographic camera view.
+    #[arg(long, value_enum)]
+    pub view: Option<ViewPresetArg>,
 
-    /// Camera orbit pitch in degrees.
-    #[arg(long, default_value_t = 90.0)]
-    pub cam_pitch: f32,
+    /// Override camera orbit yaw in degrees (default camera: 180).
+    #[arg(long)]
+    pub cam_yaw: Option<f32>,
 
-    /// Camera zoom; higher = larger. Narrows the field of view instead of moving the camera.
-    #[arg(long, default_value_t = 1.0, value_parser = parse_positive_scale)]
-    pub cam_zoom: f32,
+    /// Override camera orbit pitch in degrees (default camera: 90).
+    #[arg(long)]
+    pub cam_pitch: Option<f32>,
+
+    /// Override camera magnification; higher = larger (default camera: 1).
+    #[arg(long, value_parser = parse_positive_scale)]
+    pub cam_zoom: Option<f32>,
 
     /// Action posture: idle, walk, run, wave, fly.
     #[arg(long, value_enum, default_value_t = PostureCli::Idle)]
@@ -516,7 +543,7 @@ mod tests {
                 assert_eq!(output, None);
                 assert_eq!(viewport.width, 800);
                 assert_eq!(viewport.height, 600);
-                assert_eq!(scene.cam_yaw, 180.0);
+                assert_eq!(scene.cam_yaw, None);
                 assert!(matches!(scene.posture, PostureCli::Idle));
                 assert!(!animation.animate);
                 assert_eq!(scene.nametag, None);
@@ -923,9 +950,9 @@ mod tests {
                 assert_eq!(viewport.width, 400);
                 assert_eq!(viewport.height, 300);
                 assert!(scene.slim);
-                assert_eq!(scene.cam_yaw, 90.0);
-                assert_eq!(scene.cam_pitch, 45.0);
-                assert_eq!(scene.cam_zoom, 2.0);
+                assert_eq!(scene.cam_yaw, Some(90.0));
+                assert_eq!(scene.cam_pitch, Some(45.0));
+                assert_eq!(scene.cam_zoom, Some(2.0));
                 assert!(matches!(scene.posture, PostureCli::Wave));
                 assert_eq!(scene.head_yaw, Some(15.0));
                 assert_eq!(scene.left_arm_pitch, Some(45.0));
@@ -1045,7 +1072,7 @@ mod tests {
                 assert_eq!(viewport.height, 768);
                 assert!(scene.slim);
                 assert!(matches!(scene.posture, PostureCli::Run));
-                assert_eq!(scene.cam_zoom, 1.5);
+                assert_eq!(scene.cam_zoom, Some(1.5));
             }
             _ => panic!("Expected Preview"),
         }

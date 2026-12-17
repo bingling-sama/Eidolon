@@ -2,7 +2,7 @@ use std::path::Path;
 
 use eidolon_core::{
     back_equipment::{BackEquipment, BackEquipmentKind},
-    camera::Camera,
+    camera::{Camera, ViewPreset},
     character::{Character, Posture, SkinType},
     error::EidolonError,
     renderer::Renderer,
@@ -223,6 +223,7 @@ pub fn parse_scene_config_str(
 pub fn load_scene_from_config<P: AsRef<Path>>(
     renderer: &Renderer,
     config_path: P,
+    camera_overrides: CameraOverrides,
 ) -> Result<Scene, SceneConfigError> {
     let path = config_path.as_ref();
     let content = std::fs::read_to_string(path)?;
@@ -240,6 +241,7 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
                 pitch: cam.pitch,
                 scale: cam.scale,
                 target: cam.target.unwrap_or([0.0, 1.0, 0.0]),
+                projection: Default::default(),
             },
             false,
         )
@@ -305,7 +307,45 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
         scene.auto_frame_camera(60.0, 16.0 / 9.0);
     }
 
+    camera_overrides.apply(&mut scene.camera);
     Ok(scene)
+}
+
+/// The same flag precedence applies to single skins, configured scenes and preview.
+#[derive(Clone, Copy, Debug)]
+pub struct CameraOverrides {
+    preset: Option<ViewPreset>,
+    yaw: Option<f32>,
+    pitch: Option<f32>,
+    zoom: Option<f32>,
+}
+
+impl From<&SceneArgs> for CameraOverrides {
+    fn from(scene: &SceneArgs) -> Self {
+        Self {
+            preset: scene.view.map(Into::into),
+            yaw: scene.cam_yaw,
+            pitch: scene.cam_pitch,
+            zoom: scene.cam_zoom,
+        }
+    }
+}
+
+impl CameraOverrides {
+    pub fn apply(self, camera: &mut Camera) {
+        if let Some(preset) = self.preset {
+            camera.set_view_preset(preset);
+        }
+        if let Some(yaw) = self.yaw {
+            camera.yaw = yaw;
+        }
+        if let Some(pitch) = self.pitch {
+            camera.pitch = pitch;
+        }
+        if let Some(zoom) = self.zoom {
+            camera.scale = zoom;
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -410,12 +450,8 @@ pub fn scene_state_and_camera_from_scene(scene: &SceneArgs) -> (SceneState, Came
         body_visibility: body_visibility_from_args(scene),
     };
 
-    let camera = Camera {
-        yaw: scene.cam_yaw,
-        pitch: scene.cam_pitch,
-        scale: scene.cam_zoom,
-        target: [0.0, 1.0, 0.0],
-    };
+    let mut camera = Camera::default();
+    CameraOverrides::from(scene).apply(&mut camera);
     (state, camera)
 }
 
@@ -471,9 +507,10 @@ mod tests {
             cape_pitch: None,
             elytra_pitch: None,
             elytra_spread: None,
-            cam_yaw: 180.0,
-            cam_pitch: 90.0,
-            cam_zoom: 1.0,
+            view: None,
+            cam_yaw: None,
+            cam_pitch: None,
+            cam_zoom: None,
             posture: PostureCli::Idle,
             head_yaw: None,
             head_pitch: None,
@@ -489,6 +526,53 @@ mod tests {
             rot_x: 0.0,
             rot_y: 0.0,
             rot_z: 0.0,
+        }
+    }
+
+    #[test]
+    fn camera_flags_apply_to_render_and_preview_with_scene_config() {
+        use crate::args::{Args, Command};
+        use clap::{error::ErrorKind, Parser};
+        use eidolon_core::camera::Projection;
+
+        for command in ["render", "preview"] {
+            let parse = |flags: &[&str]| {
+                let mut argv = vec!["eidolon", command, "--scene-config", "scene.json"];
+                argv.extend_from_slice(flags);
+                Args::try_parse_from(argv).map(|args| match args.command {
+                    Command::Render { scene, .. } | Command::Preview { scene, .. } => scene,
+                    _ => unreachable!(),
+                })
+            };
+            let base = Camera {
+                yaw: 12.0,
+                pitch: 34.0,
+                target: [7.0, 8.0, 9.0],
+                scale: 1.75,
+                ..Camera::default()
+            };
+            let apply = |flags| {
+                let mut camera = base;
+                CameraOverrides::from(&parse(flags).unwrap()).apply(&mut camera);
+                camera
+            };
+            assert_eq!(apply(&[]), base);
+            let top = apply(&["--view", "top", "--cam-yaw", "0"]);
+            assert_eq!((top.yaw, top.pitch, top.scale), (0.0, 180.0, 1.75));
+            assert_eq!(top.target, base.target);
+            assert_eq!(top.projection, Projection::Orthographic);
+            let back = apply(&["--view", "back", "--cam-yaw", "180"]);
+            assert_eq!(back.yaw, 180.0, "explicit old default still overrides");
+            let left = apply(&["--view", "left", "--cam-pitch", "22", "--cam-zoom", "2"]);
+            assert_eq!((left.yaw, left.pitch, left.scale), (270.0, 22.0, 2.0));
+            assert_eq!(
+                apply(&["--cam-pitch", "90"]).projection,
+                Projection::Perspective
+            );
+            assert_eq!(
+                parse(&["--view", "bottom"]).unwrap_err().kind(),
+                ErrorKind::InvalidValue
+            );
         }
     }
 
@@ -550,9 +634,9 @@ mod tests {
     #[test]
     fn scene_camera_values_passed_through() {
         let mut scene = default_scene();
-        scene.cam_yaw = 45.0;
-        scene.cam_pitch = 30.0;
-        scene.cam_zoom = 2.5;
+        scene.cam_yaw = Some(45.0);
+        scene.cam_pitch = Some(30.0);
+        scene.cam_zoom = Some(2.5);
         let (_, cam) = scene_state_and_camera_from_scene(&scene);
         assert_eq!(cam.yaw, 45.0);
         assert_eq!(cam.pitch, 30.0);

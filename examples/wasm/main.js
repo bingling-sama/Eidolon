@@ -41,6 +41,7 @@ const selectAccessoryMode = document.getElementById("select-accessory-mode");
 const btnClearAccessory = document.getElementById("btn-clear-accessory");
 const resultDiv = document.getElementById("result");
 const resultHint = document.getElementById("result-hint");
+const cameraViewSelect = document.getElementById("select-camera-view");
 const animationSelect = document.getElementById("select-animation");
 const skinTypeSelect = document.getElementById("select-skin-type");
 const inputElytraPitch = document.getElementById("input-elytra-pitch");
@@ -152,6 +153,7 @@ async function boot() {
       renderer.set_nametag(inputNametag.value);
     }
     renderer.set_nametag_see_through(inputNametagSeeThrough.checked);
+    cameraViewSelect.disabled = false;
     resultDiv.dataset.rendererReady = "true";
     console.log("Renderer ready");
     requestAnimationFrame(frame);
@@ -644,6 +646,16 @@ function clearAccessory() {
 
 btnClearAccessory.addEventListener("click", clearAccessory);
 
+cameraViewSelect.addEventListener("change", () => {
+  if (!renderer) return;
+  if (cameraViewSelect.value === "perspective") {
+    renderer.set_perspective_view();
+  } else {
+    renderer.setViewPreset(cameraViewSelect.value);
+    [camera.yaw, camera.pitch] = renderer.camera_angles();
+  }
+});
+
 // ---- Orbit interaction (drag to rotate, scroll to zoom) ----
 let dragging = false;
 let dragLast = { x: 0, y: 0 };
@@ -663,6 +675,9 @@ window.addEventListener("mousemove", (e) => {
   camera.yaw = (camera.yaw - dx * 0.5) % 360;
   if (camera.yaw < 0) camera.yaw += 360;
   camera.pitch = Math.min(180, Math.max(0, camera.pitch + dy * 0.5));
+  if ((dx || dy) && cameraViewSelect.value !== "perspective") {
+    cameraViewSelect.value = "custom";
+  }
 });
 
 window.addEventListener("mouseup", () => {

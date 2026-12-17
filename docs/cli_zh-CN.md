@@ -32,9 +32,10 @@ cargo run -- render [选项] <皮肤 PNG> [输出]
 - `--cape-pitch <DEG>` 覆盖所选姿势的披风角度；默认使用姿势自带角度
 - `--elytra-pitch <DEG>` 覆盖所选姿势的鞘翅 pitch；默认使用姿势自带角度
 - `--elytra-spread <DEG>` 覆盖所选姿势的鞘翅开合角；默认使用姿势自带角度
+- `--view <PRESET>` 正交预设视角：`front`、`back`、`left`、`right`、`top`、`isometric`；不选则为透视投影
 - `--cam-yaw <DEG>` 相机 yaw。默认：`180`
 - `--cam-pitch <DEG>` 相机 pitch。默认：`90`
-- `--cam-zoom <FLOAT>` 相机缩放（必须 > 0），实现为镜头变焦（相机距离固定、视场角变化）。默认：`1.0`
+- `--cam-zoom <FLOAT>` 相机缩放（必须 > 0），改变画面放大率，不移动相机。默认：`1.0`
 - `--posture <idle|walk|run|wave|fly>` 动作类型。`fly` 会展开左右鞘翅。默认：`idle`
 - `--head-yaw <DEG>` 覆盖头部 yaw
 - `--head-pitch <DEG>` 覆盖头部 pitch
@@ -112,6 +113,11 @@ eidolon render skin.png dance.avif --animate --posture dance
 ```
 
 如果配置文件中省略了 `camera` 块，渲染器会自动根据场景所有角色的合并包围盒进行自动取景构图（auto-frame）。
+
+`render` 与 `preview` 都支持在 `--scene-config` 模式下使用 `--view`。先取配置相机或自动取景结果，
+然后套用预设（仅更新角度与投影，不改目标点和缩放），最后按轴应用显式的 `--cam-yaw`、`--cam-pitch`
+以及显式的 `--cam-zoom`。不指定预设时仍为透视投影。`top` 正对下方；`isometric` 从高于水平面
+35.264° 的斜上方俯视（pitch 约 125.264°）。
 
 ## Preview
 

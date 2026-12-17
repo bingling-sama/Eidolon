@@ -39,9 +39,10 @@ eidolon render [OPTIONS] <SKIN> [OUTPUT]
 | `--cape-pitch <DEG>`            | Override the selected posture's cape angle                                                                  | _(posture value)_             |
 | `--elytra-pitch <DEG>`          | Override the selected posture's elytra pitch                                                                | _(posture value)_             |
 | `--elytra-spread <DEG>`         | Override the selected posture's elytra opening angle                                                        | _(posture value)_             |
+| `--view <PRESET>`               | Orthographic view: `front`, `back`, `left`, `right`, `top`, `isometric`                                 | _(perspective)_               |
 | `--cam-yaw <DEG>`               | Camera orbit yaw in degrees                                                                                 | `180`                         |
 | `--cam-pitch <DEG>`             | Camera orbit pitch in degrees                                                                               | `90`                          |
-| `--cam-zoom <FLOAT>`            | Camera zoom; higher = larger. Narrowing the field of view, not moving the camera. Must be > 0               | `1.0`                         |
+| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0               | `1.0`                         |
 | `--posture <ACTION>`            | Action: `idle`, `walk`, `run`, `wave`, `fly`                                                                | `idle`                        |
 
 **Power-user options** (show in `--help` but not `-h`):
@@ -140,6 +141,13 @@ Example `scene.json`:
 ```
 
 If the `camera` block is omitted, the camera automatically auto-frames to encompass all characters in the scene.
+
+`--view` works with both `render` and `preview`, including `--scene-config`. The scene's configured or
+auto-framed camera is the starting point. A preset replaces the angles and switches to orthographic
+projection, preserving the target and zoom. Explicit `--cam-yaw` and `--cam-pitch` then override only
+their respective axes, and `--cam-zoom` overrides magnification when supplied. Without `--view`,
+the camera remains perspective. `top` looks straight down; `isometric` looks diagonally downward from
+35.264° above the horizon (pitch ≈ 125.264°).
 
 Format is inferred from the output filename extension. Static output supports PNG (`.png`) and WebP (`.webp`). Animated output supports GIF (`.gif`), WebP (`.webp`), APNG (`.apng`), and AVIF (`.avif`).
 The output path must not contain `..` components (directory traversal is rejected).

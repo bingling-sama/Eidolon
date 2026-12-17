@@ -50,6 +50,7 @@ async function main() {
   // Set pose and camera
   renderer.set_posture('wave');
   renderer.set_camera(180, 85, 1.2); // yaw, pitch, zoom
+  renderer.setViewPreset('isometric'); // orthographic; keeps the current zoom and target
   renderer.set_outer_layers_visible(false);
   renderer.set_part_visibility('head', true, true);
   renderer.set_all_parts_visible(true); // restore every body mesh
@@ -75,3 +76,12 @@ they take the entity ID returned by `add_character`.
 ## License
 
 Licensed under the [MIT License](https://github.com/bingling-sama/eidolon/blob/main/LICENSE).
+
+
+### Camera presets
+
+`setViewPreset(name)` accepts `front`, `back`, `left`, `right`, `top`, or `isometric`. It changes the
+view angles and switches to an orthographic lens, preserving zoom and target. An unknown name
+throws without changing the camera. Use `camera_angles()` to seed an interactive orbit controller
+after choosing a preset. `set_camera(yaw, pitch, scale)` preserves the current lens; call
+`set_perspective_view()` to restore perspective without changing the framing controls.

@@ -378,6 +378,7 @@ fn execute_render_scene(
                 pitch: cam_cfg.pitch.unwrap_or(90.0),
                 scale: cam_cfg.scale.unwrap_or(1.0).max(0.01),
                 target: cam_cfg.target.unwrap_or([0.0, 1.0, 0.0]),
+                projection: Default::default(),
             },
             false,
         )
@@ -443,6 +444,7 @@ fn execute_render(
         pitch: query.cam_pitch.unwrap_or(90.0),
         scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let (width, height) = query.dimensions();
@@ -529,6 +531,7 @@ fn execute_render_single_view(
             pitch: query.cam_pitch.unwrap_or(89.8),
             scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         }
     } else {
         Camera {
@@ -536,6 +539,7 @@ fn execute_render_single_view(
             pitch: query.cam_pitch.unwrap_or(91.62),
             scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         }
     };
 
@@ -597,6 +601,7 @@ fn execute_render_both(
         pitch: query.cam_pitch.unwrap_or(91.62),
         scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let mut front_frame = renderer
@@ -611,6 +616,7 @@ fn execute_render_both(
         pitch: query.cam_pitch.unwrap_or(89.8),
         scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let mut back_frame = renderer
@@ -682,6 +688,7 @@ fn execute_render_json_all(
         pitch: query.cam_pitch.unwrap_or(91.62),
         scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let mut front_frame = renderer
@@ -696,6 +703,7 @@ fn execute_render_json_all(
         pitch: query.cam_pitch.unwrap_or(89.8),
         scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let mut back_frame = renderer

@@ -18,7 +18,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::args::PostureCli;
-use crate::scene::{load_scene_from_config, PostureOverrides, SceneState};
+use crate::scene::{load_scene_from_config, CameraOverrides, PostureOverrides, SceneState};
 
 pub(crate) fn load_preview_character(
     renderer: &Renderer,
@@ -44,6 +44,7 @@ pub struct PreviewApp {
     pub character: Option<Character>,
     pub scene: Option<Scene>,
     pub scene_config_path: Option<PathBuf>,
+    pub camera_overrides: CameraOverrides,
     pub scene_state: SceneState,
     pub camera: Camera,
     pub texture_path: Option<String>,
@@ -213,14 +214,7 @@ impl PreviewInteraction {
     }
 
     fn update_camera_pan(&self, base: cgmath::Vector3<f32>, camera: &mut Camera) {
-        let yaw = camera.yaw.to_radians();
-        let pitch = (camera.pitch - 90.0).to_radians();
-        let right = cgmath::Vector3::new(yaw.cos(), 0.0, -yaw.sin());
-        let up = cgmath::Vector3::new(
-            -yaw.sin() * pitch.sin(),
-            pitch.cos(),
-            -yaw.cos() * pitch.sin(),
-        );
+        let (right, up) = camera.screen_axes();
         let distance_per_pixel = 0.005 / camera.scale;
         let new_target = base - (right * self.pan_x + up * self.pan_y) * distance_per_pixel;
         camera.target = [new_target.x, new_target.y, new_target.z];
@@ -230,14 +224,7 @@ impl PreviewInteraction {
         let Some(base) = self.base_position else {
             return;
         };
-        let yaw = camera.yaw.to_radians();
-        let pitch = (camera.pitch - 90.0).to_radians();
-        let right = cgmath::Vector3::new(yaw.cos(), 0.0, -yaw.sin());
-        let up = cgmath::Vector3::new(
-            -yaw.sin() * pitch.sin(),
-            pitch.cos(),
-            -yaw.cos() * pitch.sin(),
-        );
+        let (right, up) = camera.screen_axes();
         let distance_per_pixel = 0.005 / camera.scale;
         *position = base + (right * self.pan_x + up * self.pan_y) * distance_per_pixel;
     }
@@ -336,8 +323,9 @@ impl ApplicationHandler for PreviewApp {
         }
 
         if let Some(config_path) = &self.scene_config_path {
-            let loaded_scene = load_scene_from_config(&renderer, config_path)
-                .expect("Failed to load scene from config");
+            let loaded_scene =
+                load_scene_from_config(&renderer, config_path, self.camera_overrides)
+                    .expect("Failed to load scene from config");
             self.camera = loaded_scene.camera;
             self.scene = Some(loaded_scene);
         } else if let Some(texture_path) = &self.texture_path {

@@ -114,6 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pitch: 95.0,
         scale: 1.2,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
     save("slim-walking.png", &character, &cam, StaticFormat::Png)?;
 
@@ -125,6 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pitch: 85.0,
         scale: 0.8,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
     save("slim-running.png", &character, &cam, StaticFormat::Png)?;
 
@@ -139,6 +141,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pitch: 90.0,
         scale: 0.9,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
     save("slim-running-cape.png", &character, &cam, StaticFormat::Png)?;
 
@@ -164,6 +167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pitch: 90.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
     save("custom-posture.png", &character, &cam, StaticFormat::Png)?;
 

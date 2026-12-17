@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use eidolon_core::animation::{AnimationPreset, AnimationTimeline, LoopMode};
 use eidolon_core::back_equipment::{BackEquipment, BackEquipmentKind};
-use eidolon_core::camera::Camera;
+use eidolon_core::camera::{Camera, Projection, ViewPreset};
 use eidolon_core::character::{Character, DefaultPostures, Posture, SkinType};
 use eidolon_core::renderer::Renderer;
 use eidolon_core::scene::Scene;
@@ -383,7 +383,27 @@ impl CanvasRenderer {
             .unwrap_or(self.nametag_see_through)
     }
 
-    /// Set camera orbit. `yaw`/`pitch` in degrees, `scale` > 0 (higher = closer).
+    /// Switch to a named orthographic camera view, preserving zoom and target.
+    #[wasm_bindgen(js_name = setViewPreset)]
+    pub fn set_view_preset(&mut self, preset: &str) -> Result<(), JsValue> {
+        let preset = preset
+            .parse::<ViewPreset>()
+            .map_err(|err| JsValue::from_str(&format!("unknown view preset '{preset}': {err}")))?;
+        self.camera.set_view_preset(preset);
+        Ok(())
+    }
+
+    /// Re-enable the perspective lens without changing camera angles, zoom or target.
+    pub fn set_perspective_view(&mut self) {
+        self.camera.projection = Projection::Perspective;
+    }
+
+    /// Current camera yaw and pitch, in degrees.
+    pub fn camera_angles(&self) -> Vec<f32> {
+        vec![self.camera.yaw, self.camera.pitch]
+    }
+
+    /// Set camera orbit without changing its projection. `yaw`/`pitch` in degrees, `scale` > 0 (higher = closer).
     pub fn set_camera(&mut self, yaw: f32, pitch: f32, scale: f32) {
         self.camera.yaw = yaw;
         self.camera.pitch = pitch;

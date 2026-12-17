@@ -1240,6 +1240,7 @@ mod tests {
                         pitch: 90.0,
                         scale: 1.0,
                         target: [0.0, 1.0, 0.0],
+                        projection: Default::default(),
                     };
                     let image = r.render(&c, &camera, 64, 64).expect("render failed");
                     assert_eq!(image.width(), 64);
