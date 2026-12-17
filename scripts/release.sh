@@ -50,7 +50,7 @@ const pre = process.env.PRE;
 if (arg1.startsWith("v")) arg1 = arg1.slice(1);
 
 const cargo = fs.readFileSync("Cargo.toml", "utf8");
-const m = cargo.match(/\[workspace\.package\][^]*?version\s*=\s*"([^"]+)"/m);
+const m = cargo.match(/\[workspace\.package\][^]*?version\s*=\s*\x22([^\x22]+)\x22/m);
 if (!m) {
   console.error("Error: [workspace.package] version not found in Cargo.toml");
   process.exit(1);
@@ -67,17 +67,17 @@ const preTags = ["alpha", "beta", "rc"];
 const bumpTags = ["major", "minor", "patch"];
 
 if (!bumpTags.includes(arg1)) {
-  console.error(`Error: expected patch|minor|major or an explicit version, got '${arg1}'`);
+  console.error("Error: expected patch|minor|major or an explicit version, got '" + arg1 + "'");
   process.exit(1);
 }
 if (pre !== "none" && !preTags.includes(pre)) {
-  console.error(`Error: --pre must be one of alpha|beta|rc, got '${pre}'`);
+  console.error("Error: --pre must be one of alpha|beta|rc, got '" + pre + "'");
   process.exit(1);
 }
 
 const cm = current.match(/^(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z0-9]+)(?:\.(\d+))?)?$/);
 if (!cm) {
-  console.error(`Error: cannot parse current version '${current}'`);
+  console.error("Error: cannot parse current version '" + current + "'");
   process.exit(1);
 }
 const [, major, minor, patch, curPre] = cm;
@@ -95,23 +95,23 @@ if (pre !== "none") {
     if (curPre === pre) {
       // Same pre tag: keep incrementing the trailing number.
       const num = cm[5] === undefined ? 1 : Number(cm[5]) + 1;
-      next = `${major}.${minor}.${patch}-${pre}.${num}`;
+      next = major + "." + minor + "." + patch + "-" + pre + "." + num;
     } else {
       // Switching pre tag: reset the counter.
-      next = `${major}.${minor}.${patch}-${pre}.0`;
+      next = major + "." + minor + "." + patch + "-" + pre + ".0";
     }
   } else {
     // Bump the base version, then attach a fresh prerelease.
     const [maj, min, pat] = incBase(Number(major), Number(minor), Number(patch), arg1);
-    next = `${maj}.${min}.${pat}-${pre}.0`;
+    next = maj + "." + min + "." + pat + "-" + pre + ".0";
   }
 } else if (curPre && arg1 === "patch") {
   // Promote the current prerelease to stable, keeping the base version.
-  next = `${major}.${minor}.${patch}`;
+  next = major + "." + minor + "." + patch;
 } else {
   // Plain bump; a prerelease is dropped on minor/major bumps.
   const [maj, min, pat] = incBase(Number(major), Number(minor), Number(patch), arg1);
-  next = `${maj}.${min}.${pat}`;
+  next = maj + "." + min + "." + pat;
 }
 
 console.log(next);
