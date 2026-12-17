@@ -1,6 +1,55 @@
 # Changelog
 
 All notable changes to Eidolon will be documented in this file.
+## [0.0.6-alpha.0] - 2026-12-17
+
+### Bug Fixes
+
+- *(server)* Harden request handling against DoS (CodeQL findings) ([dfc1f64](https://github.com/bingling-sama/eidolon/commit/dfc1f64f154edc2eee2553b0e005ca4c228588d7))
+- *(cli)* Reflect --strict warnings in the check text verdict ([2437fa7](https://github.com/bingling-sama/eidolon/commit/2437fa7216a9dd5a780b6711c0adc7b7ec1a3466))
+- *(release)* Avoid unbalanced quotes inside command-substitution heredoc ([3c670e7](https://github.com/bingling-sama/eidolon/commit/3c670e75833186e3a65a3f7906c2ed350af43ff8))
+
+### CI/CD
+
+- Rework release flow (Rspack-style version derivation, publish-then-tag) ([e8a1365](https://github.com/bingling-sama/eidolon/commit/e8a1365ae659dd2a8ad271c63ef92616d2aa3884))
+
+### Documentation
+
+- *(trellis)* Record release flow rework ([5f479c3](https://github.com/bingling-sama/eidolon/commit/5f479c3ff75abdfa523a14d278e5e439f93ba488))
+- *(agents)* Document host-only GPU test environment ([d0cbbcb](https://github.com/bingling-sama/eidolon/commit/d0cbbcbf9406778bb2dbf18df0d543f77c31b0a7))
+- Document the check subcommand in the CLI guides ([271b999](https://github.com/bingling-sama/eidolon/commit/271b999a99e458046080fe56a5cb82b44c6b37f2))
+- Document the check public API and refresh CLAUDE.md ([718339c](https://github.com/bingling-sama/eidolon/commit/718339c977415005ed9df55edbde663a943a61f3))
+
+### Features
+
+- *(core)* Add check module for tiered texture-spec validation ([798c24b](https://github.com/bingling-sama/eidolon/commit/798c24b0402a97eacac3e5735bd4dcf4b99178a7))
+- *(cli)* Add check subcommand with tiered texture validation ([f53d59f](https://github.com/bingling-sama/eidolon/commit/f53d59f15c58dfb0123e0a9dd1e3f61ba649b091))
+
+### Miscellaneous Tasks
+
+- Migrate code formatting to dprint ([6a8fbbf](https://github.com/bingling-sama/eidolon/commit/6a8fbbfacc7184391b135830715eafa191e90834))
+- *(docs)* Apply dprint formatting to cli docs ([3c53464](https://github.com/bingling-sama/eidolon/commit/3c5346421173101a9d8c1af7e16e0eff71bb89bf))
+
+### Performance
+
+- *(output)* Replace GIF NeuQuant quantization with quantette Wu + Floyd-Steinberg dithering (#26) ([3f9d70a](https://github.com/bingling-sama/eidolon/commit/3f9d70ab1b569af4e1a22978c533bcca453b718d))
+
+### Refactor
+
+- *(core)* Clarify check region helpers and dedupe the hd-scale rule ([6f02da5](https://github.com/bingling-sama/eidolon/commit/6f02da59bad022c53211ab01b0a8d70996e083c1))
+
+### Styling
+
+- *(core)* Apply rustfmt to check module dimension gate ([33f9bf5](https://github.com/bingling-sama/eidolon/commit/33f9bf59e927ad828b9cc3a187bc89f221288835))
+
+### Testing
+
+- *(core)* Baseline and spike instrumentation for GIF quantizer replacement (issue #26) ([71d91dc](https://github.com/bingling-sama/eidolon/commit/71d91dc8e15cc4dd2d46aaf24beed82a40839a94))
+
+### Build
+
+- *(wasm)* Remove stale nested pnpm-lock.yaml ([65d5153](https://github.com/bingling-sama/eidolon/commit/65d51538fdc5a68fe7db6d47df0ccc48fbbb36f0))
+
 ## [0.0.5-alpha.4] - 2026-12-09
 
 ### Bug Fixes
