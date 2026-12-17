@@ -86,7 +86,6 @@ pnpm --filter eidolon-wasm-example test:bench --project=webgl2
 | **Capture 1080p PNG**          | ~15.6 ms (133 MP/s)  | ~16.4 ms (126 MP/s)  | Consistent high-resolution capture throughput                 |
 | **Memory Delta (10x Exports)** | 0.00 MB              | 0.00 MB              | Zero heap growth across repeated offscreen captures           |
 
-
 ### Camera views
 
 The Camera View selector offers six orthographic views as well as the default perspective orbit.

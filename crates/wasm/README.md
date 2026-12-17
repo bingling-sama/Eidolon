@@ -77,7 +77,6 @@ they take the entity ID returned by `add_character`.
 
 Licensed under the [MIT License](https://github.com/bingling-sama/eidolon/blob/main/LICENSE).
 
-
 ### Camera presets
 
 `setViewPreset(name)` accepts `front`, `back`, `left`, `right`, `top`, or `isometric`. It changes the

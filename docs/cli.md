@@ -39,10 +39,10 @@ eidolon render [OPTIONS] <SKIN> [OUTPUT]
 | `--cape-pitch <DEG>`            | Override the selected posture's cape angle                                                                  | _(posture value)_             |
 | `--elytra-pitch <DEG>`          | Override the selected posture's elytra pitch                                                                | _(posture value)_             |
 | `--elytra-spread <DEG>`         | Override the selected posture's elytra opening angle                                                        | _(posture value)_             |
-| `--view <PRESET>`               | Orthographic view: `front`, `back`, `left`, `right`, `top`, `isometric`                                 | _(perspective)_               |
+| `--view <PRESET>`               | Orthographic view: `front`, `back`, `left`, `right`, `top`, `isometric`                                     | _(perspective)_               |
 | `--cam-yaw <DEG>`               | Camera orbit yaw in degrees                                                                                 | `180`                         |
 | `--cam-pitch <DEG>`             | Camera orbit pitch in degrees                                                                               | `90`                          |
-| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0               | `1.0`                         |
+| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0                                | `1.0`                         |
 | `--posture <ACTION>`            | Action: `idle`, `walk`, `run`, `wave`, `fly`                                                                | `idle`                        |
 
 **Power-user options** (show in `--help` but not `-h`):

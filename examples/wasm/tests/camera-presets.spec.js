@@ -26,14 +26,16 @@ test("camera presets persist across frames and an invalid WASM preset is atomic"
   await selector.selectOption("top");
   const [topAngles, topImage] = await probe();
   expect(topAngles).toEqual([180, 180]);
-  expect(await page.evaluate(() => {
-    try {
-      window.__eidolon_renderer.setViewPreset("not-a-view");
-      return false;
-    } catch (error) {
-      return String(error).includes("unknown view preset");
-    }
-  })).toBe(true);
+  expect(
+    await page.evaluate(() => {
+      try {
+        window.__eidolon_renderer.setViewPreset("not-a-view");
+        return false;
+      } catch (error) {
+        return String(error).includes("unknown view preset");
+      }
+    }),
+  ).toBe(true);
   expect(await probe()).toEqual([topAngles, topImage]);
 
   await selector.selectOption("isometric");
