@@ -18,10 +18,16 @@ test("camera presets persist across frames and an invalid WASM preset is atomic"
     const ready = () => new Promise((resolve) => requestAnimationFrame(resolve));
     await ready();
     await ready();
-    return [
-      Array.from(renderer.camera_angles()),
-      Array.from(await renderer.capture_frame(128, 128, "png")),
-    ];
+    // The async capture borrows the renderer until GPU readback completes.
+    window.__eidolon_suspend_raf = true;
+    try {
+      return [
+        Array.from(renderer.camera_angles()),
+        Array.from(await renderer.capture_frame(128, 128, "png")),
+      ];
+    } finally {
+      window.__eidolon_suspend_raf = false;
+    }
   });
   await selector.selectOption("top");
   const [topAngles, topImage] = await probe();
@@ -47,4 +53,18 @@ test("camera presets persist across frames and an invalid WASM preset is atomic"
   const [perspectiveAngles, perspectiveImage] = await probe();
   expect(perspectiveAngles).toEqual(isometricAngles);
   expect(perspectiveImage).not.toEqual(isometricImage);
+
+  await selector.selectOption("custom");
+  expect(await probe()).toEqual([isometricAngles, isometricImage]);
+  await selector.selectOption("front");
+  await page.locator("#result canvas").hover();
+  await page.mouse.down();
+  await page.mouse.move(120, 80);
+  await page.mouse.up();
+  await expect(selector).toHaveValue("custom");
+  const [customAngles, customImage] = await probe();
+  expect(customAngles).not.toEqual([180, 90]);
+  await selector.selectOption("top");
+  await selector.selectOption("custom");
+  expect(await probe()).toEqual([customAngles, customImage]);
 });

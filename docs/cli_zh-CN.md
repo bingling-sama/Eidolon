@@ -114,10 +114,12 @@ eidolon render skin.png dance.avif --animate --posture dance
 
 如果配置文件中省略了 `camera` 块，渲染器会自动根据场景所有角色的合并包围盒进行自动取景构图（auto-frame）。
 
-`render` 与 `preview` 都支持在 `--scene-config` 模式下使用 `--view`。先取配置相机或自动取景结果，
+`render` 与 `preview` 都支持在 `--scene-config` 模式下使用 `--view`。此前该模式忽略 `--cam-*` 参数，现在这些参数会覆盖场景相机。
+先取配置相机或自动取景结果，
 然后套用预设（仅更新角度与投影，不改目标点和缩放），最后按轴应用显式的 `--cam-yaw`、`--cam-pitch`
 以及显式的 `--cam-zoom`。不指定预设时仍为透视投影。`top` 正对下方；`isometric` 从高于水平面
-35.264° 的斜上方俯视（pitch 约 125.264°）。
+35.264° 的斜上方俯视（yaw 为 225°，pitch 约 125.264°）。由于仰角为 pitch 减 90°，
+三轴等比缩短要求 pitch 为 `90° + asin(1/√3)`。若使用 60°，相机会从下方仰视。
 
 ## Preview
 

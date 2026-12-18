@@ -109,6 +109,7 @@ function updateModelActiveState() {
 
 // Camera state
 const camera = { yaw: 180, pitch: 90, scale: 1.0 };
+let customOrbit = null;
 const bg = { r: 0, g: 0, b: 0, a: 0 };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const playback = {
@@ -522,6 +523,8 @@ fileInput.addEventListener("change", () => {
     }
 
     renderer.load_skin(bytes);
+    renderer.set_perspective_view();
+    cameraViewSelect.value = "perspective";
     camera.yaw = 180;
     camera.pitch = 90;
     camera.scale = 1.0;
@@ -650,6 +653,10 @@ cameraViewSelect.addEventListener("change", () => {
   if (!renderer) return;
   if (cameraViewSelect.value === "perspective") {
     renderer.set_perspective_view();
+  } else if (cameraViewSelect.value === "custom") {
+    if (customOrbit) [camera.yaw, camera.pitch] = customOrbit;
+    renderer.set_orthographic_view();
+    renderer.set_camera(camera.yaw, camera.pitch, camera.scale);
   } else {
     renderer.setViewPreset(cameraViewSelect.value);
     [camera.yaw, camera.pitch] = renderer.camera_angles();
@@ -676,6 +683,7 @@ window.addEventListener("mousemove", (e) => {
   if (camera.yaw < 0) camera.yaw += 360;
   camera.pitch = Math.min(180, Math.max(0, camera.pitch + dy * 0.5));
   if ((dx || dy) && cameraViewSelect.value !== "perspective") {
+    customOrbit = [camera.yaw, camera.pitch];
     cameraViewSelect.value = "custom";
   }
 });

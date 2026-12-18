@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use eidolon_core::camera::ViewPreset;
 use eidolon_core::check::{CheckKind, Severity};
 use eidolon_core::visibility::BodyPartId;
 use eidolon_core::{animation::AnimationPreset, character::Posture};
@@ -201,29 +202,6 @@ pub fn resolve_render_output(
 }
 
 /// Shared scene parameters for render and preview.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum ViewPresetArg {
-    Front,
-    Back,
-    Left,
-    Right,
-    Top,
-    Isometric,
-}
-
-impl From<ViewPresetArg> for eidolon_core::camera::ViewPreset {
-    fn from(value: ViewPresetArg) -> Self {
-        match value {
-            ViewPresetArg::Front => Self::Front,
-            ViewPresetArg::Back => Self::Back,
-            ViewPresetArg::Left => Self::Left,
-            ViewPresetArg::Right => Self::Right,
-            ViewPresetArg::Top => Self::Top,
-            ViewPresetArg::Isometric => Self::Isometric,
-        }
-    }
-}
-
 #[derive(Parser, Debug)]
 pub struct SceneArgs {
     /// Use slim arm geometry (Alex-style, 3px arms). Default is classic (Steve, 4px).
@@ -270,9 +248,9 @@ pub struct SceneArgs {
     #[arg(long)]
     pub elytra_spread: Option<f32>,
 
-    /// Named orthographic camera view.
-    #[arg(long, value_enum)]
-    pub view: Option<ViewPresetArg>,
+    /// Named orthographic camera view: front, back, left, right, top, isometric.
+    #[arg(long, value_name = "PRESET")]
+    pub view: Option<ViewPreset>,
 
     /// Override camera orbit yaw in degrees (default camera: 180).
     #[arg(long)]

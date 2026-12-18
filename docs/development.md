@@ -39,10 +39,20 @@ pnpm --dir examples/wasm run test:e2e
 
 ## Testing Notes
 
-- **Core Engine Unit Tests** (`crates/core`): 116 unit tests covering camera matrix computation, skin conversion, texture inspection/classification, animation presets and timelines, nametag rasterization, model loading, and output encoding. Run with `cargo test -p eidolon-core --lib -- --test-threads=1`.
-- **CLI Tests** (`crates/cli`): 59 integration tests verifying argument parsing, default options, and subcommand flags. Run with `cargo test -p eidolon-cli`.
-- **Server Microservice Tests** (`examples/server`): 12 unit and HTTP integration tests verifying query deserialization, resolution scaling, parameter merging, URL percent-encoding, date formatting, opaque background blending, default skin fallbacks, dual-view stitching, multi-character scene rendering, and HTTP endpoint routing. Run with `cargo test -p eidolon-server`.
-- **WASM Browser E2E Tests** (`examples/wasm`): 13 Playwright tests verifying WebGPU canvas rendering, playback, responsive controls, and format export in a browser environment. Run with `pnpm --dir examples/wasm run test:e2e`.
+- **Core Engine Unit Tests** (`crates/core`): Tests cover projection matrices, view presets, skin conversion, texture inspection/classification, animation presets and timelines, nametag rasterization, model loading, and output encoding. Run with `cargo test -p eidolon-core --lib -- --test-threads=1`.
+- **CLI Tests** (`crates/cli`): Tests cover scene camera overrides, argument parsing, default options, and subcommand flags. Run with `cargo test -p eidolon-cli`.
+- **Server Microservice Tests** (`examples/server`): Unit and HTTP integration tests cover query deserialization, resolution scaling, parameter merging, URL percent-encoding, date formatting, opaque background blending, default skin fallbacks, dual-view stitching, multi-character scene rendering, and HTTP endpoint routing. Run with `cargo test -p eidolon-server`.
+- **WASM Browser E2E Tests** (`examples/wasm`): Playwright tests cover camera presets, custom orbits, WebGPU canvas rendering, playback, responsive controls, and format export in a browser environment. Run with `pnpm --dir examples/wasm run test:e2e`.
+
+Run `cargo test -p eidolon-core --test camera_presets` for all six views. The portable comparison
+allows small color and edge differences and rejects black, white and mirrored controls. The Camera
+snapshots CI job pins Lavapipe and sets `EIDOLON_EXACT_PRESETS=1` and `INSTA_UPDATE=no` for
+byte-for-byte insta PNG checks. For intentional changes, inspect the `camera-presets` artifact and
+manually copy approved images into `crates/core/tests/snapshots/camera_presets/` before committing.
+CI never accepts changes automatically.
+
+Run `cargo bench -p eidolon-core --bench performance_benchmark -- camera_projection` to compare
+perspective and orthographic projection matrix computation.
 
 Smoke-test rendering manually:
 

@@ -2,7 +2,7 @@ use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use eidolon_core::{
     animation::AnimationPreset,
     back_equipment::{BackEquipment, BackEquipmentKind},
-    camera::Camera,
+    camera::{Camera, Projection},
     character::{Character, SkinType},
     classifier::{inspect_image, inspect_texture},
     converter::single2double,
@@ -554,8 +554,23 @@ fn bench_gif_export(c: &mut Criterion) {
     e2e_group.finish();
 }
 
+fn bench_camera_projection(c: &mut Criterion) {
+    let mut group = c.benchmark_group("camera_projection");
+    for projection in [Projection::Perspective, Projection::Orthographic] {
+        let camera = Camera {
+            projection,
+            ..Camera::default()
+        };
+        group.bench_function(format!("{projection:?}"), |b| {
+            b.iter(|| std::hint::black_box(&camera).get_projection_matrix(1920, 1080))
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
+    bench_camera_projection,
     bench_render_resolutions,
     bench_render_scenes,
     bench_render_visibility_modes,

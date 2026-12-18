@@ -393,6 +393,11 @@ impl CanvasRenderer {
         Ok(())
     }
 
+    /// Use orthographic projection with the current orbit, zoom and target.
+    pub fn set_orthographic_view(&mut self) {
+        self.camera.projection = Projection::Orthographic;
+    }
+
     /// Re-enable the perspective lens without changing camera angles, zoom or target.
     pub fn set_perspective_view(&mut self) {
         self.camera.projection = Projection::Perspective;

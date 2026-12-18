@@ -1,5 +1,5 @@
 //! Render each canonical view and compare against an inspectable RGBA PNG reference.
-//! Set EIDOLON_RECORD_PRESETS to a directory to record new references intentionally.
+//! The pinned Lavapipe job also compares exact PNG bytes via insta.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -18,6 +18,7 @@ fn render_six_camera_presets() {
         .load_body(&resource_str("bingling_sama.png"), SkinType::Classic)
         .expect("load asymmetric skin");
     let mut character = Character::from_body(body);
+    let mut snapshots = Vec::new();
     for name in ["front", "back", "left", "right", "top", "isometric"] {
         let preset = name.parse::<ViewPreset>().unwrap();
         let mut camera = Camera::default();
@@ -34,42 +35,80 @@ fn render_six_camera_presets() {
             actual.pixels().filter(|pixel| pixel[3] > 0).count() > 100,
             "{name}: blank render"
         );
-        if let Some(record_dir) = std::env::var_os("EIDOLON_RECORD_PRESETS") {
-            let directory = Path::new(&record_dir);
-            std::fs::create_dir_all(directory).unwrap();
-            actual.save(directory.join(format!("{name}.png"))).unwrap();
+        if std::env::var_os("EIDOLON_EXACT_PRESETS").is_some() {
+            let mut png = std::io::Cursor::new(Vec::new());
+            actual.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let bytes = png.into_inner();
+            if let Some(dir) = std::env::var_os("EIDOLON_PRESET_OUTPUT") {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(Path::new(&dir).join(format!("{name}.snap.png")), &bytes).unwrap();
+            }
+            snapshots.push((name, bytes));
+        } else {
+            assert!(
+                matches_reference(&actual, &reference(name)),
+                "{name}: preset differs"
+            );
+        }
+    }
+    // Finish generating every candidate before the first assertion can fail.
+    insta::with_settings!({
+        snapshot_path => "snapshots/camera_presets",
+        prepend_module_to_snapshot => false
+    }, {
+        for (name, bytes) in snapshots {
+            insta::assert_binary_snapshot!(&format!("{name}.png"), bytes);
+        }
+    });
+}
+
+fn reference(name: &str) -> image::RgbaImage {
+    image::open(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/snapshots/camera_presets")
+            .join(format!("{name}.snap.png")),
+    )
+    .expect("load golden camera preset")
+    .into_rgba8()
+}
+
+fn matches_reference(actual: &image::RgbaImage, golden: &image::RgbaImage) -> bool {
+    if actual.dimensions() != golden.dimensions() {
+        return false;
+    }
+    let mut foreground = 0;
+    let mut different = 0;
+    for (pixel, reference) in actual.pixels().zip(golden.pixels()) {
+        if pixel[3] == 0 && reference[3] == 0 {
             continue;
         }
-        let golden = image::open(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/snapshots/camera_presets")
-                .join(format!("{name}.png")),
-        )
-        .expect("load golden camera preset")
-        .into_rgba8();
-        assert_eq!(actual.dimensions(), golden.dimensions());
-        let mut foreground = 0;
-        let mut different = 0;
-        for (pixel, reference) in actual.pixels().zip(golden.pixels()) {
-            if pixel[3] == 0 && reference[3] == 0 {
-                continue;
-            }
-            foreground += 1;
-            if pixel
-                .0
-                .iter()
-                .zip(reference.0)
-                .any(|(a, b)| a.abs_diff(b) > 2)
-            {
-                different += 1;
-            }
+        foreground += 1;
+        if pixel
+            .0
+            .iter()
+            .zip(reference.0)
+            .any(|(a, b)| a.abs_diff(b) > 2)
+        {
+            different += 1;
         }
-        assert!(foreground > 100, "{name}: blank render");
-        // Ignore tiny rounding differences and a small number of edge pixels
-        // that software and hardware rasterizers cover differently.
-        assert!(
-            different * 100 <= foreground * 5,
-            "{name}: {different}/{foreground} foreground pixels differ"
-        );
     }
+    // Allow rasterization differences on hardware outside the pinned CI job.
+    foreground > 100 && different * 100 <= foreground * 5
+}
+
+#[test]
+fn portable_comparison_rejects_bad_renders() {
+    let golden = reference("isometric");
+    assert!(matches_reference(&golden, &golden));
+    for shade in [0, 255] {
+        let mut flat = golden.clone();
+        for pixel in flat.pixels_mut() {
+            pixel.0[..3].fill(shade);
+        }
+        assert!(!matches_reference(&flat, &golden), "accepted shade {shade}");
+    }
+    assert!(!matches_reference(
+        &image::imageops::flip_horizontal(&golden),
+        &golden
+    ));
 }

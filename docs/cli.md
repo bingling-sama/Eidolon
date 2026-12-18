@@ -142,12 +142,15 @@ Example `scene.json`:
 
 If the `camera` block is omitted, the camera automatically auto-frames to encompass all characters in the scene.
 
-`--view` works with both `render` and `preview`, including `--scene-config`. The scene's configured or
+`--view` works with both `render` and `preview`, including `--scene-config`. Previously,
+`--scene-config` ignored `--cam-*` flags. These flags now override the scene camera.
+The scene's configured or
 auto-framed camera is the starting point. A preset replaces the angles and switches to orthographic
 projection, preserving the target and zoom. Explicit `--cam-yaw` and `--cam-pitch` then override only
 their respective axes, and `--cam-zoom` overrides magnification when supplied. Without `--view`,
 the camera remains perspective. `top` looks straight down; `isometric` looks diagonally downward from
-35.264° above the horizon (pitch ≈ 125.264°).
+35.264° above the horizon (yaw 225°, pitch ≈ 125.264°). Elevation is pitch minus 90°, so equal
+foreshortening requires a pitch of `90° + asin(1/√3)`. A pitch of 60° would look up from below.
 
 Format is inferred from the output filename extension. Static output supports PNG (`.png`) and WebP (`.webp`). Animated output supports GIF (`.gif`), WebP (`.webp`), APNG (`.apng`), and AVIF (`.avif`).
 The output path must not contain `..` components (directory traversal is rejected).

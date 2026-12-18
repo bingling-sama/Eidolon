@@ -323,7 +323,7 @@ pub struct CameraOverrides {
 impl From<&SceneArgs> for CameraOverrides {
     fn from(scene: &SceneArgs) -> Self {
         Self {
-            preset: scene.view.map(Into::into),
+            preset: scene.view,
             yaw: scene.cam_yaw,
             pitch: scene.cam_pitch,
             zoom: scene.cam_zoom,
@@ -571,7 +571,7 @@ mod tests {
             );
             assert_eq!(
                 parse(&["--view", "bottom"]).unwrap_err().kind(),
-                ErrorKind::InvalidValue
+                ErrorKind::ValueValidation
             );
         }
     }

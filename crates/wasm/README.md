@@ -83,4 +83,6 @@ Licensed under the [MIT License](https://github.com/bingling-sama/eidolon/blob/m
 view angles and switches to an orthographic lens, preserving zoom and target. An unknown name
 throws without changing the camera. Use `camera_angles()` to seed an interactive orbit controller
 after choosing a preset. `set_camera(yaw, pitch, scale)` preserves the current lens; call
-`set_perspective_view()` to restore perspective without changing the framing controls.
+`set_perspective_view()` to restore perspective without changing the framing controls. The corresponding
+`set_orthographic_view()` keeps the current orbit. In the example, Custom orthographic restores the
+last orbit dragged in orthographic mode, or uses the current angles before the first drag.
