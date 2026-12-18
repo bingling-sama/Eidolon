@@ -107,6 +107,7 @@ mod tests {
             pitch: 80.0,
             scale: 1.2,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         };
         let scene = Scene::new(cam);
         assert_eq!(scene.characters.len(), 0);

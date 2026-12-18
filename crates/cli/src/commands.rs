@@ -14,7 +14,7 @@ use crate::args::{resolve_render_output, RenderAnimationArgs, SceneArgs, Viewpor
 use crate::preview::{PreviewApp, PreviewInteraction, PreviewPlayback};
 use crate::scene::{
     apply_posture_overrides, load_character, load_scene_from_config,
-    scene_state_and_camera_from_scene, PostureOverrides,
+    scene_state_and_camera_from_scene, CameraOverrides, PostureOverrides,
 };
 
 pub fn run_render(
@@ -82,7 +82,8 @@ pub fn run_render(
         }
 
         info!("Loading scene from config: {}", config_path.display());
-        let loaded_scene = load_scene_from_config(&renderer, config_path)?;
+        let loaded_scene =
+            load_scene_from_config(&renderer, config_path, CameraOverrides::from(&scene))?;
         info!(
             "Scene loaded with {} characters",
             loaded_scene.characters.len()
@@ -137,6 +138,7 @@ pub fn run_preview(
         character: None,
         scene: None,
         scene_config_path: scene_config,
+        camera_overrides: CameraOverrides::from(&scene),
         scene_state,
         camera,
         texture_path: skin,

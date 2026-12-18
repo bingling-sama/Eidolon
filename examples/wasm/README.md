@@ -85,3 +85,10 @@ pnpm --filter eidolon-wasm-example test:bench --project=webgl2
 | **Capture 800×600 WebP**       | ~7.3 ms (65.8 MP/s)  | ~8.3 ms (57.8 MP/s)  | CPU encoding dominates overall duration                       |
 | **Capture 1080p PNG**          | ~15.6 ms (133 MP/s)  | ~16.4 ms (126 MP/s)  | Consistent high-resolution capture throughput                 |
 | **Memory Delta (10x Exports)** | 0.00 MB              | 0.00 MB              | Zero heap growth across repeated offscreen captures           |
+
+### Camera views
+
+The Camera View selector offers six orthographic views as well as the default perspective orbit.
+Dragging after selecting a preset keeps the orthographic lens; the selected view becomes Custom
+orthographic. Select Perspective to restore the perspective lens. The selected view applies to
+both the canvas and exported images.

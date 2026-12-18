@@ -69,6 +69,7 @@ fn snapshot_classic_standing_front() {
         pitch: 90.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let image = renderer

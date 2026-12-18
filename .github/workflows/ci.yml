@@ -64,6 +64,34 @@ jobs:
           MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
         run: cargo test --workspace --tests -- --test-threads=1
 
+  camera-presets:
+    name: Camera snapshots (Lavapipe)
+    runs-on: ubuntu-24.04
+    container: rust:1.100.1-trixie
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install pinned software Vulkan driver
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers=25.0.7-2+deb13u1
+      - name: Render all six candidates and compare with checked-in PNGs
+        env:
+          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
+          WGPU_BACKEND: vulkan
+          XDG_RUNTIME_DIR: /tmp
+          EIDOLON_EXACT_PRESETS: "1"
+          EIDOLON_PRESET_OUTPUT: /tmp/camera-presets
+          INSTA_UPDATE: "no"
+        run: cargo test --locked -p eidolon-core --test camera_presets
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: camera-presets
+          path: /tmp/camera-presets/*.snap.png
+          if-no-files-found: error
+
   rust-check-cross:
     name: Rust Check (${{ matrix.os }})
     strategy:

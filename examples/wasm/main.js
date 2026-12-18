@@ -41,6 +41,7 @@ const selectAccessoryMode = document.getElementById("select-accessory-mode");
 const btnClearAccessory = document.getElementById("btn-clear-accessory");
 const resultDiv = document.getElementById("result");
 const resultHint = document.getElementById("result-hint");
+const cameraViewSelect = document.getElementById("select-camera-view");
 const animationSelect = document.getElementById("select-animation");
 const skinTypeSelect = document.getElementById("select-skin-type");
 const inputElytraPitch = document.getElementById("input-elytra-pitch");
@@ -108,6 +109,7 @@ function updateModelActiveState() {
 
 // Camera state
 const camera = { yaw: 180, pitch: 90, scale: 1.0 };
+let customOrbit = null;
 const bg = { r: 0, g: 0, b: 0, a: 0 };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const playback = {
@@ -152,6 +154,7 @@ async function boot() {
       renderer.set_nametag(inputNametag.value);
     }
     renderer.set_nametag_see_through(inputNametagSeeThrough.checked);
+    cameraViewSelect.disabled = false;
     resultDiv.dataset.rendererReady = "true";
     console.log("Renderer ready");
     requestAnimationFrame(frame);
@@ -520,6 +523,8 @@ fileInput.addEventListener("change", () => {
     }
 
     renderer.load_skin(bytes);
+    renderer.set_perspective_view();
+    cameraViewSelect.value = "perspective";
     camera.yaw = 180;
     camera.pitch = 90;
     camera.scale = 1.0;
@@ -644,6 +649,20 @@ function clearAccessory() {
 
 btnClearAccessory.addEventListener("click", clearAccessory);
 
+cameraViewSelect.addEventListener("change", () => {
+  if (!renderer) return;
+  if (cameraViewSelect.value === "perspective") {
+    renderer.set_perspective_view();
+  } else if (cameraViewSelect.value === "custom") {
+    if (customOrbit) [camera.yaw, camera.pitch] = customOrbit;
+    renderer.set_orthographic_view();
+    renderer.set_camera(camera.yaw, camera.pitch, camera.scale);
+  } else {
+    renderer.setViewPreset(cameraViewSelect.value);
+    [camera.yaw, camera.pitch] = renderer.camera_angles();
+  }
+});
+
 // ---- Orbit interaction (drag to rotate, scroll to zoom) ----
 let dragging = false;
 let dragLast = { x: 0, y: 0 };
@@ -663,6 +682,10 @@ window.addEventListener("mousemove", (e) => {
   camera.yaw = (camera.yaw - dx * 0.5) % 360;
   if (camera.yaw < 0) camera.yaw += 360;
   camera.pitch = Math.min(180, Math.max(0, camera.pitch + dy * 0.5));
+  if ((dx || dy) && cameraViewSelect.value !== "perspective") {
+    customOrbit = [camera.yaw, camera.pitch];
+    cameraViewSelect.value = "custom";
+  }
 });
 
 window.addEventListener("mouseup", () => {

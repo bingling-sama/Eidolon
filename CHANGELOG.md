@@ -1,6 +1,12 @@
 # Changelog
 
 All notable changes to Eidolon will be documented in this file.
+## Unreleased
+
+- `render` and `preview` now honor previously ignored `--cam-*` flags with `--scene-config`.
+  Start with the configured or auto-framed camera, apply `--view`, then override individual axes
+  and zoom with explicit flags.
+
 ## [0.0.6-alpha.0] - 2026-12-17
 
 ### Bug Fixes

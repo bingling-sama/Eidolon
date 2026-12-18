@@ -1,0 +1,6 @@
+---
+source: crates/core/tests/camera_presets.rs
+expression: bytes
+extension: png
+snapshot_kind: binary
+---

@@ -2,7 +2,7 @@ use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use eidolon_core::{
     animation::AnimationPreset,
     back_equipment::{BackEquipment, BackEquipmentKind},
-    camera::Camera,
+    camera::{Camera, Projection},
     character::{Character, SkinType},
     classifier::{inspect_image, inspect_texture},
     converter::single2double,
@@ -69,6 +69,7 @@ fn bench_render_resolutions(c: &mut Criterion) {
         pitch: 80.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let resolutions = [(128, 128), (400, 300), (800, 600), (1920, 1080)];
@@ -109,6 +110,7 @@ fn bench_render_scenes(c: &mut Criterion) {
         pitch: 80.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let char_classic = Character::from_body(classic_body.clone());
@@ -161,6 +163,7 @@ fn bench_render_visibility_modes(c: &mut Criterion) {
         pitch: 80.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let mut outer_hidden = Character::from_body(body.clone());
@@ -284,6 +287,7 @@ fn bench_encoding_static(c: &mut Criterion) {
         pitch: 80.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
     let frame = renderer
         .render(&character, &camera, 800, 600)
@@ -310,6 +314,7 @@ fn bench_animation_export(c: &mut Criterion) {
         pitch: 80.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     let temp_dir = TempDirGuard::new("eidolon_bench");
@@ -399,6 +404,7 @@ fn bench_avif_export(c: &mut Criterion) {
         pitch: 80.0,
         scale: 1.0,
         target: [0.0, 1.0, 0.0],
+        projection: Default::default(),
     };
 
     // 1. Isolated single-frame buffer preparation micro-benchmark (800x600)
@@ -520,6 +526,7 @@ fn bench_gif_export(c: &mut Criterion) {
             pitch: 80.0,
             scale: 1.0,
             target: [0.0, 1.0, 0.0],
+            projection: Default::default(),
         };
         let temp_dir = TempDirGuard::new("eidolon_bench_gif");
         let path = temp_dir.path().join("walk_800x600_30fps.gif");
@@ -547,8 +554,23 @@ fn bench_gif_export(c: &mut Criterion) {
     e2e_group.finish();
 }
 
+fn bench_camera_projection(c: &mut Criterion) {
+    let mut group = c.benchmark_group("camera_projection");
+    for projection in [Projection::Perspective, Projection::Orthographic] {
+        let camera = Camera {
+            projection,
+            ..Camera::default()
+        };
+        group.bench_function(format!("{projection:?}"), |b| {
+            b.iter(|| std::hint::black_box(&camera).get_projection_matrix(1920, 1080))
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
+    bench_camera_projection,
     bench_render_resolutions,
     bench_render_scenes,
     bench_render_visibility_modes,
