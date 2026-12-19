@@ -4,9 +4,8 @@
 //! from GPU resource allocation.
 
 use crate::error::EidolonError;
-#[cfg(not(target_arch = "wasm32"))]
-use image::ImageFormat;
-use image::{imageops, DynamicImage, GenericImageView, ImageBuffer, Rgba, RgbaImage};
+use image::{imageops, DynamicImage, GenericImageView, ImageBuffer, ImageFormat, Rgba, RgbaImage};
+use std::io::Cursor;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
@@ -39,6 +38,20 @@ const LEFT_ARM_FRONT_RANGE: (u32, u32, u32, u32) = (36, 52, 40, 64);
 const LEFT_ARM_BUTTOM_RANGE: (u32, u32, u32, u32) = (40, 48, 44, 52);
 const LEFT_ARM_OUTSIDE_RANGE: (u32, u32, u32, u32) = (40, 52, 44, 64);
 const LEFT_ARM_BACK_RANGE: (u32, u32, u32, u32) = (44, 52, 48, 64);
+
+// PNG magic bytes: the only accepted texture container. Any other container (ICO, CUR, JPEG,
+// WebP, ...) is rejected before decoding.
+const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+// ICO ICONDIR magic (little-endian). The `image` ICO decoder does not honor external
+// allocation limits for embedded PNGs, so ICO containers are rejected outright.
+const ICO_SIGNATURE: [u8; 4] = [0x00, 0x00, 0x01, 0x00];
+// Maximum integer HD multiplier over the 64x64 (skin) / 64x32 (cape) base atlas.
+const MAX_HD_SCALE: u32 = 16;
+// Strict per-dimension ceiling for texture decoding (64 * MAX_HD_SCALE).
+const MAX_TEXTURE_DIMENSION: u32 = 64 * MAX_HD_SCALE;
+// Decode-time allocation budget. 1024x1024 RGBA is 4 MiB; this headroom covers
+// intermediate decoder buffers without allowing amplification.
+const MAX_DECODE_ALLOC: u64 = 16 * 1024 * 1024;
 
 fn scale_rect(rect: (u32, u32, u32, u32), hd_ratio: f32) -> (u32, u32, u32, u32) {
     (
@@ -102,6 +115,73 @@ pub fn single2double(img: &DynamicImage) -> Result<DynamicImage, EidolonError> {
     Ok(DynamicImage::ImageRgba8(output_img))
 }
 
+/// Validate skin atlas dimensions: width must be a multiple of 64, square or 2:1
+/// (single layer), with an HD scale of at most `MAX_HD_SCALE` (<= 1024x1024).
+fn validate_skin_dimensions(width: u32, height: u32) -> Result<(), EidolonError> {
+    let valid_shape = width >= 64
+        && width.is_multiple_of(64)
+        && (width == height || width == height.saturating_mul(2));
+    if !valid_shape {
+        return Err(EidolonError::texture(format!(
+            "skin must be 64x64 or 64x32 (or an integer HD multiple), got {width}x{height}"
+        )));
+    }
+    let scale = width / 64;
+    if scale > MAX_HD_SCALE {
+        return Err(EidolonError::texture(format!(
+            "skin dimensions {width}x{height} exceed the maximum supported HD scale of {MAX_HD_SCALE}x"
+        )));
+    }
+    Ok(())
+}
+
+/// Decode texture bytes as a strict, bounded PNG.
+///
+/// Every check runs before any pixel buffer is allocated: ICO containers are rejected
+/// by magic bytes (the `image` ICO decoder does not honor external allocation limits),
+/// the IHDR dimensions are read with zero allocation and passed to `validate`, and the
+/// decoder itself runs under strict per-dimension ceilings plus a decode allocation
+/// budget (depth-in-defense; semantic limits and decoder limits share the same value).
+fn decode_png_limited(
+    bytes: &[u8],
+    validate: impl Fn(u32, u32) -> Result<(), EidolonError>,
+) -> Result<DynamicImage, EidolonError> {
+    if bytes.starts_with(&ICO_SIGNATURE) {
+        return Err(EidolonError::texture(
+            "ICO containers are not accepted: textures must be standalone PNG images",
+        ));
+    }
+    if bytes.len() < PNG_SIGNATURE.len() {
+        return Err(EidolonError::texture(
+            "texture data is too short to be a PNG image",
+        ));
+    }
+    if !bytes.starts_with(&PNG_SIGNATURE) {
+        return Err(EidolonError::texture("texture must be a PNG image"));
+    }
+
+    let (width, height) = image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png)
+        .into_dimensions()
+        .map_err(|e| EidolonError::texture(format!("failed to read texture dimensions: {e}")))?;
+    validate(width, height)?;
+
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_TEXTURE_DIMENSION);
+    limits.max_image_height = Some(MAX_TEXTURE_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|e| EidolonError::texture(format!("failed to decode texture: {e}")))
+}
+
+/// Decode skin bytes under the skin dimension contract (PNG-only, bounded HD scale).
+pub fn decode_skin_image(bytes: &[u8]) -> Result<DynamicImage, EidolonError> {
+    decode_png_limited(bytes, validate_skin_dimensions)
+}
+
 /// CPU-side validated skin image data ready for GPU upload.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RawSkin {
@@ -115,6 +195,7 @@ impl RawSkin {
     /// converted to double-layer (square).
     pub fn from_image(image: &DynamicImage) -> Result<Self, EidolonError> {
         let (width, height) = image.dimensions();
+        validate_skin_dimensions(width, height)?;
         let converted = if width == height * 2 {
             single2double(image)?
         } else {
@@ -125,13 +206,19 @@ impl RawSkin {
         })
     }
 
-    /// Load and decode a skin from memory bytes (e.g. PNG).
+    /// Load and decode a skin from memory bytes.
+    ///
+    /// Only PNG input is accepted, dimensions are validated before any pixel
+    /// allocation, and decoding runs under strict size and allocation limits.
     pub fn from_memory(bytes: &[u8]) -> Result<Self, EidolonError> {
-        let img = image::load_from_memory(bytes)?;
+        let img = decode_skin_image(bytes)?;
         Self::from_image(&img)
     }
 
     /// Load and decode a skin from a file path.
+    ///
+    /// The same PNG-only, pre-validated, bounded decode as [`RawSkin::from_memory`]
+    /// is applied to the file contents.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, EidolonError> {
         let path = path.as_ref();
@@ -142,9 +229,8 @@ impl RawSkin {
         let canonical = path.canonicalize().map_err(|e| {
             EidolonError::invalid_path(format!("failed to resolve '{}': {}", path.display(), e))
         })?;
-        let file = std::fs::File::open(&canonical)?;
-        let reader = std::io::BufReader::new(file);
-        let img = image::load(reader, ImageFormat::Png)?;
+        let bytes = std::fs::read(&canonical)?;
+        let img = decode_skin_image(&bytes)?;
         Self::from_image(&img)
     }
 
@@ -219,12 +305,18 @@ impl RawCapeAtlas {
     }
 
     /// Load and decode a cape atlas from memory bytes.
+    ///
+    /// Only PNG input is accepted, dimensions are validated before any pixel
+    /// allocation, and decoding runs under strict size and allocation limits.
     pub fn from_memory(bytes: &[u8]) -> Result<Self, EidolonError> {
-        let img = image::load_from_memory(bytes)?;
+        let img = decode_png_limited(bytes, validate_cape_atlas_dimensions)?;
         Self::from_image(&img)
     }
 
     /// Load and decode a cape atlas from a file path.
+    ///
+    /// The same PNG-only, pre-validated, bounded decode as [`RawCapeAtlas::from_memory`]
+    /// is applied to the file contents.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, EidolonError> {
         let path = path.as_ref();
@@ -235,9 +327,8 @@ impl RawCapeAtlas {
         let canonical = path.canonicalize().map_err(|e| {
             EidolonError::invalid_path(format!("failed to resolve '{}': {}", path.display(), e))
         })?;
-        let file = std::fs::File::open(&canonical)?;
-        let reader = std::io::BufReader::new(file);
-        let img = image::load(reader, ImageFormat::Png)?;
+        let bytes = std::fs::read(&canonical)?;
+        let img = decode_png_limited(&bytes, validate_cape_atlas_dimensions)?;
         Self::from_image(&img)
     }
 
@@ -275,12 +366,162 @@ pub(crate) fn validate_cape_atlas_dimensions(width: u32, height: u32) -> Result<
             "cape atlas must be 64x32 or an integer HD multiple, got {width}x{height}"
         )));
     }
+    if width_scale > MAX_HD_SCALE {
+        return Err(EidolonError::texture(format!(
+            "cape atlas dimensions {width}x{height} exceed the maximum HD scale of {MAX_HD_SCALE}x ({}x{})",
+            64 * MAX_HD_SCALE,
+            32 * MAX_HD_SCALE
+        )));
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn encode_png(img: &DynamicImage) -> Vec<u8> {
+        let mut buf = Vec::new();
+        img.write_to(&mut Cursor::new(&mut buf), ImageFormat::Png)
+            .expect("failed to encode PNG fixture");
+        buf
+    }
+
+    /// Wrap PNG bytes in a minimal ICO container: ICONDIR (6 bytes) +
+    /// ICONDIRENTRY (16 bytes) + the embedded PNG at offset 22.
+    fn wrap_ico(png: &[u8]) -> Vec<u8> {
+        let mut ico = Vec::with_capacity(6 + 16 + png.len());
+        ico.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]); // reserved, type=icon, count=1
+        ico.push(64); // width
+        ico.push(64); // height
+        ico.push(0); // color count
+        ico.push(0); // reserved
+        ico.extend_from_slice(&1u16.to_le_bytes()); // planes
+        ico.extend_from_slice(&32u16.to_le_bytes()); // bit count
+        ico.extend_from_slice(&(png.len() as u32).to_le_bytes()); // bytes in resource
+        ico.extend_from_slice(&22u32.to_le_bytes()); // image offset
+        ico.extend_from_slice(png);
+        ico
+    }
+
+    #[test]
+    fn validate_skin_dimensions_matrix() {
+        for &(w, h) in &[(64, 64), (64, 32), (128, 64), (1024, 1024), (1024, 512)] {
+            assert!(
+                validate_skin_dimensions(w, h).is_ok(),
+                "{w}x{h} should be valid"
+            );
+        }
+        for &(w, h) in &[
+            (8, 8192),
+            (1088, 1088),
+            (100, 100),
+            (64, 63),
+            (0, 0),
+            (2048, 1024),
+        ] {
+            assert!(
+                validate_skin_dimensions(w, h).is_err(),
+                "{w}x{h} should be invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_cape_atlas_dimensions_matrix() {
+        for &(w, h) in &[(64, 32), (128, 64), (1024, 512)] {
+            assert!(
+                validate_cape_atlas_dimensions(w, h).is_ok(),
+                "{w}x{h} should be valid"
+            );
+        }
+        for &(w, h) in &[(64, 64), (1088, 544), (64000, 32000)] {
+            assert!(
+                validate_cape_atlas_dimensions(w, h).is_err(),
+                "{w}x{h} should be invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn from_memory_rejects_ico_container() {
+        let png = encode_png(&DynamicImage::new_rgba8(64, 64));
+        let ico = wrap_ico(&png);
+        let err = RawSkin::from_memory(&ico).unwrap_err();
+        assert!(err.to_string().contains("ICO"), "unexpected error: {err}");
+        assert!(RawCapeAtlas::from_memory(&ico).is_err());
+        // The embedded PNG itself is valid — the ICO container is the problem.
+        assert!(RawSkin::from_memory(&png).is_ok());
+    }
+
+    #[test]
+    fn from_memory_rejects_amplification_png() {
+        let img = DynamicImage::new_luma8(8, 8192);
+        let png = encode_png(&img);
+        assert!(RawSkin::from_memory(&png).is_err());
+        assert!(RawCapeAtlas::from_memory(&png).is_err());
+    }
+
+    #[test]
+    fn from_memory_rejects_over_hd_scale() {
+        // 17x HD skin (1088x1088) and cape (1088x544) pass the shape rules but
+        // exceed the 16x ceiling.
+        let skin_png = encode_png(&DynamicImage::new_rgba8(1088, 1088));
+        assert!(RawSkin::from_memory(&skin_png).is_err());
+        let cape_png = encode_png(&DynamicImage::new_rgba8(1088, 544));
+        assert!(RawCapeAtlas::from_memory(&cape_png).is_err());
+    }
+
+    #[test]
+    fn from_memory_accepts_standard_png() {
+        let skin_png = encode_png(&DynamicImage::new_rgba8(64, 64));
+        let skin = RawSkin::from_memory(&skin_png).expect("should accept 64x64 skin");
+        assert_eq!(skin.dimensions(), (64, 64));
+
+        let cape_png = encode_png(&DynamicImage::new_rgba8(128, 64));
+        let cape = RawCapeAtlas::from_memory(&cape_png).expect("should accept 128x64 cape");
+        assert_eq!(cape.dimensions(), (128, 64));
+    }
+
+    #[test]
+    fn from_memory_rejects_non_png() {
+        let mut buf = Vec::new();
+        DynamicImage::new_rgb8(64, 64)
+            .write_to(&mut Cursor::new(&mut buf), ImageFormat::Jpeg)
+            .unwrap();
+        let err = RawSkin::from_memory(&buf).unwrap_err();
+        assert!(err.to_string().contains("PNG"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn from_memory_rejects_truncated_input() {
+        assert!(RawSkin::from_memory(&[]).is_err());
+        assert!(RawSkin::from_memory(&[0x89, 0x50, 0x4E]).is_err());
+        // A bare 4-byte ICO signature still gets the ICO-specific rejection.
+        let err = RawSkin::from_memory(&ICO_SIGNATURE).unwrap_err();
+        assert!(err.to_string().contains("ICO"), "unexpected error: {err}");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn from_file_applies_decode_limits() {
+        let path = std::env::temp_dir().join(format!("eidolon-amp-{}.png", std::process::id()));
+        std::fs::write(&path, encode_png(&DynamicImage::new_luma8(8, 8192)))
+            .expect("write amplification fixture");
+        let result = RawSkin::from_file(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            result.is_err(),
+            "8x8192 file must be rejected before decode"
+        );
+
+        let path = std::env::temp_dir().join(format!("eidolon-ok-{}.png", std::process::id()));
+        std::fs::write(&path, encode_png(&DynamicImage::new_rgba8(64, 64)))
+            .expect("write standard fixture");
+        let result = RawSkin::from_file(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(result.is_ok(), "64x64 file must load");
+    }
 
     #[test]
     fn raw_skin_auto_converts_single_layer() {

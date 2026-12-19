@@ -307,4 +307,118 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
     }
+
+    fn encode_png_fixture(img: &image::DynamicImage) -> Vec<u8> {
+        let mut buf = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .expect("failed to encode PNG fixture");
+        buf
+    }
+
+    /// Minimal ICO container: ICONDIR (6 bytes) + ICONDIRENTRY (16 bytes) + a
+    /// 64x64 PNG embedded at offset 22. The `image` ICO decoder accepts it and
+    /// ignores external allocation limits, so it must be rejected up front.
+    fn ico_container_fixture() -> Vec<u8> {
+        let png = encode_png_fixture(&image::DynamicImage::new_rgba8(64, 64));
+        let mut ico = Vec::with_capacity(6 + 16 + png.len());
+        ico.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]);
+        ico.push(64); // width
+        ico.push(64); // height
+        ico.push(0); // color count
+        ico.push(0); // reserved
+        ico.extend_from_slice(&1u16.to_le_bytes()); // planes
+        ico.extend_from_slice(&32u16.to_le_bytes()); // bit count
+        ico.extend_from_slice(&(png.len() as u32).to_le_bytes()); // bytes in resource
+        ico.extend_from_slice(&22u32.to_le_bytes()); // image offset
+        ico.extend_from_slice(&png);
+        ico
+    }
+
+    /// 8x8192 grayscale PNG: tiny on disk, huge as decoded RGBA.
+    fn amplification_png_fixture() -> Vec<u8> {
+        encode_png_fixture(&image::DynamicImage::new_luma8(8, 8192))
+    }
+
+    async fn fixture_bytes(bytes: Vec<u8>) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        (
+            [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+            bytes,
+        )
+            .into_response()
+    }
+
+    async fn fixture_ico_handler() -> axum::response::Response {
+        fixture_bytes(ico_container_fixture()).await
+    }
+
+    async fn fixture_amp_handler() -> axum::response::Response {
+        fixture_bytes(amplification_png_fixture()).await
+    }
+
+    #[tokio::test]
+    async fn test_render_rejects_texture_amplification_attacks() {
+        // Local fixture server serving malicious skin bytes.
+        let fixture_app = Router::new()
+            .route("/skin-ico", get(fixture_ico_handler))
+            .route("/skin-amp", get(fixture_amp_handler));
+        let fixture_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind fixture listener");
+        let fixture_addr = fixture_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(fixture_listener, fixture_app).await;
+        });
+
+        // Real server with a single render worker.
+        let fetcher = TextureFetcher::new(100, 60);
+        let worker_pool = RenderWorkerPool::new(1, 10);
+        let state = Arc::new(AppState {
+            fetcher,
+            worker_pool,
+            start_time: Instant::now(),
+        });
+        let app = create_app(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind server listener");
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+
+        for path in ["skin-ico", "skin-amp"] {
+            let skin_url = format!("http://{fixture_addr}/{path}");
+
+            let res = client
+                .post(format!("http://{addr}/render"))
+                .header("Content-Type", "application/json")
+                .body(format!(r#"{{"skinUrl":"{skin_url}"}}"#))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+                "POST /render with {path} should fail decode with 422, got {}",
+                res.status()
+            );
+
+            let res = client
+                .post(format!("http://{addr}/scene/render"))
+                .header("Content-Type", "application/json")
+                .body(format!(r#"{{"characters":[{{"skinUrl":"{skin_url}"}}]}}"#))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+                "POST /scene/render with {path} should fail decode with 422, got {}",
+                res.status()
+            );
+        }
+    }
 }

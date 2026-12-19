@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 4
-- **Last Active**: 2026-12-09
+- **Total Sessions**: 6
+- **Last Active**: 2026-12-19
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~141 | Active |
+| `journal-1.md` | ~194 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,8 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 6 | 2026-12-19 | issue #59 修复收尾：from_file 全管线受限解码 + 集成测试钉死 422 | - | `main` |
+| 5 | 2026-12-19 | issue #59 纹理解码分配上限：PNG 白名单 + 解码前尺寸预检 + 解码器 limits | - | `main` |
 | 4 | 2026-12-09 | check 纹理规则集方案收敛定稿 | - | `main` |
 | 3 | 2026-12-09 | check 规则集收口：kind 简化、披风只拦尺寸、elytra 合并、issue #36 | - | `main` |
 | 2 | 2026-12-09 | check 规则集：kind 必需、check-texture 改名、HD 缩放与 slim 核实 | - | `main` |
