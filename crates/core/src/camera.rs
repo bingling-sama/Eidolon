@@ -11,7 +11,7 @@ pub enum Projection {
 }
 
 /// Named, orthographic views of a character.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ViewPreset {
     Front,
     Back,

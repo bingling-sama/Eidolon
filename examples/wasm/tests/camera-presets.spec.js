@@ -35,7 +35,7 @@ test("camera presets persist across frames and an invalid WASM preset is atomic"
   expect(
     await page.evaluate(() => {
       try {
-        window.__eidolon_renderer.setViewPreset("not-a-view");
+        window.__eidolon_renderer.set_view_preset("not-a-view");
         return false;
       } catch (error) {
         return String(error).includes("unknown view preset");

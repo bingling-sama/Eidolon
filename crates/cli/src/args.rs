@@ -249,7 +249,7 @@ pub struct SceneArgs {
     pub elytra_spread: Option<f32>,
 
     /// Named orthographic camera view: front, back, left, right, top, isometric.
-    #[arg(long, value_name = "PRESET")]
+    #[arg(long, value_enum)]
     pub view: Option<ViewPreset>,
 
     /// Override camera orbit yaw in degrees (default camera: 180).

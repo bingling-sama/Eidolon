@@ -34,6 +34,7 @@ pollster.workspace = true
 bytemuck.workspace = true
 image = { workspace = true, features = ["default"] }
 cgmath.workspace = true
+clap.workspace = true
 tobj.workspace = true
 winit = { workspace = true, optional = true }
 

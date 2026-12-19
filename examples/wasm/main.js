@@ -525,6 +525,7 @@ fileInput.addEventListener("change", () => {
     renderer.load_skin(bytes);
     renderer.set_perspective_view();
     cameraViewSelect.value = "perspective";
+    customOrbit = null;
     camera.yaw = 180;
     camera.pitch = 90;
     camera.scale = 1.0;
@@ -658,7 +659,7 @@ cameraViewSelect.addEventListener("change", () => {
     renderer.set_orthographic_view();
     renderer.set_camera(camera.yaw, camera.pitch, camera.scale);
   } else {
-    renderer.setViewPreset(cameraViewSelect.value);
+    renderer.set_view_preset(cameraViewSelect.value);
     [camera.yaw, camera.pitch] = renderer.camera_angles();
   }
 });

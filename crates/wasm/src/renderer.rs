@@ -384,7 +384,6 @@ impl CanvasRenderer {
     }
 
     /// Switch to a named orthographic camera view, preserving zoom and target.
-    #[wasm_bindgen(js_name = setViewPreset)]
     pub fn set_view_preset(&mut self, preset: &str) -> Result<(), JsValue> {
         let preset = preset
             .parse::<ViewPreset>()

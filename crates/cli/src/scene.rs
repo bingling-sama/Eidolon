@@ -571,7 +571,7 @@ mod tests {
             );
             assert_eq!(
                 parse(&["--view", "bottom"]).unwrap_err().kind(),
-                ErrorKind::ValueValidation
+                ErrorKind::InvalidValue
             );
         }
     }
