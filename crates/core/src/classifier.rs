@@ -142,9 +142,13 @@ pub fn inspect_image(image: &DynamicImage) -> TextureReport {
     }
 }
 
-/// Inspect and classify texture from raw bytes (e.g. PNG).
+/// Inspect and classify texture from raw PNG bytes.
+///
+/// Only PNG input is accepted and decoding runs under the shared per-dimension
+/// ceiling before any pixel buffer is allocated, so untrusted bytes cannot
+/// trigger unbounded decoding.
 pub fn inspect_texture(bytes: &[u8]) -> Result<TextureReport, EidolonError> {
-    let img = image::load_from_memory(bytes)?;
+    let img = crate::assets::decode_texture_bounded(bytes)?;
     Ok(inspect_image(&img))
 }
 
@@ -278,5 +282,16 @@ mod tests {
         let img = DynamicImage::ImageRgba8(ImageBuffer::new(100, 50));
         let rep = inspect_image(&img);
         assert_eq!(rep.kind, TextureKind::Unknown);
+    }
+
+    #[test]
+    fn inspect_texture_rejects_unbounded_input() {
+        use crate::test_support::{encode_png, wrap_ico};
+
+        let ico = wrap_ico(&encode_png(&DynamicImage::new_rgba8(64, 64)));
+        assert!(inspect_texture(&ico).is_err());
+
+        let amp = encode_png(&DynamicImage::new_luma8(8, 8192));
+        assert!(inspect_texture(&amp).is_err());
     }
 }

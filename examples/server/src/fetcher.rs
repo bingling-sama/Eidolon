@@ -46,21 +46,22 @@ impl Default for ProfileApis {
 
 #[derive(Clone)]
 pub struct TextureFetcher {
-    /// Queries the fixed identity-provider APIs.
-    api_client: reqwest::Client,
-    profile_apis: ProfileApis,
     /// Downloads textures from untrusted URLs. Built from `access.networks`, so `access` must not
     /// change after construction.
     texture_client: reqwest::Client,
     access: TextureAccess,
+    /// Queries the fixed identity-provider APIs. Redirects are never
+    /// followed, so a compromised provider cannot steer the server toward
+    /// arbitrary addresses via a 3xx response.
+    api_client: reqwest::Client,
+    profile_apis: ProfileApis,
     cache: Cache<String, Vec<u8>>,
 }
 
 impl TextureFetcher {
     pub fn new(max_cache_entries: u64, ttl_secs: u64, access: TextureAccess) -> Self {
-        let api_client = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .user_agent(USER_AGENT)
+        let api_client = base_client_builder()
+            .redirect(redirect::Policy::none())
             .build()
             .expect("Failed to initialize HTTP client");
 
@@ -70,10 +71,10 @@ impl TextureFetcher {
             .build();
 
         Self {
-            api_client,
-            profile_apis: ProfileApis::default(),
             texture_client: build_texture_client(&access.networks),
             access,
+            api_client,
+            profile_apis: ProfileApis::default(),
             cache,
         }
     }
@@ -210,11 +211,7 @@ impl TextureFetcher {
         }
 
         if !resp.status().is_success() {
-            return Err(AppError::FetchError(format!(
-                "Mojang profile API returned error HTTP {}: {}",
-                resp.status(),
-                resp.status().canonical_reason().unwrap_or("")
-            )));
+            return Err(profile_response_error("Mojang profile API", resp.status()));
         }
 
         let bytes = resp
@@ -263,11 +260,10 @@ impl TextureFetcher {
         }
 
         if !session_resp.status().is_success() {
-            return Err(AppError::FetchError(format!(
-                "Mojang session API returned error HTTP {}: {}",
+            return Err(profile_response_error(
+                "Mojang session API",
                 session_resp.status(),
-                session_resp.status().canonical_reason().unwrap_or("")
-            )));
+            ));
         }
 
         let session_bytes = session_resp
@@ -322,11 +318,10 @@ impl TextureFetcher {
         }
 
         if !resp.status().is_success() {
-            return Err(AppError::FetchError(format!(
-                "LittleSkin profile API returned error HTTP {}: {}",
+            return Err(profile_response_error(
+                "LittleSkin profile API",
                 resp.status(),
-                resp.status().canonical_reason().unwrap_or("")
-            )));
+            ));
         }
 
         let bytes = resp
@@ -379,11 +374,10 @@ impl TextureFetcher {
         }
 
         if !session_resp.status().is_success() {
-            return Err(AppError::FetchError(format!(
-                "LittleSkin session API returned error HTTP {}: {}",
+            return Err(profile_response_error(
+                "LittleSkin session API",
                 session_resp.status(),
-                session_resp.status().canonical_reason().unwrap_or("")
-            )));
+            ));
         }
 
         let session_bytes = session_resp.bytes().await.map_err(|e| {
@@ -400,13 +394,17 @@ impl TextureFetcher {
     }
 }
 
+fn base_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .user_agent(USER_AGENT)
+}
+
 /// Client for untrusted texture URLs. `networks` checks host names as they are resolved and the
 /// target of each redirect; the caller must check the initial URL.
 fn build_texture_client(networks: &NetworkPolicy) -> reqwest::Client {
     let redirect_policy = networks.clone();
-    reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .user_agent(USER_AGENT)
+    base_client_builder()
         // A proxy would resolve host names itself, out of reach of the policy.
         .no_proxy()
         .dns_resolver(Arc::new(networks.clone()))
@@ -477,6 +475,21 @@ fn profile_texture_url(url: &str) -> Result<String, AppError> {
     parse_http_url(url).map(String::from).ok_or_else(|| {
         AppError::BadRequest("Player profile contains an invalid texture URL".to_string())
     })
+}
+
+/// Build the error for a failed identity-provider response, spelling out when
+/// the failure is a redirect the server refuses to follow.
+fn profile_response_error(api: &str, status: reqwest::StatusCode) -> AppError {
+    if status.is_redirection() {
+        AppError::FetchError(format!(
+            "{api} returned a redirect (HTTP {status}); refusing to follow it"
+        ))
+    } else {
+        AppError::FetchError(format!(
+            "{api} returned error HTTP {status}: {}",
+            status.canonical_reason().unwrap_or("")
+        ))
+    }
 }
 
 fn extract_textures_from_profile(
@@ -578,6 +591,39 @@ fn url_encode(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// Serves a single request with `response` and returns the bound address.
+    async fn one_shot_server(response: Vec<u8>) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let _ = sock.write_all(&response).await;
+        });
+        addr
+    }
+
+    fn redirect_response(location: std::net::SocketAddr) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{location}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .into_bytes()
+    }
+
+    fn assert_fetch_error_mentions(err: &AppError, needle: &str) {
+        match err {
+            AppError::FetchError(msg) => {
+                assert!(msg.contains(needle), "unexpected error message: {msg}")
+            }
+            other => panic!("expected AppError::FetchError, got {other:?}"),
+        }
+    }
 
     #[test]
     fn test_url_encode() {
@@ -637,11 +683,89 @@ mod tests {
         assert!(is_slim2);
     }
 
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[tokio::test]
+    async fn test_api_client_rejects_redirect() {
+        // Redirect target that must never be contacted; counted if it is.
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target.local_addr().unwrap();
+        let hits = target_hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = target.accept().await {
+                hits.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
 
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+        let origin_addr = one_shot_server(redirect_response(target_addr)).await;
+        let origin_url = format!("http://{origin_addr}/");
+
+        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default());
+        let resp = fetcher.api_client.get(&origin_url).send().await.unwrap();
+
+        // The 3xx response itself is returned instead of being followed.
+        assert_eq!(resp.status(), reqwest::StatusCode::FOUND);
+        assert_eq!(resp.url().as_str(), origin_url);
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "redirect target was contacted"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_mojang_profile_rejects_cross_domain_redirect() {
+        // Bound then dropped: if the client followed the redirect, the
+        // connection would be refused and the error would not mention it.
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target.local_addr().unwrap();
+        drop(target);
+
+        let origin_addr = one_shot_server(redirect_response(target_addr)).await;
+        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default())
+            .with_profile_api_base(&format!("http://{origin_addr}"));
+
+        let err = fetcher.resolve_mojang_player("Steve").await.unwrap_err();
+        assert_fetch_error_mentions(&err, "redirect");
+    }
+
+    #[tokio::test]
+    async fn test_mojang_profile_rejects_same_host_redirect() {
+        // First connection gets a same-host redirect; a second connection
+        // (only reachable by following it) would resolve successfully.
+        let connections = Arc::new(AtomicUsize::new(0));
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin_addr = origin.local_addr().unwrap();
+        let count = connections.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = origin.accept().await {
+                let n = count.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                if n == 0 {
+                    let _ = sock.write_all(&redirect_response(origin_addr)).await;
+                } else {
+                    let _ = sock
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 41\r\nConnection: close\r\n\r\n{\"id\":\"00000000000000000000000000000001\"}",
+                        )
+                        .await;
+                }
+            }
+        });
+
+        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default())
+            .with_profile_api_base(&format!("http://{origin_addr}"));
+
+        let err = fetcher.resolve_mojang_player("Steve").await.unwrap_err();
+        assert_fetch_error_mentions(&err, "redirect");
+        // The redirect was refused, not followed: the 200 was never fetched.
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+    }
 
     /// HTTP fixture on 127.0.0.1 that answers every connection with `head`, followed by
     /// `body_chunks` chunks of 64 KiB. Counts the connections and body bytes it handled.

@@ -139,3 +139,56 @@ Topics: [.trellis/research/check-texture-rules.md](../../research/check-texture-
 ### Next Steps
 
 - 按实现清单落 crates/core check 模块与 crates/cli 三处接线，验收 cargo test -p eidolon-core -p eidolon-cli
+
+
+## Session 5: issue #59 纹理解码分配上限：PNG 白名单 + 解码前尺寸预检 + 解码器 limits
+<!-- trellis-session: v=2 fp=e029182b84f22739 -->
+
+**Date**: 2026-12-19
+**Task**: issue #59 纹理解码分配上限：PNG 白名单 + 解码前尺寸预检 + 解码器 limits
+**Branch**: `main`
+
+### Summary
+
+实现并验证 issue #59 安全修复：assets.rs 增加 PNG-only 白名单（ICO 魔数显式拒绝）、decode_png_limited（零分配 IHDR 预检 + 1024/16MiB 解码上限）、validate_skin_dimensions 与披风 16x 上限、from_image 兜底校验；server 两处 is_slim 切换受限解码；core 单测矩阵 + /render 与 /scene/render 放大攻击集成测试；fmt/clippy/workspace 测试全绿，wasm32 check 通过。
+Topics: [.trellis/research/texture-decode-limits.md](../../research/texture-decode-limits.md)
+
+### Main Changes
+
+- crates/core/src/assets.rs: PNG/ICO 魔数、MAX_HD_SCALE=16、validate_skin_dimensions、decode_png_limited、decode_skin_image；RawSkin/RawCapeAtlas 接受限解码，from_image 兜底校验
+- examples/server/src/model.rs: is_slim 两处切换 eidolon_core::assets::decode_skin_image
+- 测试：core 单测 13 项、server model 8 项、main.rs 放大攻击集成测试；cargo test --workspace --tests 全绿
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 6: issue #59 修复收尾：from_file 全管线受限解码 + 集成测试钉死 422
+<!-- trellis-session: v=2 fp=b44cd33b49acec1a -->
+
+**Date**: 2026-12-19
+**Task**: issue #59 修复收尾：from_file 全管线受限解码 + 集成测试钉死 422
+**Branch**: `main`
+
+### Summary
+
+按代码评审意见收紧：RawSkin/RawCapeAtlas 的 from_file 改为读字节后走 decode_png_limited 全管线（关闭 512 MiB 默认上限缺口）；decode_png_limited 魔数检查改 starts_with 并先于长度检查（裸 4 字节 ICO 前缀也命中专属错误）；皮肤 scale 报错文案去掉错误的 1024x1024 括注；集成测试断言从 4xx 收紧为 422。新增 from_file 解码上限单测与短 ICO 前缀用例。fmt/clippy/workspace 全量测试/wasm32 check 全绿。
+Topics: [.trellis/research/texture-decode-limits.md](../../research/texture-decode-limits.md)
+
+### Main Changes
+
+- crates/core/src/assets.rs: from_file 走受限管线；starts_with 魔数检查；文案修正；from_file_applies_decode_limits 新测试
+- examples/server/src/main.rs: 集成测试断言钉死 422
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**

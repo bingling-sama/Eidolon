@@ -282,6 +282,19 @@ println!("是否支持自动升级为双层: {}", report.can_auto_upgrade);
 
 支持类型包括 `SkinDoubleLayer`、`SkinSingleLayer`、`Cape`、`Elytra`、`CapeAndElytra` 及 `Unknown`。
 
+`inspect_texture` 仅接受 PNG（按魔数判断，与扩展名无关），并强制单边 1024px 的解码尺寸上限；其他容器与超限输入会在分配任何像素缓冲之前返回 `EidolonError::Texture`。
+
+## 纹理加载契约
+
+所有纹理解码入口（`RawSkin::from_memory` / `from_file` / `from_image`、`RawCapeAtlas::from_memory` / `from_file`、`decode_skin_image`、`inspect_texture`、`check_bytes`）**仅接受 PNG**（按魔数判断）。ICO 容器以专属错误拒绝；所有尺寸检查都发生在分配任何像素缓冲之前：
+
+- 皮肤必须是 64×64 或 64×32（或整数倍高清），最高 16× 高清（≤1024×1024）；非方形、非 2:1、非 64 倍数的形状会被拒绝。
+- 披风/鞘翅图集必须是 64×32 或整数倍高清，最高 16× 高清（≤1024×512）。
+- 解码在单边 ≤1024px 的尺寸上限与 16 MiB 的分配预算下进行。
+- `decode_skin_image(&[u8])` 按皮肤尺寸契约解码皮肤字节。`inspect_texture` 与 `check_bytes` 应用同样的仅 PNG 门槛与尺寸上限，但不施加形状契约（`check_bytes` 中可解码的非 PNG 仍产出 `texture.format` finding 而非报错）。
+
+解码失败返回 `EidolonError::Texture`。
+
 ## 纹理规范校验
 
 按 Minecraft 素材规范规则集（`.trellis/research/check-texture-rules.md`）校验纹理。判据只使用 UV 布局与 alpha，不读取 RGB 内容，也不改写图片或做 `single2double` 转换：
@@ -307,7 +320,7 @@ assert!(report.is_clean(false));
 
 - `CheckKind::{Classic, Slim, Cape}` —— 待校验纹理类型（`Cape` 覆盖披风/鞘翅图集）
 - `CheckOptions { min_level, ignore }` —— `min_level` 只过滤返回的 `findings`（`summary` 始终完整）；`ignore` 按规则 ID 完全移除规则（扫描、判定与退出码均不参与）；提供 `with_min_level` / `with_ignore` 构造助手
-- `check_bytes(&[u8], kind, &opts) -> Result<Report, EidolonError>` —— 校验原始字节，按文件头（非扩展名）执行仅 PNG 门槛；可解码的非 PNG 产出 `texture.format` error finding，无法解码返回 `Err`
+- `check_bytes(&[u8], kind, &opts) -> Result<Report, EidolonError>` —— 校验原始字节，按文件头（非扩展名）执行仅 PNG 门槛；可解码的非 PNG 产出 `texture.format` error finding；无法解码的字节、ICO 容器及超过单边 1024px 解码上限的纹理返回 `Err`
 - `check_image(&DynamicImage, kind, &opts) -> Report` —— 校验已解码数据（无格式门槛）
 - `Report { kind, width, height, scale, findings, summary }`，含 `is_clean(strict)` 与 `has_errors()`（error-only 入口，为渲染路径前置校验预留）
 - `Finding { id, severity, region, count, first_pixel, message }` —— `first_pixel` 为 `Some(PixelRef { x, y, alpha })`（首个命中像素），无命中像素时为 `None`（前置门槛、空陈述）

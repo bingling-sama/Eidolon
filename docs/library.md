@@ -286,6 +286,29 @@ println!("Can auto-upgrade: {}", report.can_auto_upgrade);
 
 Supported kinds include `SkinDoubleLayer`, `SkinSingleLayer`, `Cape`, `Elytra`, `CapeAndElytra`, and `Unknown`.
 
+`inspect_texture` accepts PNG only (by magic bytes, not extension) and enforces the
+1024px per-dimension decode ceiling; other containers and oversized inputs return
+`EidolonError::Texture` before any pixel buffer is allocated.
+
+## Texture Loading Contract
+
+All texture decode entry points (`RawSkin::from_memory` / `from_file` / `from_image`,
+`RawCapeAtlas::from_memory` / `from_file`, `decode_skin_image`, `inspect_texture`,
+`check_bytes`) accept **PNG only**, decided by magic bytes. ICO containers are rejected
+with a dedicated error, and every dimension check runs before any pixel buffer is
+allocated:
+
+- Skins must be 64x64 or 64x32 (or an integer HD multiple), up to 16x HD (1024x1024).
+  Non-square / non-2:1 / non-64-multiple shapes are rejected.
+- Cape / elytra atlases must be 64x32 or an integer HD multiple, up to 16x HD (1024x512).
+- Decoding runs under a per-dimension ceiling of 1024px and a 16 MiB allocation budget.
+- `decode_skin_image(&[u8])` decodes skin bytes under the skin dimension contract.
+  `inspect_texture` and `check_bytes` apply the same PNG-only gate and ceilings without
+  the shape contract (in `check_bytes`, a decodable non-PNG still yields a
+  `texture.format` finding instead of an error).
+
+Decode failures return `EidolonError::Texture`.
+
 ## Texture Specification Check
 
 Validate a texture against the Minecraft asset-specification rule set (`.trellis/research/check-texture-rules.md`). Judgments use only UV layout and alpha — RGB content is never read, and the image is never rewritten or converted:
@@ -312,7 +335,7 @@ Key API:
 
 - `CheckKind::{Classic, Slim, Cape}` — the texture kind to validate (`Cape` covers cape/elytra atlases).
 - `CheckOptions { min_level, ignore }` — `min_level` filters the returned `findings` (the `summary` always counts everything); `ignore` removes rule IDs (e.g. `"texture.hd_scale"`) from scanning, judgment, and exit codes entirely. `with_min_level` / `with_ignore` builder helpers are provided.
-- `check_bytes(&[u8], kind, &opts) -> Result<Report, EidolonError>` — validates raw bytes and enforces the PNG-only gate by file header (not extension). A decodable non-PNG yields a `texture.format` error finding; undecodable bytes return `Err`.
+- `check_bytes(&[u8], kind, &opts) -> Result<Report, EidolonError>` — validates raw bytes and enforces the PNG-only gate by file header (not extension). A decodable non-PNG yields a `texture.format` error finding; undecodable bytes, ICO containers, and textures exceeding the 1024px per-dimension decode ceiling return `Err`.
 - `check_image(&DynamicImage, kind, &opts) -> Report` — validates already-decoded data (no format gate).
 - `Report { kind, width, height, scale, findings, summary }` with `Report::is_clean(strict)` and `Report::has_errors()` (the error-only gate reserved for render/preview pre-validation).
 - `Finding { id, severity, region, count, first_pixel, message }` — `first_pixel` is `Some(PixelRef { x, y, alpha })` for the first matching pixel in scan order, `None` when the finding has no matching pixel (front gates, empty statements).

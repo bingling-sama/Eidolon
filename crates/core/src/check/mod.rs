@@ -209,15 +209,61 @@ pub fn check_image(image: &DynamicImage, kind: CheckKind, opts: &CheckOptions) -
 ///
 /// Returns [`EidolonError`] when the bytes cannot be decoded at all (CLI exit
 /// code 2); a decodable non-PNG yields a `texture.format` error finding
-/// instead (exit code 1).
+/// instead (exit code 1). Decoding runs under the same per-dimension ceiling
+/// and allocation budget as the render paths, and ICO containers are rejected
+/// outright (the `image` ICO decoder ignores external allocation limits).
 pub fn check_bytes(
     bytes: &[u8],
     kind: CheckKind,
     opts: &CheckOptions,
 ) -> Result<Report, EidolonError> {
     let is_png = matches!(image::guess_format(bytes), Ok(image::ImageFormat::Png));
-    let image = image::load_from_memory(bytes)?;
+    let image = decode_bounded(bytes, is_png)?;
     Ok(rules::scan(&image, kind, Some(is_png), opts))
+}
+
+/// Decode `bytes` under the shared decode ceiling without a shape contract, so
+/// invalid-but-bounded textures still reach the rule engine as findings.
+fn decode_bounded(bytes: &[u8], is_png: bool) -> Result<DynamicImage, EidolonError> {
+    if bytes.starts_with(&crate::assets::ICO_SIGNATURE) {
+        return Err(EidolonError::texture(
+            "ICO containers are not accepted: textures must be standalone images",
+        ));
+    }
+
+    let make_reader = || -> Result<image::ImageReader<std::io::Cursor<&[u8]>>, EidolonError> {
+        if is_png {
+            Ok(image::ImageReader::with_format(
+                std::io::Cursor::new(bytes),
+                image::ImageFormat::Png,
+            ))
+        } else {
+            image::ImageReader::new(std::io::Cursor::new(bytes))
+                .with_guessed_format()
+                .map_err(|e| EidolonError::texture(format!("failed to detect image format: {e}")))
+        }
+    };
+
+    let (width, height) = make_reader()?
+        .into_dimensions()
+        .map_err(|e| EidolonError::texture(format!("failed to read texture dimensions: {e}")))?;
+    let max = crate::assets::MAX_TEXTURE_DIMENSION;
+    if width > max || height > max {
+        return Err(EidolonError::texture(format!(
+            "texture dimensions {width}x{height} exceed the maximum supported dimension of {max}px"
+        )));
+    }
+
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(max);
+    limits.max_image_height = Some(max);
+    limits.max_alloc = Some(crate::assets::MAX_DECODE_ALLOC);
+
+    let mut reader = make_reader()?;
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|e| EidolonError::texture(format!("failed to decode texture: {e}")))
 }
 
 #[cfg(test)]
@@ -296,6 +342,34 @@ mod tests {
             &CheckOptions::default()
         )
         .is_err());
+    }
+
+    #[test]
+    fn ico_containers_and_oversized_bytes_return_error() {
+        let opts = CheckOptions::default();
+
+        let ico = crate::test_support::wrap_ico(&crate::test_support::encode_png(
+            &image::DynamicImage::new_rgba8(64, 64),
+        ));
+        assert!(check_bytes(&ico, CheckKind::Classic, &opts).is_err());
+
+        let oversized = crate::test_support::encode_png(&image::DynamicImage::new_luma8(8, 8192));
+        assert!(check_bytes(&oversized, CheckKind::Classic, &opts).is_err());
+    }
+
+    #[test]
+    fn non_png_bounded_decode_still_produces_format_error() {
+        // A bounded non-PNG still decodes and yields the format finding.
+        let img = image::DynamicImage::new_rgb8(64, 64);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Jpeg).unwrap();
+        let report = check_bytes(
+            &buf.into_inner(),
+            CheckKind::Classic,
+            &CheckOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(finding(&report, "texture.format").severity, Severity::Error);
     }
 
     #[test]
