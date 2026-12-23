@@ -228,7 +228,7 @@ impl SceneCharacterQuery {
         if let Some(ref st) = self.skin_type {
             return st.eq_ignore_ascii_case("slim");
         }
-        if let Ok(img) = image::load_from_memory(skin_bytes) {
+        if let Ok(img) = eidolon_core::assets::decode_skin_image(skin_bytes) {
             is_slim_skin(&img)
         } else {
             false
@@ -440,7 +440,7 @@ impl RenderQuery {
             return s;
         }
         // Auto-detect from skin pixels if not specified
-        if let Ok(img) = image::load_from_memory(skin_bytes) {
+        if let Ok(img) = eidolon_core::assets::decode_skin_image(skin_bytes) {
             is_slim_skin(&img)
         } else {
             false
@@ -593,6 +593,7 @@ impl RenderQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::encode_png;
 
     #[test]
     fn test_skinrendermc_dimensions_scaling() {
@@ -689,5 +690,37 @@ mod tests {
         assert!(!visibility.head.outer);
         assert!(!visibility.right_arm.inner);
         assert!(!visibility.body.inner);
+    }
+
+    #[test]
+    fn test_is_slim_rejects_malicious_bytes_without_panic() {
+        let ico = crate::test_fixtures::wrap_ico(&encode_png(&DynamicImage::new_rgba8(64, 64)));
+        let amplification = encode_png(&DynamicImage::new_luma8(8, 8192));
+
+        for bytes in [&ico, &amplification] {
+            assert!(!RenderQuery::default().is_slim(bytes));
+            assert!(!SceneCharacterQuery::default().is_slim(bytes));
+        }
+    }
+
+    #[test]
+    fn test_is_slim_auto_detection_still_works() {
+        // Opaque skin: the classic-arm column [54..56]x[20..32] is not transparent.
+        let classic = encode_png(&DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            64,
+            64,
+            image::Rgba([255, 0, 0, 255]),
+        )));
+        assert!(!RenderQuery::default().is_slim(&classic));
+
+        // Slim skin: the same column is fully transparent while the rest is opaque.
+        let mut slim_img = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]));
+        for y in 20..32 {
+            for x in 54..56 {
+                slim_img.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+            }
+        }
+        let slim = encode_png(&DynamicImage::ImageRgba8(slim_img));
+        assert!(RenderQuery::default().is_slim(&slim));
     }
 }

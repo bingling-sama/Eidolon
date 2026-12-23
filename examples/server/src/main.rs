@@ -2,6 +2,8 @@ mod error;
 mod fetcher;
 mod handlers;
 mod model;
+#[cfg(test)]
+mod test_fixtures;
 mod worker;
 
 use std::sync::Arc;
@@ -150,6 +152,7 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::{encode_png, wrap_ico};
 
     #[tokio::test]
     async fn test_http_api_endpoints() {
@@ -306,5 +309,147 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+
+    /// 8x8192 grayscale PNG: tiny on disk, huge as decoded RGBA.
+    fn amplification_png_fixture() -> Vec<u8> {
+        encode_png(&image::DynamicImage::new_luma8(8, 8192))
+    }
+
+    async fn fixture_bytes(bytes: Vec<u8>) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        (
+            [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+            bytes,
+        )
+            .into_response()
+    }
+
+    async fn fixture_ico_handler() -> axum::response::Response {
+        fixture_bytes(wrap_ico(&encode_png(&image::DynamicImage::new_rgba8(
+            64, 64,
+        ))))
+        .await
+    }
+
+    async fn fixture_amp_handler() -> axum::response::Response {
+        fixture_bytes(amplification_png_fixture()).await
+    }
+
+    async fn fixture_valid_skin_handler() -> axum::response::Response {
+        fixture_bytes(encode_png(&image::DynamicImage::new_rgba8(64, 64))).await
+    }
+
+    #[tokio::test]
+    async fn test_render_rejects_texture_amplification_attacks() {
+        // Skip when a headless renderer cannot be initialized (no llvmpipe /
+        // OSMesa), matching the sibling worker tests: otherwise the worker
+        // thread exits and every request would return 503 instead of 422.
+        if eidolon_core::renderer::Renderer::new().is_err() {
+            return;
+        }
+
+        // Local fixture server serving malicious skin bytes.
+        let fixture_app = Router::new()
+            .route("/skin-ico", get(fixture_ico_handler))
+            .route("/skin-amp", get(fixture_amp_handler))
+            .route("/skin-ok", get(fixture_valid_skin_handler));
+        let fixture_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind fixture listener");
+        let fixture_addr = fixture_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(fixture_listener, fixture_app).await;
+        });
+
+        // Real server with a single render worker.
+        let fetcher = TextureFetcher::new(100, 60);
+        let worker_pool = RenderWorkerPool::new(1, 10);
+        let state = Arc::new(AppState {
+            fetcher,
+            worker_pool,
+            start_time: Instant::now(),
+        });
+        let app = create_app(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind server listener");
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+        let ok_url = format!("http://{fixture_addr}/skin-ok");
+
+        for path in ["skin-ico", "skin-amp"] {
+            let skin_url = format!("http://{fixture_addr}/{path}");
+
+            let res = client
+                .post(format!("http://{addr}/render"))
+                .header("Content-Type", "application/json")
+                .body(format!(r#"{{"skinUrl":"{skin_url}"}}"#))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+                "POST /render with {path} should fail decode with 422, got {}",
+                res.status()
+            );
+
+            let res = client
+                .post(format!("http://{addr}/scene/render"))
+                .header("Content-Type", "application/json")
+                .body(format!(r#"{{"characters":[{{"skinUrl":"{skin_url}"}}]}}"#))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+                "POST /scene/render with {path} should fail decode with 422, got {}",
+                res.status()
+            );
+        }
+
+        // Cape / elytra network paths run the same bounded decode: a valid
+        // skin combined with a malicious cape or elytra must still fail 422.
+        for (param, path) in [("capeUrl", "skin-ico"), ("elytraUrl", "skin-amp")] {
+            let accessory_url = format!("http://{fixture_addr}/{path}");
+
+            let res = client
+                .post(format!("http://{addr}/render"))
+                .header("Content-Type", "application/json")
+                .body(format!(
+                    r#"{{"skinUrl":"{ok_url}","{param}":"{accessory_url}"}}"#
+                ))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+                "POST /render with {param}={path} should fail decode with 422, got {}",
+                res.status()
+            );
+
+            let res = client
+                .post(format!("http://{addr}/scene/render"))
+                .header("Content-Type", "application/json")
+                .body(format!(
+                    r#"{{"characters":[{{"skinUrl":"{ok_url}","{param}":"{accessory_url}"}}]}}"#
+                ))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+                "POST /scene/render with {param}={path} should fail decode with 422, got {}",
+                res.status()
+            );
+        }
     }
 }
