@@ -420,7 +420,7 @@ pub enum Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
     use eidolon_core::output::OutputIntent;
 
     // ── view presets ──
@@ -430,6 +430,26 @@ mod tests {
         for &view in ViewPresetCli::value_variants() {
             let name = view.to_possible_value().unwrap().get_name().to_string();
             assert_eq!(name.parse(), Ok(ViewPreset::from(view)), "{name}");
+        }
+    }
+
+    #[test]
+    fn view_help_lists_every_preset() {
+        let mut command = Args::command();
+        for name in ["render", "preview"] {
+            let subcommand = command.find_subcommand_mut(name).unwrap();
+            let help = subcommand.render_long_help().to_string();
+            let (_, view_help) = help.split_once("--view <VIEW>").unwrap();
+            let lines: Vec<_> = view_help.lines().map(str::trim).skip(1).take(3).collect();
+            assert_eq!(
+                lines,
+                [
+                    "Named orthographic camera view: front, back, left, right, top, isometric",
+                    "",
+                    "[possible values: front, back, left, right, top, isometric]",
+                ],
+                "{name}"
+            );
         }
     }
 
