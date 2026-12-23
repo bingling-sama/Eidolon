@@ -41,17 +41,17 @@ const LEFT_ARM_BACK_RANGE: (u32, u32, u32, u32) = (44, 52, 48, 64);
 
 // PNG magic bytes: the only accepted texture container. Any other container (ICO, CUR, JPEG,
 // WebP, ...) is rejected before decoding.
-const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 // ICO ICONDIR magic (little-endian). The `image` ICO decoder does not honor external
 // allocation limits for embedded PNGs, so ICO containers are rejected outright.
-const ICO_SIGNATURE: [u8; 4] = [0x00, 0x00, 0x01, 0x00];
+pub(crate) const ICO_SIGNATURE: [u8; 4] = [0x00, 0x00, 0x01, 0x00];
 // Maximum integer HD multiplier over the 64x64 (skin) / 64x32 (cape) base atlas.
-const MAX_HD_SCALE: u32 = 16;
+pub(crate) const MAX_HD_SCALE: u32 = 16;
 // Strict per-dimension ceiling for texture decoding (64 * MAX_HD_SCALE).
-const MAX_TEXTURE_DIMENSION: u32 = 64 * MAX_HD_SCALE;
+pub(crate) const MAX_TEXTURE_DIMENSION: u32 = 64 * MAX_HD_SCALE;
 // Decode-time allocation budget. 1024x1024 RGBA is 4 MiB; this headroom covers
 // intermediate decoder buffers without allowing amplification.
-const MAX_DECODE_ALLOC: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_DECODE_ALLOC: u64 = 16 * 1024 * 1024;
 
 fn scale_rect(rect: (u32, u32, u32, u32), hd_ratio: f32) -> (u32, u32, u32, u32) {
     (
@@ -180,6 +180,26 @@ fn decode_png_limited(
 /// Decode skin bytes under the skin dimension contract (PNG-only, bounded HD scale).
 pub fn decode_skin_image(bytes: &[u8]) -> Result<DynamicImage, EidolonError> {
     decode_png_limited(bytes, validate_skin_dimensions)
+}
+
+/// Validate that both texture dimensions fit under the decode ceiling.
+///
+/// Unlike [`validate_skin_dimensions`] this imposes no shape contract: diagnostic
+/// entry points (`inspect_texture`, `check_bytes`) still need to classify or
+/// report arbitrary images that fit within the ceiling.
+fn validate_bounded_dimensions(width: u32, height: u32) -> Result<(), EidolonError> {
+    if width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION {
+        return Err(EidolonError::texture(format!(
+            "texture dimensions {width}x{height} exceed the maximum supported dimension of {MAX_TEXTURE_DIMENSION}px"
+        )));
+    }
+    Ok(())
+}
+
+/// Decode PNG bytes under the per-dimension ceiling only (no skin/cape shape
+/// contract), for inspection and classification entry points.
+pub(crate) fn decode_texture_bounded(bytes: &[u8]) -> Result<DynamicImage, EidolonError> {
+    decode_png_limited(bytes, validate_bounded_dimensions)
 }
 
 /// CPU-side validated skin image data ready for GPU upload.
@@ -379,30 +399,7 @@ pub(crate) fn validate_cape_atlas_dimensions(width: u32, height: u32) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn encode_png(img: &DynamicImage) -> Vec<u8> {
-        let mut buf = Vec::new();
-        img.write_to(&mut Cursor::new(&mut buf), ImageFormat::Png)
-            .expect("failed to encode PNG fixture");
-        buf
-    }
-
-    /// Wrap PNG bytes in a minimal ICO container: ICONDIR (6 bytes) +
-    /// ICONDIRENTRY (16 bytes) + the embedded PNG at offset 22.
-    fn wrap_ico(png: &[u8]) -> Vec<u8> {
-        let mut ico = Vec::with_capacity(6 + 16 + png.len());
-        ico.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]); // reserved, type=icon, count=1
-        ico.push(64); // width
-        ico.push(64); // height
-        ico.push(0); // color count
-        ico.push(0); // reserved
-        ico.extend_from_slice(&1u16.to_le_bytes()); // planes
-        ico.extend_from_slice(&32u16.to_le_bytes()); // bit count
-        ico.extend_from_slice(&(png.len() as u32).to_le_bytes()); // bytes in resource
-        ico.extend_from_slice(&22u32.to_le_bytes()); // image offset
-        ico.extend_from_slice(png);
-        ico
-    }
+    use crate::test_support::{encode_png, wrap_ico};
 
     #[test]
     fn validate_skin_dimensions_matrix() {
@@ -500,6 +497,34 @@ mod tests {
         // A bare 4-byte ICO signature still gets the ICO-specific rejection.
         let err = RawSkin::from_memory(&ICO_SIGNATURE).unwrap_err();
         assert!(err.to_string().contains("ICO"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn decode_texture_bounded_rejects_ico_and_amplification() {
+        let ico = wrap_ico(&encode_png(&DynamicImage::new_rgba8(64, 64)));
+        let err = decode_texture_bounded(&ico).unwrap_err();
+        assert!(err.to_string().contains("ICO"), "unexpected error: {err}");
+
+        let amp = encode_png(&DynamicImage::new_luma8(8, 8192));
+        assert!(decode_texture_bounded(&amp).is_err());
+
+        let non_png = {
+            let mut buf = Vec::new();
+            DynamicImage::new_rgb8(64, 64)
+                .write_to(&mut Cursor::new(&mut buf), ImageFormat::Jpeg)
+                .unwrap();
+            buf
+        };
+        assert!(decode_texture_bounded(&non_png).is_err());
+    }
+
+    #[test]
+    fn decode_texture_bounded_accepts_arbitrary_shapes_within_ceiling() {
+        // No shape contract: arbitrary-but-bounded PNGs still decode.
+        let small = encode_png(&DynamicImage::new_rgba8(32, 32));
+        assert!(decode_texture_bounded(&small).is_ok());
+        let at_ceiling = encode_png(&DynamicImage::new_rgba8(1024, 1024));
+        assert!(decode_texture_bounded(&at_ceiling).is_ok());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

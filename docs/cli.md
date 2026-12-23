@@ -227,6 +227,9 @@ eidolon identify [OPTIONS] <TEXTURE>
 | `<TEXTURE>` | Path to the texture PNG image        | _(required)_            |
 | `--json`    | Output the inspection report as JSON | _(human-readable text)_ |
 
+Only PNG input is accepted (decided by magic bytes, not extension), and decoding is
+bounded to 1024px per side; other containers and oversized inputs fail with exit code 2.
+
 ### Example
 
 ```bash
@@ -268,7 +271,7 @@ eidolon check <TEXTURE> --kind classic|slim|cape [--json] [--strict]
 | `--ignore <ID>`   | Rule ID skipped entirely (scanning, judgment, and exit code); repeatable                               | _(none)_                |
 | `--level <LEVEL>` | Only show findings at this severity or above; filters the output only, never the judgment or exit code | `info`                  |
 
-**Exit codes:** `0` clean, `1` when errors are found (or warnings with `--strict`), `2` for argument, file-read, or decode failures.
+**Exit codes:** `0` clean, `1` when errors are found (or warnings with `--strict`), `2` for argument, file-read, or decode failures (including undecodable bytes, ICO containers, and textures exceeding 1024px per side).
 
 ### Rules
 

@@ -593,6 +593,7 @@ impl RenderQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::encode_png;
 
     #[test]
     fn test_skinrendermc_dimensions_scaling() {
@@ -691,34 +692,10 @@ mod tests {
         assert!(!visibility.body.inner);
     }
 
-    fn encode_png_fixture(img: &DynamicImage) -> Vec<u8> {
-        let mut buf = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
-            .expect("failed to encode PNG fixture");
-        buf
-    }
-
-    /// Wrap PNG bytes in a minimal ICO container: ICONDIR (6 bytes) +
-    /// ICONDIRENTRY (16 bytes) + the embedded PNG at offset 22.
-    fn wrap_ico_fixture(png: &[u8]) -> Vec<u8> {
-        let mut ico = Vec::with_capacity(6 + 16 + png.len());
-        ico.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]);
-        ico.push(64); // width
-        ico.push(64); // height
-        ico.push(0); // color count
-        ico.push(0); // reserved
-        ico.extend_from_slice(&1u16.to_le_bytes()); // planes
-        ico.extend_from_slice(&32u16.to_le_bytes()); // bit count
-        ico.extend_from_slice(&(png.len() as u32).to_le_bytes()); // bytes in resource
-        ico.extend_from_slice(&22u32.to_le_bytes()); // image offset
-        ico.extend_from_slice(png);
-        ico
-    }
-
     #[test]
     fn test_is_slim_rejects_malicious_bytes_without_panic() {
-        let ico = wrap_ico_fixture(&encode_png_fixture(&DynamicImage::new_rgba8(64, 64)));
-        let amplification = encode_png_fixture(&DynamicImage::new_luma8(8, 8192));
+        let ico = crate::test_fixtures::wrap_ico(&encode_png(&DynamicImage::new_rgba8(64, 64)));
+        let amplification = encode_png(&DynamicImage::new_luma8(8, 8192));
 
         for bytes in [&ico, &amplification] {
             assert!(!RenderQuery::default().is_slim(bytes));
@@ -729,7 +706,7 @@ mod tests {
     #[test]
     fn test_is_slim_auto_detection_still_works() {
         // Opaque skin: the classic-arm column [54..56]x[20..32] is not transparent.
-        let classic = encode_png_fixture(&DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        let classic = encode_png(&DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
             64,
             64,
             image::Rgba([255, 0, 0, 255]),
@@ -743,7 +720,7 @@ mod tests {
                 slim_img.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
             }
         }
-        let slim = encode_png_fixture(&DynamicImage::ImageRgba8(slim_img));
+        let slim = encode_png(&DynamicImage::ImageRgba8(slim_img));
         assert!(RenderQuery::default().is_slim(&slim));
     }
 }
