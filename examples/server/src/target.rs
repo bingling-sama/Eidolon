@@ -1,11 +1,15 @@
 //! Access rules for client-supplied texture targets: which network addresses may be contacted and
 //! which local files may be read.
 
+use std::error::Error;
+use std::fmt;
 use std::fs::File;
 use std::io::Read;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
+
+use reqwest::{dns, Url};
 
 /// An address block in CIDR notation, e.g. `192.168.1.0/24`. A bare address means a single host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,19 +20,16 @@ pub struct CidrBlock {
 
 impl CidrBlock {
     fn contains(&self, ip: IpAddr) -> bool {
-        match (self.network, ip) {
+        let (network, ip, width) = match (self.network, ip) {
             (IpAddr::V4(network), IpAddr::V4(ip)) => {
-                let shift = 32 - u32::from(self.prefix);
-                let mask = u32::MAX.checked_shl(shift).unwrap_or(0);
-                network.to_bits() & mask == ip.to_bits() & mask
+                (u128::from(network.to_bits()), u128::from(ip.to_bits()), 32)
             }
-            (IpAddr::V6(network), IpAddr::V6(ip)) => {
-                let shift = 128 - u32::from(self.prefix);
-                let mask = u128::MAX.checked_shl(shift).unwrap_or(0);
-                network.to_bits() & mask == ip.to_bits() & mask
-            }
-            _ => false,
-        }
+            (IpAddr::V6(network), IpAddr::V6(ip)) => (network.to_bits(), ip.to_bits(), 128),
+            _ => return false,
+        };
+        // Any difference left after dropping the host bits is in the prefix. `/0` drops all bits.
+        let host_bits = width - u32::from(self.prefix);
+        (network ^ ip).checked_shr(host_bits).unwrap_or(0) == 0
     }
 }
 
@@ -56,6 +57,9 @@ impl FromStr for CidrBlock {
 
 /// Decides which addresses the texture client may connect to: public ones, plus the blocks an
 /// operator explicitly allowed.
+///
+/// The HTTP client must use it in two places: as DNS resolver for host names, and through
+/// `check_url` for the initial URL and each redirect.
 #[derive(Clone, Debug, Default)]
 pub struct NetworkPolicy {
     allowed: Vec<CidrBlock>,
@@ -71,7 +75,58 @@ impl NetworkPolicy {
         let ip = ip.to_canonical();
         is_public(ip) || self.allowed.iter().any(|block| block.contains(ip))
     }
+
+    /// Check a URL whose host is a literal address. HTTP clients connect to those without asking
+    /// the DNS resolver; host names pass here and are checked when they are resolved.
+    pub fn check_url(&self, url: &Url) -> Result<(), DisallowedAddress> {
+        // `Url` has already normalized alternative IPv4 spellings such as `127.1` or `0x7f000001`.
+        let host = url.host_str().unwrap_or_default();
+        let literal = host.trim_start_matches('[').trim_end_matches(']');
+        match literal.parse::<IpAddr>() {
+            Ok(ip) if !self.allows(ip) => Err(DisallowedAddress),
+            _ => Ok(()),
+        }
+    }
 }
+
+/// Resolves host names to permitted addresses only. The client connects to exactly the returned
+/// addresses, so a name cannot resolve differently between check and use.
+impl dns::Resolve for NetworkPolicy {
+    fn resolve(&self, name: dns::Name) -> dns::Resolving {
+        let policy = self.clone();
+        Box::pin(async move {
+            let resolved: Vec<SocketAddr> =
+                tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+            let permitted: Vec<SocketAddr> = resolved
+                .iter()
+                .copied()
+                .filter(|address| policy.allows(address.ip()))
+                .collect();
+            if permitted.is_empty() && !resolved.is_empty() {
+                return Err(DisallowedAddress.into());
+            }
+            Ok::<dns::Addrs, Box<dyn Error + Send + Sync>>(Box::new(permitted.into_iter()))
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct DisallowedAddress;
+
+impl DisallowedAddress {
+    /// Whether an HTTP client error was caused by the network policy.
+    pub fn caused(error: &(dyn Error + 'static)) -> bool {
+        error.is::<Self>() || error.source().is_some_and(Self::caused)
+    }
+}
+
+impl fmt::Display for DisallowedAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("destination address is not allowed")
+    }
+}
+
+impl Error for DisallowedAddress {}
 
 fn is_public(ip: IpAddr) -> bool {
     match ip {
@@ -129,6 +184,9 @@ pub enum LocalReadError {
 }
 
 /// The only directory local texture targets may be read from.
+///
+/// The directory itself is trusted: someone who can replace files in it while a request is being
+/// served could swap in a symlink after the path has been checked.
 #[derive(Clone, Debug)]
 pub struct LocalTextureRoot {
     configured: PathBuf,

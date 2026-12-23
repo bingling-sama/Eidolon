@@ -43,3 +43,7 @@ _Avoid_: animation clock, playback timer
 **Animation schedule**:
 The ordered sample times for one offline cycle of an Animation preset at a chosen frame rate and playback rate.
 _Avoid_: encoder timing, frame loop
+
+**Texture target**:
+A client-supplied reference to the image of a Skin or Back equipment atlas: an http(s) URL, a base64 data URI, or a file in the server's texture directory.
+_Avoid_: texture URL, texture path
