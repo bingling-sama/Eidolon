@@ -38,14 +38,24 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 
 ## CLI / 环境变量配置
 
-| 参数标志           | 环境变量                 | 默认值    | 说明                        |
-| ------------------ | ------------------------ | --------- | --------------------------- |
-| `--host`           | `EIDOLON_HOST`           | `0.0.0.0` | 监听地址                    |
-| `-p, --port`       | `EIDOLON_PORT`           | `8080`    | 监听端口                    |
-| `-w, --workers`    | `EIDOLON_WORKERS`        | `2`       | 专有 GPU 渲染 Worker 线程数 |
-| `--queue-capacity` | `EIDOLON_QUEUE_CAPACITY` | `256`     | 待渲染任务队列容量          |
-| `--cache-entries`  | `EIDOLON_CACHE_ENTRIES`  | `2048`    | 内存纹理缓存最大数量        |
-| `--cache-ttl`      | `EIDOLON_CACHE_TTL`      | `3600`    | 纹理缓存存活时间（秒）      |
+| 参数标志             | 环境变量                   | 默认值    | 说明                                    |
+| -------------------- | -------------------------- | --------- | --------------------------------------- |
+| `--host`             | `EIDOLON_HOST`             | `0.0.0.0` | 监听地址                                |
+| `-p, --port`         | `EIDOLON_PORT`             | `8080`    | 监听端口                                |
+| `-w, --workers`      | `EIDOLON_WORKERS`          | `2`       | 专有 GPU 渲染 Worker 线程数             |
+| `--queue-capacity`   | `EIDOLON_QUEUE_CAPACITY`   | `256`     | 待渲染任务队列容量                      |
+| `--cache-entries`    | `EIDOLON_CACHE_ENTRIES`    | `2048`    | 内存纹理缓存最大数量                    |
+| `--cache-ttl`        | `EIDOLON_CACHE_TTL`        | `3600`    | 纹理缓存存活时间（秒）                  |
+| `--texture-dir`      | `EIDOLON_TEXTURE_DIR`      | 未设置    | 允许读取本地纹理的目录                  |
+| `--allowed-networks` | `EIDOLON_ALLOWED_NETWORKS` | 未设置    | 纹理 URL 可指向的非公网 IP 或 CIDR 网段 |
+
+### 纹理目标
+
+所有端点的皮肤、披风与鞘翅参数接受相同的目标，每个上限 10 MB：
+
+- **`http(s)` URL**：只会连接公网地址。回环、私有、链路本地及其他特殊用途地址会以 HTTP 400 拒绝；域名解析到这类地址，或重定向到这类地址时同样拒绝。如需从自己的内网加载纹理，请列出对应地址，例如 `--allowed-networks 192.168.1.0/24,fd00:1234::/32`。纹理下载不使用 `HTTP_PROXY` / `HTTPS_PROXY`，因为代理会绕过这项检查。
+- **Base64 data URI**：`data:image/png;base64,...`。请求体上限为 2 MB，更大的图片请使用 URL。
+- **本地文件**：未设置 `--texture-dir` 时一律拒绝。路径相对于该目录；目录之外的文件（包括经由 `..` 或符号链接）会被拒绝。
 
 ## API 端点
 
@@ -77,8 +87,8 @@ _图：双视角（`both`）渲染输出效果，包含 `#FFFFFF` 不透明纯�
   - `front` / `back`：严格由 `definition` 缩放：`350 * definition` × `670 * definition`（例如默认 `definition=2.0` 时为 700x1340）。
   - `both`：严格由 `definition` 缩放：`700 * definition` × `670 * definition`（例如 1400x1340），水平拼接正面（左）与背面（右）。
 - **查询 / 请求体参数**：
-  - `skinUrl`（string，必填）：玩家皮肤图片 URL 或路径。
-  - `capeUrl`（string，可选）：玩家披风图片 URL 或路径。
+  - `skinUrl`（string，必填）：玩家皮肤图片的纹理目标。
+  - `capeUrl`（string，可选）：玩家披风图片的纹理目标。
   - `nameTag` 或 `nametag`（string，可选）：头顶名牌文本。
   - `definition`（float，可选，默认 `2.0`）：分辨率倍率，取值范围 `0.8..=3.5`。
   - `transparent`（bool，可选，默认 `true`）：为 `false` 时，透明区域将混合到 `#FFFFFF` 纯白底色上。
@@ -150,9 +160,9 @@ curl "http://127.0.0.1:8080/littleskin/image/both?name=BinglingTX" -o bingling.p
 
 | 参数                                     | 类型           | 默认值   | 说明                                                                             |
 | ---------------------------------------- | -------------- | -------- | -------------------------------------------------------------------------------- |
-| `skinUrl`（或 `skin_url`, `skin`）       | string         | **必填** | 皮肤 PNG 图片 URL 或本地文件路径                                                 |
-| `capeUrl`（或 `cape_url`, `cape`）       | string         | `None`   | 披风 PNG 图片 URL 或本地文件路径                                                 |
-| `elytraUrl`（或 `elytra_url`, `elytra`） | string         | `None`   | 鞘翅 PNG 图片 URL 或本地文件路径                                                 |
+| `skinUrl`（或 `skin_url`, `skin`）       | string         | **必填** | 皮肤 PNG 图片的纹理目标                                                          |
+| `capeUrl`（或 `cape_url`, `cape`）       | string         | `None`   | 披风 PNG 图片的纹理目标                                                          |
+| `elytraUrl`（或 `elytra_url`, `elytra`） | string         | `None`   | 鞘翅 PNG 图片的纹理目标                                                          |
 | `slim`                                   | bool / string  | `false`  | Alex 纤细手臂模型（`true`, `false`, `1`, `0`）                                   |
 | `posture`                                | string         | `idle`   | 姿态：`idle`, `walk`, `run`, `wave`, `fly`                                       |
 | `width`                                  | u32            | `512`    | 输出图像宽度（像素）                                                             |
@@ -234,7 +244,7 @@ curl "http://127.0.0.1:8080/render?skinUrl=https://textures.minecraft.net/textur
 
 ## 自动化测试
 
-运行服务端微服务测试套件（包含 12 个单元测试与 HTTP 集成测试）：
+运行服务端微服务测试套件：
 
 ```bash
 cargo test -p eidolon-server
@@ -249,6 +259,7 @@ cargo test -p eidolon-server
 - Mojang/LittleSkin URL 百分号编码（`url_encode`）
 - 官方 Java 版 UUID 哈希奇偶模型判定（`default_model_is_alex`）与默认 Steve/Alex 皮肤回退
 - 正反双视角水平拼接与严格 PNG 编码
+- 纹理目标校验：受限地址、重定向、本地路径与大小上限
 
 ## Python 集成示例 (`skinrendermcapi.py`)
 

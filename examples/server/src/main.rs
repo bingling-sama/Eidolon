@@ -2,8 +2,10 @@ mod error;
 mod fetcher;
 mod handlers;
 mod model;
+mod target;
 mod worker;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,12 +19,13 @@ use tower_http::trace::TraceLayer;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::fetcher::TextureFetcher;
+use crate::fetcher::{TextureAccess, TextureFetcher};
 use crate::handlers::{
     health_handler, littleskin_image_handler, mojang_image_handler, render_get_handler,
     render_post_handler, render_scene_handler, root_handler, url_image_get_handler,
     url_image_post_handler, url_json_all_handler, AppState,
 };
+use crate::target::{CidrBlock, LocalTextureRoot, NetworkPolicy};
 use crate::worker::RenderWorkerPool;
 
 #[derive(Parser, Debug)]
@@ -55,6 +58,19 @@ struct CliArgs {
     /// Texture cache time-to-live in seconds
     #[arg(long, default_value_t = 3600, env = "EIDOLON_CACHE_TTL")]
     cache_ttl: u64,
+
+    /// Directory local texture paths may be read from; local paths are rejected when unset
+    #[arg(long, value_name = "DIR", env = "EIDOLON_TEXTURE_DIR")]
+    texture_dir: Option<PathBuf>,
+
+    /// Non-public addresses texture URLs may point to, as comma-separated IPs or CIDR blocks
+    #[arg(
+        long,
+        value_name = "CIDR",
+        value_delimiter = ',',
+        env = "EIDOLON_ALLOWED_NETWORKS"
+    )]
+    allowed_networks: Vec<CidrBlock>,
 }
 
 #[tokio::main]
@@ -74,7 +90,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.host, args.port, args.workers
     );
 
-    let fetcher = TextureFetcher::new(args.cache_entries, args.cache_ttl);
+    let local_root = match &args.texture_dir {
+        Some(dir) => Some(
+            LocalTextureRoot::new(dir)
+                .map_err(|e| format!("Cannot use texture directory '{}': {e}", dir.display()))?,
+        ),
+        None => None,
+    };
+    let fetcher =
+        TextureFetcher::new(args.cache_entries, args.cache_ttl).with_access(TextureAccess {
+            networks: NetworkPolicy::new(args.allowed_networks),
+            local_root,
+        });
     let worker_pool = RenderWorkerPool::new(args.workers.max(1), args.queue_capacity.max(1));
 
     let state = Arc::new(AppState {
@@ -150,6 +177,101 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_all_endpoints_reject_disallowed_texture_targets() {
+        let state = Arc::new(AppState {
+            fetcher: TextureFetcher::new(100, 60),
+            worker_pool: RenderWorkerPool::new(0, 10),
+            start_time: Instant::now(),
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("Failed to bind ephemeral test port");
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, create_app(state)).await;
+        });
+
+        let client = reqwest::Client::new();
+        // Embedded so the tests need no network; the skin always precedes the target under test.
+        let valid_skin = "data:image/png;base64,AAAA";
+        let targets = [
+            (
+                "http://169.254.169.254/latest/meta-data/",
+                "disallowed address",
+            ),
+            ("http://10.0.0.5:6379/", "disallowed address"),
+            ("http://localhost:1/", "disallowed address"),
+            ("/etc/passwd", "Target must be"),
+            ("Cargo.toml", "Target must be"),
+        ];
+        for (target, expected) in targets {
+            let mut requests = Vec::new();
+            for path in ["/render", "/url/image/front", "/url/json/all"] {
+                let url = reqwest::Url::parse_with_params(
+                    &format!("{base}{path}"),
+                    [("skinUrl", target)],
+                )
+                .unwrap();
+                requests.push((path, client.get(url)));
+                for accessory in ["capeUrl", "elytraUrl"] {
+                    let url = reqwest::Url::parse_with_params(
+                        &format!("{base}{path}"),
+                        [("skinUrl", valid_skin), (accessory, target)],
+                    )
+                    .unwrap();
+                    requests.push((path, client.get(url)));
+                }
+            }
+            for path in ["/render", "/url/image/front"] {
+                let body = serde_json::json!({ "skinUrl": target }).to_string();
+                requests.push((path, client.post(format!("{base}{path}")).body(body)));
+            }
+            for character in [
+                serde_json::json!({ "skinUrl": target }),
+                serde_json::json!({ "skin": valid_skin, "cape": target }),
+                serde_json::json!({ "skin": valid_skin, "elytra": target }),
+            ] {
+                let body = serde_json::json!({ "characters": [character] }).to_string();
+                let request = client
+                    .post(format!("{base}/scene/render"))
+                    .header("Content-Type", "application/json")
+                    .body(body);
+                requests.push(("/scene/render", request));
+            }
+
+            for (path, request) in requests {
+                let res = request.send().await.unwrap();
+                let status = res.status();
+                let body = String::from_utf8(res.bytes().await.unwrap().to_vec()).unwrap();
+                assert_eq!(
+                    status,
+                    reqwest::StatusCode::BAD_REQUEST,
+                    "{path} {target}: {body}"
+                );
+                assert!(body.contains(expected), "{path} {target}: {body}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_cli_parses_texture_access_options() {
+        let args = CliArgs::try_parse_from([
+            "eidolon-server",
+            "--texture-dir",
+            "/srv/skins",
+            "--allowed-networks",
+            "192.168.1.0/24,fd00::/8",
+        ])
+        .unwrap();
+        assert_eq!(args.texture_dir, Some(PathBuf::from("/srv/skins")));
+        assert_eq!(args.allowed_networks.len(), 2);
+
+        assert!(
+            CliArgs::try_parse_from(["eidolon-server", "--allowed-networks", "intranet"]).is_err()
+        );
+    }
 
     #[tokio::test]
     async fn test_http_api_endpoints() {
