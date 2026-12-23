@@ -43,6 +43,30 @@ pub enum BodyPartCli {
     LeftLeg,
 }
 
+/// Named camera view for `--view`.
+#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
+pub enum ViewPresetCli {
+    Front,
+    Back,
+    Left,
+    Right,
+    Top,
+    Isometric,
+}
+
+impl From<ViewPresetCli> for ViewPreset {
+    fn from(value: ViewPresetCli) -> Self {
+        match value {
+            ViewPresetCli::Front => Self::Front,
+            ViewPresetCli::Back => Self::Back,
+            ViewPresetCli::Left => Self::Left,
+            ViewPresetCli::Right => Self::Right,
+            ViewPresetCli::Top => Self::Top,
+            ViewPresetCli::Isometric => Self::Isometric,
+        }
+    }
+}
+
 /// Texture kind for the `check` subcommand.
 #[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
 pub enum KindCli {
@@ -250,7 +274,7 @@ pub struct SceneArgs {
 
     /// Named orthographic camera view: front, back, left, right, top, isometric.
     #[arg(long, value_enum)]
-    pub view: Option<ViewPreset>,
+    pub view: Option<ViewPresetCli>,
 
     /// Override camera orbit yaw in degrees (default camera: 180).
     #[arg(long)]
@@ -398,6 +422,16 @@ mod tests {
     use super::*;
     use clap::Parser;
     use eidolon_core::output::OutputIntent;
+
+    // ── view presets ──
+
+    #[test]
+    fn view_names_match_core_preset_names() {
+        for &view in ViewPresetCli::value_variants() {
+            let name = view.to_possible_value().unwrap().get_name().to_string();
+            assert_eq!(name.parse(), Ok(ViewPreset::from(view)), "{name}");
+        }
+    }
 
     // ── parse_positive_scale ──
 
