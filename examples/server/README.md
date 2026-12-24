@@ -45,6 +45,7 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 | `-w, --workers`      | `EIDOLON_WORKERS`          | `2`       | Number of dedicated GPU worker threads                  |
 | `--queue-capacity`   | `EIDOLON_QUEUE_CAPACITY`   | `256`     | Maximum pending render queue depth                      |
 | `--cache-entries`    | `EIDOLON_CACHE_ENTRIES`    | `2048`    | Max in-memory texture cache count                       |
+| `--cache-max-mb`     | `EIDOLON_CACHE_MAX_MB`     | `256`     | Max memory for cached textures in MB, `0` for no cache  |
 | `--cache-ttl`        | `EIDOLON_CACHE_TTL`        | `3600`    | Texture cache TTL in seconds                            |
 | `--texture-dir`      | `EIDOLON_TEXTURE_DIR`      | unset     | Directory local texture paths may be read from          |
 | `--allowed-networks` | `EIDOLON_ALLOWED_NETWORKS` | unset     | Non-public IPs or CIDR blocks texture URLs may point to |
@@ -253,7 +254,7 @@ the endpoint returns HTTP 503:
 ## Operational Considerations & Limitations
 
 - **Upstream Rate Limits**: Unauthenticated profile lookups against Mojang (`api.mojang.com` / `sessionserver.mojang.com`) are throttled by Mojang (~600 requests / 10 minutes per IP). LittleSkin endpoints also apply per-IP rate limits.
-- **Texture Caching**: Downloaded texture bytes are cached in an in-memory LRU cache (`--cache-entries`, `--cache-ttl`).
+- **Texture Caching**: Downloaded texture bytes are cached in an in-memory LRU cache (`--cache-entries`, `--cache-max-mb`, `--cache-ttl`).
 - **Memory Footprint**: `/url/json/all` concurrently renders three separate views and encodes them to base64, which temporarily allocates multiple image buffers. Ensure worker concurrency (`--workers`) matches host memory capacity.
 
 ## Testing
