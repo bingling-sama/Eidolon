@@ -2,10 +2,12 @@ mod error;
 mod fetcher;
 mod handlers;
 mod model;
+mod target;
 #[cfg(test)]
 mod test_fixtures;
 mod worker;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -19,12 +21,13 @@ use tower_http::trace::TraceLayer;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::fetcher::TextureFetcher;
+use crate::fetcher::{TextureAccess, TextureFetcher};
 use crate::handlers::{
     health_handler, littleskin_image_handler, mojang_image_handler, render_get_handler,
     render_post_handler, render_scene_handler, root_handler, url_image_get_handler,
     url_image_post_handler, url_json_all_handler, AppState,
 };
+use crate::target::{CidrBlock, LocalTextureRoot, NetworkPolicy};
 use crate::worker::RenderWorkerPool;
 
 #[derive(Parser, Debug)]
@@ -57,6 +60,19 @@ struct CliArgs {
     /// Texture cache time-to-live in seconds
     #[arg(long, default_value_t = 3600, env = "EIDOLON_CACHE_TTL")]
     cache_ttl: u64,
+
+    /// Directory local texture paths may be read from; local paths are rejected when unset
+    #[arg(long, value_name = "DIR", env = "EIDOLON_TEXTURE_DIR")]
+    texture_dir: Option<PathBuf>,
+
+    /// Non-public addresses texture URLs may point to, as comma-separated IPs or CIDR blocks
+    #[arg(
+        long,
+        value_name = "CIDR",
+        value_delimiter = ',',
+        env = "EIDOLON_ALLOWED_NETWORKS"
+    )]
+    allowed_networks: Vec<CidrBlock>,
 }
 
 #[tokio::main]
@@ -76,7 +92,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.host, args.port, args.workers
     );
 
-    let fetcher = TextureFetcher::new(args.cache_entries, args.cache_ttl);
+    let local_root = match &args.texture_dir {
+        Some(dir) => Some(
+            LocalTextureRoot::new(dir)
+                .map_err(|e| format!("Cannot use texture directory '{}': {e}", dir.display()))?,
+        ),
+        None => None,
+    };
+    let access = TextureAccess {
+        networks: NetworkPolicy::new(args.allowed_networks),
+        local_root,
+    };
+    let fetcher = TextureFetcher::new(args.cache_entries, args.cache_ttl, access);
     let worker_pool = RenderWorkerPool::new(args.workers.max(1), args.queue_capacity.max(1));
 
     let state = Arc::new(AppState {
@@ -154,9 +181,147 @@ mod tests {
     use super::*;
     use crate::test_fixtures::{encode_png, wrap_ico};
 
+    async fn serve(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("Failed to bind ephemeral test port");
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        base
+    }
+
+    /// Identity provider for both the Mojang and LittleSkin routes. The player name selects the
+    /// `[skin, cape]` pair of texture URLs in the returned profile.
+    fn profile_fixture(profiles: Vec<[String; 2]>) -> Router {
+        use axum::extract::Path;
+        use base64::Engine;
+
+        let lookup = get(|Path(index): Path<usize>| async move {
+            serde_json::json!({ "id": format!("{index:032x}"), "name": "Player" }).to_string()
+        });
+        let session = get(move |Path(id): Path<String>| async move {
+            let [skin, cape] = &profiles[usize::from_str_radix(&id, 16).unwrap()];
+            let textures = serde_json::json!({
+                "textures": { "SKIN": { "url": skin }, "CAPE": { "url": cape } }
+            });
+            let value = base64::engine::general_purpose::STANDARD.encode(textures.to_string());
+            serde_json::json!({ "properties": [{ "name": "textures", "value": value }] })
+                .to_string()
+        });
+        Router::new()
+            .route("/users/profiles/minecraft/{name}", lookup.clone())
+            .route("/session/minecraft/profile/{id}", session.clone())
+            .route("/api/users/profiles/minecraft/{name}", lookup)
+            .route("/sessionserver/session/minecraft/profile/{id}", session)
+    }
+
+    #[tokio::test]
+    async fn test_all_endpoints_reject_disallowed_texture_targets() {
+        let skin_host = serve(Router::new().route("/skin.png", get(|| async { "skin" }))).await;
+        let allowed = format!("{skin_host}/skin.png");
+        let targets = [&allowed, "http://10.0.0.5:6379/", "/etc/passwd"];
+
+        // Players 0 and 1 carry the first target as skin and cape, players 2 and 3 the second, ...
+        let profiles = targets
+            .iter()
+            .flat_map(|target| {
+                [
+                    [target.to_string(), allowed.clone()],
+                    [allowed.clone(), target.to_string()],
+                ]
+            })
+            .collect();
+        let profile_host = serve(profile_fixture(profiles)).await;
+
+        let access = TextureAccess {
+            networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
+            local_root: None,
+        };
+        let base = serve(create_app(Arc::new(AppState {
+            fetcher: TextureFetcher::new(100, 60, access).with_profile_api_base(&profile_host),
+            worker_pool: RenderWorkerPool::new(0, 10),
+            start_time: Instant::now(),
+        })))
+        .await;
+
+        let client = reqwest::Client::new();
+        let get_request = |path: &str, params: &[(&str, &str)]| {
+            let url = reqwest::Url::parse_with_params(&format!("{base}{path}"), params).unwrap();
+            (format!("GET {url}"), client.get(url))
+        };
+        let post_request = |path: &str, body: serde_json::Value| {
+            let request = client
+                .post(format!("{base}{path}"))
+                .header("Content-Type", "application/json")
+                .body(body.to_string());
+            (format!("POST {path} {body}"), request)
+        };
+
+        for (index, target) in targets.into_iter().enumerate() {
+            let mut requests = Vec::new();
+            for path in ["/render", "/url/image/front", "/url/json/all"] {
+                requests.push(get_request(path, &[("skinUrl", target)]));
+                for accessory in ["capeUrl", "elytraUrl"] {
+                    requests.push(get_request(
+                        path,
+                        &[("skinUrl", &allowed), (accessory, target)],
+                    ));
+                }
+            }
+            for path in ["/render", "/url/image/front"] {
+                requests.push(post_request(path, serde_json::json!({ "skinUrl": target })));
+            }
+            for character in [
+                serde_json::json!({ "skin": target }),
+                serde_json::json!({ "skin": allowed, "cape": target }),
+                serde_json::json!({ "skin": allowed, "elytra": target }),
+            ] {
+                let body = serde_json::json!({ "characters": [character] });
+                requests.push(post_request("/scene/render", body));
+            }
+            for path in ["/mojang/image/front", "/littleskin/image/front"] {
+                for player in [index * 2, index * 2 + 1] {
+                    requests.push(get_request(path, &[("name", &player.to_string())]));
+                }
+                requests.push(get_request(path, &[("name", "0"), ("elytraUrl", target)]));
+            }
+
+            // Without render workers, a request whose textures were all fetched ends in 503.
+            let expected = if target == allowed {
+                reqwest::StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                reqwest::StatusCode::BAD_REQUEST
+            };
+            for (description, request) in requests {
+                let status = request.send().await.unwrap().status();
+                assert_eq!(status, expected, "{description}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_cli_parses_texture_access_options() {
+        let args = CliArgs::try_parse_from([
+            "eidolon-server",
+            "--texture-dir",
+            "/srv/skins",
+            "--allowed-networks",
+            "192.168.1.0/24,fd00::/8",
+        ])
+        .unwrap();
+        assert_eq!(args.texture_dir, Some(PathBuf::from("/srv/skins")));
+        assert_eq!(args.allowed_networks.len(), 2);
+
+        assert!(
+            CliArgs::try_parse_from(["eidolon-server", "--allowed-networks", "intranet"]).is_err()
+        );
+    }
+
     #[tokio::test]
     async fn test_http_api_endpoints() {
-        let fetcher = TextureFetcher::new(100, 60);
+        let fetcher = TextureFetcher::new(100, 60, TextureAccess::default());
         let worker_pool = RenderWorkerPool::new(0, 10);
         let state = Arc::new(AppState {
             fetcher,
@@ -363,7 +528,11 @@ mod tests {
         });
 
         // Real server with a single render worker.
-        let fetcher = TextureFetcher::new(100, 60);
+        let access = TextureAccess {
+            networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
+            local_root: None,
+        };
+        let fetcher = TextureFetcher::new(100, 60, access);
         let worker_pool = RenderWorkerPool::new(1, 10);
         let state = Arc::new(AppState {
             fetcher,

@@ -38,14 +38,24 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 
 ## CLI / Environment Options
 
-| Flag               | Env Variable             | Default   | Description                            |
-| ------------------ | ------------------------ | --------- | -------------------------------------- |
-| `--host`           | `EIDOLON_HOST`           | `0.0.0.0` | Bind address                           |
-| `-p, --port`       | `EIDOLON_PORT`           | `8080`    | Port to listen on                      |
-| `-w, --workers`    | `EIDOLON_WORKERS`        | `2`       | Number of dedicated GPU worker threads |
-| `--queue-capacity` | `EIDOLON_QUEUE_CAPACITY` | `256`     | Maximum pending render queue depth     |
-| `--cache-entries`  | `EIDOLON_CACHE_ENTRIES`  | `2048`    | Max in-memory texture cache count      |
-| `--cache-ttl`      | `EIDOLON_CACHE_TTL`      | `3600`    | Texture cache TTL in seconds           |
+| Flag                 | Env Variable               | Default   | Description                                             |
+| -------------------- | -------------------------- | --------- | ------------------------------------------------------- |
+| `--host`             | `EIDOLON_HOST`             | `0.0.0.0` | Bind address                                            |
+| `-p, --port`         | `EIDOLON_PORT`             | `8080`    | Port to listen on                                       |
+| `-w, --workers`      | `EIDOLON_WORKERS`          | `2`       | Number of dedicated GPU worker threads                  |
+| `--queue-capacity`   | `EIDOLON_QUEUE_CAPACITY`   | `256`     | Maximum pending render queue depth                      |
+| `--cache-entries`    | `EIDOLON_CACHE_ENTRIES`    | `2048`    | Max in-memory texture cache count                       |
+| `--cache-ttl`        | `EIDOLON_CACHE_TTL`        | `3600`    | Texture cache TTL in seconds                            |
+| `--texture-dir`      | `EIDOLON_TEXTURE_DIR`      | unset     | Directory local texture paths may be read from          |
+| `--allowed-networks` | `EIDOLON_ALLOWED_NETWORKS` | unset     | Non-public IPs or CIDR blocks texture URLs may point to |
+
+### Texture Targets
+
+Every endpoint accepts the same targets for skins, capes, and elytra, each limited to 10 MB:
+
+- **`http(s)` URL**: Only public addresses are contacted. Loopback, private, link-local, and other special-purpose addresses are rejected with HTTP 400, also when a host name resolves to one or a redirect leads to one. To load textures from your own network, list its addresses, e.g. `--allowed-networks 192.168.1.0/24,fd00:1234::/32`. Texture downloads do not use `HTTP_PROXY` / `HTTPS_PROXY`, because a proxy would bypass this check.
+- **Base64 data URI**: `data:image/png;base64,...`. The 10 MB limit applies to the decoded image, but a separate 2 MB limit on the whole request body (the default of the web framework, not a texture limit) is reached first. Pass larger images by URL.
+- **Local file**: Rejected unless `--texture-dir` is set. Paths are relative to that directory; anything outside it, including through `..` or symlinks, is rejected. Only the server operator should be able to write to it.
 
 ## API Endpoints
 
@@ -77,8 +87,8 @@ Renders character images by texture URL for a given view (`front`, `back`, or `b
   - `front` / `back`: Strictly derived from `definition`: `350 * definition` × `670 * definition` (e.g. 700x1340 at default definition 2.0).
   - `both`: Strictly derived from `definition`: `700 * definition` × `670 * definition` (e.g. 1400x1340 at default definition 2.0), stitching front (left) and back (right).
 - **Query / JSON / Form Parameters**:
-  - `skinUrl` (string, required): Direct URL or path to player skin.
-  - `capeUrl` (string, optional): Direct URL or path to player cape.
+  - `skinUrl` (string, required): Texture target of the player skin.
+  - `capeUrl` (string, optional): Texture target of the player cape.
   - `nameTag` or `nametag` (string, optional): Text for player nameplate above head.
   - `definition` (float, optional, default `2.0`): Resolution multiplier in range `0.8..=3.5`.
   - `transparent` (bool, optional, default `true`): If `false`, transparent areas are blended onto `#FFFFFF` opaque background.
@@ -150,9 +160,9 @@ curl "http://127.0.0.1:8080/littleskin/image/both?name=BinglingTX" -o bingling.p
 
 | Parameter                               | Type                   | Default      | Description                                                                             |
 | --------------------------------------- | ---------------------- | ------------ | --------------------------------------------------------------------------------------- |
-| `skinUrl` (or `skin_url`, `skin`)       | string                 | **Required** | URL or local path to player skin PNG                                                    |
-| `capeUrl` (or `cape_url`, `cape`)       | string                 | `None`       | URL or local path to cape PNG                                                           |
-| `elytraUrl` (or `elytra_url`, `elytra`) | string                 | `None`       | URL or local path to elytra PNG                                                         |
+| `skinUrl` (or `skin_url`, `skin`)       | string                 | **Required** | Texture target of the player skin PNG                                                   |
+| `capeUrl` (or `cape_url`, `cape`)       | string                 | `None`       | Texture target of the cape PNG                                                          |
+| `elytraUrl` (or `elytra_url`, `elytra`) | string                 | `None`       | Texture target of the elytra PNG                                                        |
 | `slim`                                  | bool / string          | `false`      | Alex slim arm geometry (`true`, `false`, `1`, `0`)                                      |
 | `posture`                               | string                 | `idle`       | `idle`, `walk`, `run`, `wave`, `fly`                                                    |
 | `width`                                 | u32                    | `512`        | Image width in pixels                                                                   |
@@ -234,7 +244,7 @@ Healthcheck endpoint. Returns JSON:
 
 ## Testing
 
-Run the server microservice test suite (12 unit and HTTP integration tests):
+Run the server microservice test suite:
 
 ```bash
 cargo test -p eidolon-server
@@ -249,6 +259,7 @@ The test suite covers:
 - Mojang/LittleSkin URL percent-encoding (`url_encode`)
 - Java-compliant UUID hash parity determination (`default_model_is_alex`) and default Steve/Alex fallback
 - Dual-view horizontal stitching and PNG encoding
+- Texture target validation: blocked addresses, redirects, local paths, and size limits
 
 ## Python Integration (`skinrendermcapi.py`)
 

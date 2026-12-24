@@ -1,15 +1,30 @@
-use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
 use moka::future::Cache;
+use reqwest::{redirect, Url};
 use tracing::{debug, warn};
 
 use crate::error::AppError;
+use crate::target::{DisallowedAddress, LocalReadError, LocalTextureRoot, NetworkPolicy};
 
-const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024; // 10 MB
+const MAX_IMAGE_MB: usize = 10;
+const MAX_IMAGE_BYTES: usize = MAX_IMAGE_MB * 1024 * 1024;
+/// Length of the padded base64 encoding of `MAX_IMAGE_BYTES`.
+const MAX_IMAGE_BASE64_LEN: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+/// Redirects followed after the initial request.
+const MAX_TEXTURE_REDIRECTS: usize = 10;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = "Eidolon-Render-Server/1.0";
+
+/// What client-supplied texture targets may reach beyond public http(s) hosts.
+#[derive(Clone, Debug, Default)]
+pub struct TextureAccess {
+    pub networks: NetworkPolicy,
+    /// Local file targets are rejected when unset.
+    pub local_root: Option<LocalTextureRoot>,
+}
 
 /// Base URLs of the identity-provider APIs that resolve player names.
 #[derive(Clone)]
@@ -31,24 +46,26 @@ impl Default for ProfileApis {
 
 #[derive(Clone)]
 pub struct TextureFetcher {
-    /// Downloads textures from untrusted URLs. Redirects are followed by
-    /// default; destination validation for this path is tracked by issue #58.
+    /// Downloads textures from untrusted URLs. Built from `access.networks`, so `access` must not
+    /// change after construction.
     texture_client: reqwest::Client,
+    access: TextureAccess,
     /// Queries the fixed identity-provider APIs. Redirects are never
     /// followed, so a compromised provider cannot steer the server toward
     /// arbitrary addresses via a 3xx response.
+    ///
+    /// Unlike `texture_client`, this one deliberately keeps the system proxy and DNS resolver: its
+    /// hosts are fixed rather than chosen by clients, so there is no target address to check, and
+    /// deployments that reach the internet only through a proxy can still look up players.
     api_client: reqwest::Client,
     profile_apis: ProfileApis,
     cache: Cache<String, Vec<u8>>,
 }
 
 impl TextureFetcher {
-    pub fn new(max_cache_entries: u64, ttl_secs: u64) -> Self {
-        let texture_client = base_client_builder()
-            .build()
-            .expect("Failed to initialize HTTP client");
+    pub fn new(max_cache_entries: u64, ttl_secs: u64, access: TextureAccess) -> Self {
         let api_client = base_client_builder()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(redirect::Policy::none())
             .build()
             .expect("Failed to initialize HTTP client");
 
@@ -58,7 +75,8 @@ impl TextureFetcher {
             .build();
 
         Self {
-            texture_client,
+            texture_client: build_texture_client(&access.networks),
+            access,
             api_client,
             profile_apis: ProfileApis::default(),
             cache,
@@ -85,59 +103,78 @@ impl TextureFetcher {
         // 1. Data URI (e.g. data:image/png;base64,...)
         if let Some(rest) = target.strip_prefix("data:") {
             if let Some((_, data)) = rest.split_once(";base64,") {
-                return base64::engine::general_purpose::STANDARD
-                    .decode(data.trim())
-                    .map_err(|e| AppError::BadRequest(format!("Invalid base64 data URI: {e}")));
+                return decode_data_uri_payload(data.trim());
             }
         }
 
         // 2. HTTP / HTTPS URL
-        if target.starts_with("http://") || target.starts_with("https://") {
-            if let Some(cached) = self.cache.get(target).await {
-                debug!("Texture cache hit: {}", target);
-                return Ok(cached);
-            }
+        if let Some(url) = parse_http_url(target) {
+            return self.fetch_url(target, url).await;
+        }
 
-            debug!("Fetching texture from network: {}", target);
-            let response = self.texture_client.get(target).send().await.map_err(|e| {
+        // 3. Local file below the configured texture directory
+        if let Some(root) = &self.access.local_root {
+            return read_local_texture(root.clone(), target).await;
+        }
+
+        Err(unsupported_target(
+            target,
+            "an http(s) URL or a base64 data URI",
+        ))
+    }
+
+    async fn fetch_url(&self, target: &str, url: Url) -> Result<Vec<u8>, AppError> {
+        if let Some(cached) = self.cache.get(target).await {
+            debug!("Texture cache hit: {}", target);
+            return Ok(cached);
+        }
+
+        let blocked = || {
+            warn!("Blocked texture target: {}", target);
+            AppError::BadRequest(format!("Texture '{target}' points to a disallowed address"))
+        };
+        self.access
+            .networks
+            .check_url(&url)
+            .map_err(|_| blocked())?;
+
+        debug!("Fetching texture from network: {}", target);
+        let mut response = self.texture_client.get(url).send().await.map_err(|e| {
+            if DisallowedAddress::caused(&e) {
+                blocked()
+            } else {
                 AppError::FetchError(format!("Failed to request texture '{target}': {e}"))
-            })?;
-
-            if !response.status().is_success() {
-                return Err(AppError::FetchError(format!(
-                    "Failed to fetch texture '{target}': HTTP {}",
-                    response.status()
-                )));
             }
+        })?;
 
-            let bytes = response.bytes().await.map_err(|e| {
-                AppError::FetchError(format!("Failed to read response body for '{target}': {e}"))
-            })?;
-
-            if bytes.len() > MAX_IMAGE_BYTES {
-                return Err(AppError::BadRequest(format!(
-                    "Texture '{target}' exceeds maximum size of 10MB"
-                )));
-            }
-
-            let vec = bytes.to_vec();
-            self.cache.insert(target.to_string(), vec.clone()).await;
-            return Ok(vec);
+        if !response.status().is_success() {
+            return Err(AppError::FetchError(format!(
+                "Failed to fetch texture '{target}': HTTP {}",
+                response.status()
+            )));
         }
 
-        // 3. Local file path
-        let path = Path::new(target);
-        if path.exists() && path.is_file() {
-            debug!("Loading texture from local file: {}", target);
-            return tokio::fs::read(path).await.map_err(|e| {
-                AppError::FetchError(format!("Failed to read local file '{target}': {e}"))
-            });
+        let too_large = || image_too_large(&format!("Texture '{target}'"));
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_IMAGE_BYTES as u64)
+        {
+            return Err(too_large());
         }
 
-        warn!("Unrecognized texture target: {}", target);
-        Err(AppError::BadRequest(format!(
-            "Target must be an http(s) URL, a base64 data URI, or a valid local file: '{target}'"
-        )))
+        // Content-Length may be absent, so also stop as soon as the body outgrows the limit.
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| {
+            AppError::FetchError(format!("Failed to read response body for '{target}': {e}"))
+        })? {
+            if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+                return Err(too_large());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+
+        self.cache.insert(target.to_string(), bytes.clone()).await;
+        Ok(bytes)
     }
 
     /// Resolve player textures (skin, cape) and model type from official Mojang sessionserver API.
@@ -367,6 +404,83 @@ fn base_client_builder() -> reqwest::ClientBuilder {
         .user_agent(USER_AGENT)
 }
 
+/// Client for untrusted texture URLs. `networks` checks host names as they are resolved and the
+/// target of each redirect; the caller must check the initial URL.
+fn build_texture_client(networks: &NetworkPolicy) -> reqwest::Client {
+    let redirect_policy = networks.clone();
+    base_client_builder()
+        // A proxy would resolve host names itself, out of reach of the policy.
+        .no_proxy()
+        .dns_resolver(Arc::new(networks.clone()))
+        .redirect(redirect::Policy::custom(move |attempt| {
+            // `previous` starts with the initial URL, so its length counts this redirect too.
+            if attempt.previous().len() > MAX_TEXTURE_REDIRECTS {
+                return attempt.error("too many redirects");
+            }
+            match redirect_policy.check_url(attempt.url()) {
+                Ok(()) => attempt.follow(),
+                Err(e) => attempt.error(e),
+            }
+        }))
+        .build()
+        .expect("Failed to initialize texture HTTP client")
+}
+
+fn unsupported_target(target: &str, expected: &str) -> AppError {
+    warn!("Unsupported texture target: {}", target);
+    AppError::BadRequest(format!("Target must be {expected}: '{target}'"))
+}
+
+fn image_too_large(subject: &str) -> AppError {
+    AppError::BadRequest(format!(
+        "{subject} exceeds maximum size of {MAX_IMAGE_MB}MB"
+    ))
+}
+
+fn parse_http_url(target: &str) -> Option<Url> {
+    Url::parse(target)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+fn decode_data_uri_payload(data: &str) -> Result<Vec<u8>, AppError> {
+    let too_large = || image_too_large("Texture data URI");
+    // Bound the encoded length first, so an oversized payload is never decoded.
+    if data.len() > MAX_IMAGE_BASE64_LEN {
+        return Err(too_large());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| AppError::BadRequest(format!("Invalid base64 data URI: {e}")))?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+async fn read_local_texture(root: LocalTextureRoot, target: &str) -> Result<Vec<u8>, AppError> {
+    debug!("Loading texture from local file: {}", target);
+    let path = target.to_string();
+    let result = tokio::task::spawn_blocking(move || root.read(&path, MAX_IMAGE_BYTES))
+        .await
+        .map_err(|e| AppError::Internal(format!("Local texture read failed: {e}")))?;
+    result.map_err(|e| match e {
+        LocalReadError::Unavailable => unsupported_target(
+            target,
+            "an http(s) URL, a base64 data URI, or a file in the texture directory",
+        ),
+        LocalReadError::TooLarge => image_too_large(&format!("Texture '{target}'")),
+    })
+}
+
+/// Accept a texture URL from an identity profile only if it is http(s). Profile contents are
+/// remote input: they must not name local files, even when a texture directory is configured.
+fn profile_texture_url(url: &str) -> Result<String, AppError> {
+    parse_http_url(url).map(String::from).ok_or_else(|| {
+        AppError::BadRequest("Player profile contains an invalid texture URL".to_string())
+    })
+}
+
 /// Build the error for a failed identity-provider response, spelling out when
 /// the failure is a redirect the server refuses to follow.
 fn profile_response_error(api: &str, status: reqwest::StatusCode) -> AppError {
@@ -405,7 +519,7 @@ fn extract_textures_from_profile(
                             .as_str()
                             .map(|m| m.eq_ignore_ascii_case("slim"))
                             .unwrap_or(false);
-                        (skin_url.to_string(), is_slim)
+                        (profile_texture_url(skin_url)?, is_slim)
                     } else {
                         // Fallback to official default Steve/Alex texture based on player UUID
                         let is_slim = default_model_is_alex(player_id);
@@ -419,7 +533,8 @@ fn extract_textures_from_profile(
 
                     let cape_url = text_val["textures"]["CAPE"]["url"]
                         .as_str()
-                        .map(|s| s.to_string());
+                        .map(profile_texture_url)
+                        .transpose()?;
 
                     return Ok((skin_url, cape_url, is_slim));
                 }
@@ -480,36 +595,87 @@ fn url_encode(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    /// Serves a single request with `response` and returns the bound address.
-    async fn one_shot_server(response: Vec<u8>) -> std::net::SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 2048];
-            let _ = sock.read(&mut buf).await.unwrap();
-            let _ = sock.write_all(&response).await;
-        });
-        addr
+    /// HTTP fixture on 127.0.0.1 that answers every connection with `head`, followed by
+    /// `body_chunks` chunks of 64 KiB. Counts the connections and body bytes it handled.
+    struct HttpFixture {
+        port: u16,
+        connections: Arc<AtomicUsize>,
+        body_sent: Arc<AtomicUsize>,
     }
 
-    fn redirect_response(location: std::net::SocketAddr) -> Vec<u8> {
-        format!(
-            "HTTP/1.1 302 Found\r\nLocation: http://{location}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        )
-        .into_bytes()
-    }
-
-    fn assert_fetch_error_mentions(err: &AppError, needle: &str) {
-        match err {
-            AppError::FetchError(msg) => {
-                assert!(msg.contains(needle), "unexpected error message: {msg}")
+    impl HttpFixture {
+        async fn start(head: String, body_chunks: usize) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let connections = Arc::new(AtomicUsize::new(0));
+            let body_sent = Arc::new(AtomicUsize::new(0));
+            let (connection_count, sent_count) = (connections.clone(), body_sent.clone());
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    connection_count.fetch_add(1, Ordering::SeqCst);
+                    let (head, sent_count) = (head.clone(), sent_count.clone());
+                    tokio::spawn(async move {
+                        let mut request = [0u8; 4096];
+                        let _ = stream.read(&mut request).await;
+                        if stream.write_all(head.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        let chunk = vec![0u8; 64 * 1024];
+                        for _ in 0..body_chunks {
+                            if stream.write_all(&chunk).await.is_err() {
+                                return;
+                            }
+                            sent_count.fetch_add(chunk.len(), Ordering::SeqCst);
+                        }
+                    });
+                }
+            });
+            Self {
+                port,
+                connections,
+                body_sent,
             }
-            other => panic!("expected AppError::FetchError, got {other:?}"),
         }
+
+        async fn redirecting_to(location: &str) -> Self {
+            let head = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            );
+            Self::start(head, 0).await
+        }
+
+        fn base(&self) -> String {
+            format!("http://127.0.0.1:{}", self.port)
+        }
+
+        fn url(&self) -> String {
+            format!("{}/skin.png", self.base())
+        }
+
+        fn connections(&self) -> usize {
+            self.connections.load(Ordering::SeqCst)
+        }
+    }
+
+    const EMPTY_OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const UNSIZED_OK: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+
+    /// Assert that `$result` is the given `AppError` variant with a message containing `$expected`.
+    macro_rules! assert_error {
+        ($result:expr, $variant:ident, $expected:expr $(,)?) => {{
+            let (result, expected) = ($result, $expected);
+            assert!(
+                matches!(&result, Err(AppError::$variant(message)) if message.contains(expected)),
+                "expected {} containing {expected:?}, got {result:?}",
+                stringify!($variant)
+            );
+        }};
     }
 
     #[test]
@@ -572,91 +738,275 @@ mod tests {
 
     #[tokio::test]
     async fn test_api_client_rejects_redirect() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
+        let target = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
+        let origin = HttpFixture::redirecting_to(&target.url()).await;
 
-        // Redirect target that must never be contacted; counted if it is.
-        let target_hits = Arc::new(AtomicUsize::new(0));
-        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let target_addr = target.local_addr().unwrap();
-        let hits = target_hits.clone();
-        tokio::spawn(async move {
-            while let Ok((mut sock, _)) = target.accept().await {
-                hits.fetch_add(1, Ordering::SeqCst);
-                let mut buf = [0u8; 2048];
-                let _ = sock.read(&mut buf).await;
-                let _ = sock
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                    .await;
-            }
-        });
-
-        let origin_addr = one_shot_server(redirect_response(target_addr)).await;
-        let origin_url = format!("http://{origin_addr}/");
-
-        let fetcher = TextureFetcher::new(1, 1);
-        let resp = fetcher.api_client.get(&origin_url).send().await.unwrap();
+        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default());
+        let resp = fetcher.api_client.get(origin.url()).send().await.unwrap();
 
         // The 3xx response itself is returned instead of being followed.
         assert_eq!(resp.status(), reqwest::StatusCode::FOUND);
-        assert_eq!(resp.url().as_str(), origin_url);
-        assert_eq!(
-            target_hits.load(Ordering::SeqCst),
-            0,
-            "redirect target was contacted"
-        );
+        assert_eq!(resp.url().as_str(), origin.url());
+        assert_eq!(target.connections(), 0, "redirect target was contacted");
     }
 
     #[tokio::test]
     async fn test_mojang_profile_rejects_cross_domain_redirect() {
-        // Bound then dropped: if the client followed the redirect, the
-        // connection would be refused and the error would not mention it.
-        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let target_addr = target.local_addr().unwrap();
-        drop(target);
+        let target = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
+        let origin = HttpFixture::redirecting_to(&target.url()).await;
+        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default())
+            .with_profile_api_base(&origin.base());
 
-        let origin_addr = one_shot_server(redirect_response(target_addr)).await;
-        let fetcher =
-            TextureFetcher::new(1, 1).with_profile_api_base(&format!("http://{origin_addr}"));
-
-        let err = fetcher.resolve_mojang_player("Steve").await.unwrap_err();
-        assert_fetch_error_mentions(&err, "redirect");
+        assert_error!(
+            fetcher.resolve_mojang_player("Steve").await,
+            FetchError,
+            "refusing to follow"
+        );
+        assert_eq!(target.connections(), 0, "redirect target was contacted");
     }
 
     #[tokio::test]
     async fn test_mojang_profile_rejects_same_host_redirect() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
+        // The relative location points back at the fixture, so following it would connect again.
+        let origin = HttpFixture::redirecting_to("/moved").await;
+        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default())
+            .with_profile_api_base(&origin.base());
 
-        // First connection gets a same-host redirect; a second connection
-        // (only reachable by following it) would resolve successfully.
-        let connections = Arc::new(AtomicUsize::new(0));
-        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin_addr = origin.local_addr().unwrap();
-        let count = connections.clone();
-        tokio::spawn(async move {
-            while let Ok((mut sock, _)) = origin.accept().await {
-                let n = count.fetch_add(1, Ordering::SeqCst);
-                let mut buf = [0u8; 2048];
-                let _ = sock.read(&mut buf).await;
-                if n == 0 {
-                    let _ = sock.write_all(&redirect_response(origin_addr)).await;
-                } else {
-                    let _ = sock
-                        .write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 41\r\nConnection: close\r\n\r\n{\"id\":\"00000000000000000000000000000001\"}",
-                        )
-                        .await;
-                }
+        assert_error!(
+            fetcher.resolve_mojang_player("Steve").await,
+            FetchError,
+            "refusing to follow"
+        );
+        assert_eq!(origin.connections(), 1);
+    }
+
+    fn size_limit_message() -> String {
+        format!("exceeds maximum size of {MAX_IMAGE_MB}MB")
+    }
+
+    fn fetcher_allowing(networks: &[&str]) -> TextureFetcher {
+        let blocks = networks.iter().map(|n| n.parse().unwrap()).collect();
+        let access = TextureAccess {
+            networks: NetworkPolicy::new(blocks),
+            local_root: None,
+        };
+        TextureFetcher::new(10, 60, access)
+    }
+
+    #[tokio::test]
+    async fn test_fetch_never_contacts_disallowed_hosts() {
+        let fixture = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
+        let port = fixture.port;
+        let fetcher = TextureFetcher::new(10, 60, TextureAccess::default());
+        for host in [
+            "127.0.0.1",
+            "127.1",
+            "2130706433",
+            "0x7f000001",
+            "0177.0.0.1",
+            "127.0.0.1.",
+            "user:pass@127.0.0.1",
+            "0.0.0.0",
+            "[::ffff:127.0.0.1]",
+            "[::1]",
+            // Host names go through DNS and are judged by what they resolve to.
+            "localhost",
+            "LOCALHOST",
+        ] {
+            let target = format!("http://{host}:{port}/skin.png");
+            assert_error!(
+                fetcher.fetch(&target).await,
+                BadRequest,
+                "disallowed address"
+            );
+        }
+        for target in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.5:6379/",
+            "https://192.168.1.1/",
+            "HTTP://169.254.169.254/",
+        ] {
+            assert_error!(
+                fetcher.fetch(target).await,
+                BadRequest,
+                "disallowed address"
+            );
+        }
+        assert_eq!(fixture.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_allows_configured_networks() {
+        let fixture = HttpFixture::start(UNSIZED_OK.to_string(), 1).await;
+        let fetcher = fetcher_allowing(&["127.0.0.0/8", "::1"]);
+        assert_eq!(fetcher.fetch(&fixture.url()).await.unwrap().len(), 65536);
+        let by_name = format!("http://localhost:{}/skin.png", fixture.port);
+        assert_eq!(fetcher.fetch(&by_name).await.unwrap().len(), 65536);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_checks_every_redirect() {
+        let internal = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
+        // Only 127.0.0.1 is allowed, so the redirecting host itself passes the check.
+        let fetcher = fetcher_allowing(&["127.0.0.1"]);
+        for location in [
+            "http://169.254.169.254/latest/meta-data/".to_string(),
+            format!("http://127.0.0.2:{}/", internal.port),
+            format!("http://[::ffff:127.0.0.2]:{}/", internal.port),
+        ] {
+            let first = HttpFixture::redirecting_to(&location).await;
+            assert_error!(
+                fetcher.fetch(&first.url()).await,
+                BadRequest,
+                "disallowed address"
+            );
+            assert_eq!(first.connections(), 1);
+        }
+        assert_eq!(internal.connections(), 0);
+
+        // A permitted redirect target is still followed, including through a second hop.
+        let last = HttpFixture::start(UNSIZED_OK.to_string(), 1).await;
+        let middle = HttpFixture::redirecting_to(&last.url()).await;
+        let first = HttpFixture::redirecting_to(&middle.url()).await;
+        assert_eq!(fetcher.fetch(&first.url()).await.unwrap().len(), 65536);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_follows_at_most_ten_redirects() {
+        let fetcher = fetcher_allowing(&["127.0.0.1"]);
+        let last = HttpFixture::start(UNSIZED_OK.to_string(), 1).await;
+        let mut url = last.url();
+        for _ in 0..MAX_TEXTURE_REDIRECTS {
+            url = HttpFixture::redirecting_to(&url).await.url();
+        }
+        assert_eq!(fetcher.fetch(&url).await.unwrap().len(), 65536);
+
+        let one_too_many = HttpFixture::redirecting_to(&url).await.url();
+        assert!(matches!(
+            fetcher.fetch(&one_too_many).await,
+            Err(AppError::FetchError(_))
+        ));
+        assert_eq!(last.connections(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_stops_oversized_http_bodies() {
+        let fetcher = fetcher_allowing(&["127.0.0.1"]);
+
+        // Declared up front: rejected without waiting for a body that never arrives.
+        let declared = HttpFixture::start(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                MAX_IMAGE_BYTES + 1
+            ),
+            0,
+        )
+        .await;
+        assert_error!(
+            fetcher.fetch(&declared.url()).await,
+            BadRequest,
+            &size_limit_message(),
+        );
+
+        // Undeclared: aborted while streaming, well before all 256 MiB have been sent.
+        let undeclared = HttpFixture::start(UNSIZED_OK.to_string(), 4096).await;
+        assert_error!(
+            fetcher.fetch(&undeclared.url()).await,
+            BadRequest,
+            &size_limit_message(),
+        );
+        assert!(undeclared.body_sent.load(Ordering::SeqCst) < 64 * 1024 * 1024);
+
+        // Exactly the limit still passes.
+        let exact = HttpFixture::start(UNSIZED_OK.to_string(), MAX_IMAGE_BYTES / 65536).await;
+        assert_eq!(
+            fetcher.fetch(&exact.url()).await.unwrap().len(),
+            MAX_IMAGE_BYTES
+        );
+    }
+
+    #[tokio::test]
+    async fn test_fetch_limits_data_uris() {
+        let fetcher = TextureFetcher::new(10, 60, TextureAccess::default());
+        let data_uri = |len: usize| {
+            let payload = base64::engine::general_purpose::STANDARD.encode(vec![0u8; len]);
+            format!("data:image/png;base64,{payload}")
+        };
+        let accepted = fetcher.fetch(&data_uri(MAX_IMAGE_BYTES)).await.unwrap();
+        assert_eq!(accepted.len(), MAX_IMAGE_BYTES);
+        for len in [
+            MAX_IMAGE_BYTES + 1,
+            MAX_IMAGE_BYTES + 2,
+            MAX_IMAGE_BYTES + 3,
+        ] {
+            assert_error!(
+                fetcher.fetch(&data_uri(len)).await,
+                BadRequest,
+                &size_limit_message(),
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_fetch_rejects_local_paths_by_default() {
+        let existing = std::env::current_exe().unwrap();
+        let fetcher = TextureFetcher::new(10, 60, TextureAccess::default());
+        for target in [existing.to_str().unwrap(), "Cargo.toml", "/nonexistent"] {
+            assert_error!(fetcher.fetch(target).await, BadRequest, "Target must be");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_fetch_confines_local_paths_to_texture_dir() {
+        // The crate directory stands in for the texture directory.
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let access = TextureAccess {
+            networks: NetworkPolicy::default(),
+            local_root: Some(LocalTextureRoot::new(&root).unwrap()),
+        };
+        let fetcher = TextureFetcher::new(10, 60, access);
+        let manifest = std::fs::read(root.join("Cargo.toml")).unwrap();
+        assert_eq!(fetcher.fetch("Cargo.toml").await.unwrap(), manifest);
+        for target in ["../../Cargo.toml", "/etc/passwd", "missing.png"] {
+            assert_error!(fetcher.fetch(target).await, BadRequest, "Target must be");
+        }
+    }
+
+    #[test]
+    fn test_extract_textures_rejects_non_http_urls() {
+        let player_id = "00000000000000000000000000000001";
+        let extract = |textures: serde_json::Value| {
+            let value = base64::engine::general_purpose::STANDARD
+                .encode(serde_json::json!({ "textures": textures }).to_string());
+            let profile = serde_json::json!({
+                "properties": [{ "name": "textures", "value": value }]
+            });
+            extract_textures_from_profile(&profile, player_id)
+        };
+        let public = "https://textures.minecraft.net/texture/abc";
+
+        let (skin, cape, _) = extract(serde_json::json!({
+            "SKIN": { "url": public }, "CAPE": { "url": public }
+        }))
+        .unwrap();
+        assert_eq!(skin, public);
+        assert_eq!(cape.as_deref(), Some(public));
+
+        for url in [
+            "/etc/passwd",
+            "skins/logo.png",
+            "file:///etc/passwd",
+            "data:image/png;base64,AAAA",
+        ] {
+            for textures in [
+                serde_json::json!({ "SKIN": { "url": url } }),
+                serde_json::json!({ "SKIN": { "url": public }, "CAPE": { "url": url } }),
+            ] {
+                assert!(
+                    matches!(extract(textures), Err(AppError::BadRequest(_))),
+                    "{url}"
+                );
             }
-        });
-
-        let fetcher =
-            TextureFetcher::new(1, 1).with_profile_api_base(&format!("http://{origin_addr}"));
-
-        let err = fetcher.resolve_mojang_player("Steve").await.unwrap_err();
-        assert_fetch_error_mentions(&err, "redirect");
-        // The redirect was refused, not followed: the 200 was never fetched.
-        assert_eq!(connections.load(Ordering::SeqCst), 1);
+        }
     }
 }
