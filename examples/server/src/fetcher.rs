@@ -35,27 +35,68 @@ pub struct CacheLimits {
     pub ttl: Duration,
 }
 
-impl CacheLimits {
-    /// Moka enforces a single capacity, so entries are weighed by size, but by no less than an
-    /// equal share of `max_bytes`: small entries then run into `max_entries`, large ones into
+#[cfg(test)]
+pub const TEST_CACHE: CacheLimits = CacheLimits {
+    max_entries: 100,
+    max_bytes: 64 * 1024 * 1024,
+    ttl: Duration::from_secs(60),
+};
+
+/// Texture bytes by URL, bounded by [`CacheLimits`].
+#[derive(Clone)]
+struct TextureCache {
+    entries: Cache<String, Vec<u8>>,
+    /// Inserting an entry of at least this size evicts right away.
+    eager_eviction_size: u64,
+}
+
+impl TextureCache {
+    /// Moka enforces a single capacity, so an entry weighs its size, but at least `min_weight`,
+    /// an equal share of `max_bytes`: small entries then run into `max_entries`, large ones into
     /// `max_bytes`, and no mix of them exceeds either.
-    fn build(self) -> Cache<String, Vec<u8>> {
-        let share = match self.max_bytes.checked_div(self.max_entries) {
+    fn new(limits: CacheLimits) -> Self {
+        let min_weight = match limits.max_bytes.checked_div(limits.max_entries) {
             Some(share) => share.clamp(1, u32::MAX.into()) as u32,
             None => 1,
         };
-        let capacity = u64::from(share)
-            .saturating_mul(self.max_entries)
-            .min(self.max_bytes);
-        Cache::builder()
-            // The key is the client-supplied URL, which can itself be large.
-            .weigher(move |key: &String, bytes: &Vec<u8>| {
-                u32::try_from(key.len() + bytes.len()).map_or(u32::MAX, |size| size.max(share))
+        let capacity = u64::from(min_weight)
+            .saturating_mul(limits.max_entries)
+            .min(limits.max_bytes);
+        let entries = Cache::builder()
+            .weigher(move |url: &String, bytes: &Vec<u8>| {
+                entry_size(url, bytes).map_or(u32::MAX, |size| size.max(min_weight))
             })
             .max_capacity(capacity)
-            .time_to_live(self.ttl)
-            .build()
+            .time_to_live(limits.ttl)
+            .build();
+        Self {
+            entries,
+            eager_eviction_size: limits.max_bytes / 4096,
+        }
     }
+
+    async fn get(&self, url: &str) -> Option<Vec<u8>> {
+        self.entries.get(url).await
+    }
+
+    async fn insert(&self, url: String, bytes: Vec<u8>) {
+        // Moka could not count anything larger in full.
+        let Some(size) = entry_size(&url, &bytes) else {
+            return;
+        };
+        self.entries.insert(url, bytes).await;
+        // Moka evicts in batches, after 64 to 384 inserts. That is cheap and exceeds the limit by
+        // less than 10% (384 / 4096) for small entries, but by hundreds of MB for large ones.
+        // Evicting at once takes a lock shared by all inserts, so only large entries do it.
+        if u64::from(size) >= self.eager_eviction_size {
+            self.entries.run_pending_tasks().await;
+        }
+    }
+}
+
+/// Size of a cache entry. The URL is chosen by the client and can itself be large.
+fn entry_size(url: &str, bytes: &[u8]) -> Option<u32> {
+    u32::try_from(url.len() + bytes.len()).ok()
 }
 
 /// Base URLs of the identity-provider APIs that resolve player names.
@@ -91,7 +132,7 @@ pub struct TextureFetcher {
     /// deployments that reach the internet only through a proxy can still look up players.
     api_client: reqwest::Client,
     profile_apis: ProfileApis,
-    cache: Cache<String, Vec<u8>>,
+    cache: TextureCache,
 }
 
 impl TextureFetcher {
@@ -106,7 +147,7 @@ impl TextureFetcher {
             access,
             api_client,
             profile_apis: ProfileApis::default(),
-            cache: cache.build(),
+            cache: TextureCache::new(cache),
         }
     }
 
@@ -201,9 +242,6 @@ impl TextureFetcher {
         }
 
         self.cache.insert(target.to_string(), bytes.clone()).await;
-        // Evictions are otherwise batched, which would let a burst of large textures overshoot the
-        // limit by hundreds of MB.
-        self.cache.run_pending_tasks().await;
         Ok(bytes)
     }
 
@@ -693,11 +731,6 @@ mod tests {
         }
     }
 
-    const TEST_CACHE: CacheLimits = CacheLimits {
-        max_entries: 10,
-        max_bytes: 64 * 1024 * 1024,
-        ttl: Duration::from_secs(60),
-    };
     const EMPTY_OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     const UNSIZED_OK: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
 
@@ -1049,10 +1082,13 @@ mod tests {
     }
 
     /// Entry count and total size, keys included, of what `cache` holds.
-    fn cache_usage(cache: &Cache<String, Vec<u8>>) -> (usize, usize) {
-        cache.iter().fold((0, 0), |(entries, size), (key, bytes)| {
-            (entries + 1, size + key.len() + bytes.len())
-        })
+    fn cache_usage(cache: &TextureCache) -> (usize, usize) {
+        cache
+            .entries
+            .iter()
+            .fold((0, 0), |(entries, size), (key, bytes)| {
+                (entries + 1, size + key.len() + bytes.len())
+            })
     }
 
     #[tokio::test]
@@ -1086,19 +1122,20 @@ mod tests {
             (8, 8000, 8001, 0),
             (0, 8000, 10, 0),
             (8, 0, 10, 0),
+            // The equal share per entry (8 GiB) exceeds the largest weight Moka can express.
+            (2, 1 << 34, 10, 2),
         ] {
-            let cache = CacheLimits {
+            let cache = TextureCache::new(CacheLimits {
                 max_entries,
                 max_bytes,
                 ttl: Duration::from_secs(60),
-            }
-            .build();
+            });
             for i in 0..100 {
                 // Two-byte keys, counted as part of the entry.
                 let bytes = vec![0; usize::saturating_sub(entry_size, 2)];
                 cache.insert(format!("{i:02}"), bytes).await;
             }
-            cache.run_pending_tasks().await;
+            cache.entries.run_pending_tasks().await;
             let (entries, size) = cache_usage(&cache);
             let case = (max_entries, max_bytes, entry_size);
             assert_eq!(entries, expected, "{case:?}");
@@ -1106,18 +1143,46 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_cache_overshoots_by_less_than_ten_percent_between_evictions() {
+        let max_bytes = 4096 * 1024;
+        let cache = TextureCache::new(CacheLimits {
+            max_entries: 100_000,
+            max_bytes,
+            ttl: Duration::from_secs(60),
+        });
+        let mut inserts = tokio::task::JoinSet::new();
+        for task in 0..16 {
+            let cache = cache.clone();
+            inserts.spawn(async move {
+                for i in 0..1000 {
+                    // Just below the size that evicts at once.
+                    let url = format!("{task:02}/{i:03}");
+                    let bytes = vec![0; 1023 - url.len()];
+                    cache.insert(url, bytes).await;
+                    if i % 50 == 0 {
+                        let (_, size) = cache_usage(&cache);
+                        assert!(size as u64 <= max_bytes * 11 / 10, "{size} bytes cached");
+                    }
+                }
+            });
+        }
+        while let Some(result) = inserts.join_next().await {
+            result.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn test_cache_counts_keys_towards_the_byte_limit() {
-        let cache = CacheLimits {
+        let cache = TextureCache::new(CacheLimits {
             max_entries: 100,
             max_bytes: 10_000,
             ttl: Duration::from_secs(60),
-        }
-        .build();
+        });
         for i in 0..100 {
             cache.insert(format!("{i:01000}"), Vec::new()).await;
         }
-        cache.run_pending_tasks().await;
+        cache.entries.run_pending_tasks().await;
         assert_eq!(cache_usage(&cache), (10, 10_000));
     }
 

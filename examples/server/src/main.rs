@@ -188,13 +188,8 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fetcher::TEST_CACHE;
     use crate::test_fixtures::{encode_png, wrap_ico};
-
-    const TEST_CACHE: CacheLimits = CacheLimits {
-        max_entries: 100,
-        max_bytes: 64 * 1024 * 1024,
-        ttl: Duration::from_secs(60),
-    };
 
     async fn serve(app: Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
