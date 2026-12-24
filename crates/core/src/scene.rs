@@ -50,12 +50,17 @@ impl Scene {
 
         for character in &self.characters {
             let pos = character.position;
+            // The collision box (1.8 tall, 0.5 half-width) understates the
+            // rendered silhouette: front faces sit ~0.25 units toward the
+            // camera, and the hat/jacket outer layer extends the mesh to
+            // roughly 2.17 tall and 0.55 half-width. Pad both so auto-framing
+            // leaves a real margin instead of clipping sleeves and hats.
             let height = if character.nametag.is_some() {
-                2.3
+                2.7
             } else {
-                1.8
+                2.2
             };
-            let radius = 0.5;
+            let radius = 0.6;
 
             min_x = min_x.min(pos.x - radius);
             max_x = max_x.max(pos.x + radius);
@@ -172,7 +177,30 @@ mod tests {
         offset_scene.add_character(c3);
         offset_scene.auto_frame_camera(60.0, 16.0 / 9.0);
         assert!((offset_scene.camera.target[0] - 10.0).abs() < 1e-4);
-        assert!((offset_scene.camera.target[1] - 5.9).abs() < 1e-4);
+        assert!((offset_scene.camera.target[1] - 6.1).abs() < 1e-4);
         assert!((offset_scene.camera.target[2] - 10.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn auto_frame_zooms_out_for_portrait_aspect() {
+        let mut scene = Scene::default();
+        let mut c1 = Character::empty_for_test();
+        c1.position = Vector3::new(-2.0, 0.0, 0.0);
+        let mut c2 = Character::empty_for_test();
+        c2.position = Vector3::new(2.0, 0.0, 0.0);
+        scene.add_character(c1);
+        scene.add_character(c2);
+
+        scene.auto_frame_camera(60.0, 16.0 / 9.0);
+        let landscape_scale = scene.camera.scale;
+
+        scene.auto_frame_camera(60.0, 600.0 / 1200.0);
+        assert!(
+            scene.camera.scale < landscape_scale,
+            "portrait framing must zoom out further than landscape \
+             ({} >= {})",
+            scene.camera.scale,
+            landscape_scale
+        );
     }
 }

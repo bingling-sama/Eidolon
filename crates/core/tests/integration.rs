@@ -1158,6 +1158,58 @@ fn scene_multi_character_render_and_depth_occlusion() {
 }
 
 #[test]
+fn scene_auto_frame_keeps_spread_characters_inside_both_orientations() {
+    let renderer = make_renderer();
+    let mut left = Character::from_body(
+        renderer
+            .load_body(&resource_str("bingling_sama.png"), SkinType::Classic)
+            .expect("load left body"),
+    );
+    left.position = cgmath::Vector3::new(-1.0, 0.0, 0.0);
+    let mut right = Character::from_body(
+        renderer
+            .load_body(&resource_str("bingling_sama.png"), SkinType::Classic)
+            .expect("load right body"),
+    );
+    right.position = cgmath::Vector3::new(1.0, 0.0, 0.0);
+
+    let mut scene = Scene::with_characters(vec![left, right], Camera::default());
+
+    // Frame with the actual output aspect and render at that size: both
+    // orientations must keep every character strictly inside the canvas.
+    scene.auto_frame_camera(60.0, 16.0 / 9.0);
+    let landscape = renderer
+        .render_scene(&scene, 1280, 720)
+        .expect("landscape render");
+
+    scene.auto_frame_camera(60.0, 600.0 / 1200.0);
+    let portrait = renderer
+        .render_scene(&scene, 600, 1200)
+        .expect("portrait render");
+
+    for (name, image) in [("landscape", landscape), ("portrait", portrait)] {
+        assert!(
+            image.pixels().filter(|pixel| pixel[3] > 32).count() > 2000,
+            "{name}: expected visible character pixels"
+        );
+        assert!(
+            !opaque_touches_border(&image),
+            "{name}: characters are clipped by the image border"
+        );
+    }
+}
+
+fn opaque_touches_border(image: &image::RgbaImage) -> bool {
+    let (width, height) = image.dimensions();
+    let rows = [0, height - 1];
+    let cols = [0, width - 1];
+    image
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel[3] > 32)
+        .any(|(x, y, _)| rows.contains(&y) || cols.contains(&x))
+}
+
+#[test]
 fn scene_model_hybrid_classic_and_slim() {
     let renderer = make_renderer();
     let classic_body = renderer
