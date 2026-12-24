@@ -10,7 +10,7 @@ mod worker;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::{
     routing::{get, post},
@@ -22,7 +22,7 @@ use tower_http::trace::TraceLayer;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::fetcher::{TextureAccess, TextureFetcher};
+use crate::fetcher::{CacheLimits, TextureAccess, TextureFetcher};
 use crate::handlers::{
     health_handler, littleskin_image_handler, mojang_image_handler, render_get_handler,
     render_post_handler, render_scene_handler, root_handler, url_image_get_handler,
@@ -57,6 +57,10 @@ struct CliArgs {
     /// Maximum in-memory texture cache entries
     #[arg(long, default_value_t = 2048, env = "EIDOLON_CACHE_ENTRIES")]
     cache_entries: u64,
+
+    /// Maximum memory for cached textures in MB
+    #[arg(long, default_value_t = 256, env = "EIDOLON_CACHE_MAX_MB")]
+    cache_max_mb: u64,
 
     /// Texture cache time-to-live in seconds
     #[arg(long, default_value_t = 3600, env = "EIDOLON_CACHE_TTL")]
@@ -120,7 +124,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         networks: NetworkPolicy::new(args.allowed_networks),
         local_root,
     };
-    let fetcher = TextureFetcher::new(args.cache_entries, args.cache_ttl, access);
+    let cache = CacheLimits {
+        max_entries: args.cache_entries,
+        max_bytes: args.cache_max_mb.saturating_mul(1024 * 1024),
+        ttl: Duration::from_secs(args.cache_ttl),
+    };
+    let fetcher = TextureFetcher::new(cache, access);
     let worker_pool = RenderWorkerPool::new(args.workers.max(1), args.queue_capacity.max(1));
 
     let state = Arc::new(AppState {
@@ -200,6 +209,7 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fetcher::TEST_CACHE;
     use crate::test_fixtures::{encode_png, wrap_ico};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -267,7 +277,7 @@ mod tests {
             local_root: None,
         };
         serve(create_app(Arc::new(AppState {
-            fetcher: TextureFetcher::new(1000, 60, access)
+            fetcher: TextureFetcher::new(TEST_CACHE, access)
                 .with_max_downloads(NonZeroUsize::new(max_downloads).unwrap()),
             worker_pool: RenderWorkerPool::new(0, 10),
             scene_limits,
@@ -389,7 +399,7 @@ mod tests {
             local_root: None,
         };
         let base = serve(create_app(Arc::new(AppState {
-            fetcher: TextureFetcher::new(100, 60, access).with_profile_api_base(&profile_host),
+            fetcher: TextureFetcher::new(TEST_CACHE, access).with_profile_api_base(&profile_host),
             worker_pool: RenderWorkerPool::new(0, 10),
             scene_limits: SceneLimits::default(),
             start_time: Instant::now(),
@@ -452,6 +462,14 @@ mod tests {
     }
 
     #[test]
+    fn test_cli_parses_cache_limits() {
+        let args = CliArgs::try_parse_from(["eidolon-server"]).unwrap();
+        assert_eq!((args.cache_entries, args.cache_max_mb), (2048, 256));
+        let args = CliArgs::try_parse_from(["eidolon-server", "--cache-max-mb", "64"]).unwrap();
+        assert_eq!(args.cache_max_mb, 64);
+    }
+
+    #[test]
     fn test_cli_parses_texture_access_options() {
         let args = CliArgs::try_parse_from([
             "eidolon-server",
@@ -497,7 +515,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_api_endpoints() {
-        let fetcher = TextureFetcher::new(100, 60, TextureAccess::default());
+        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default());
         let worker_pool = RenderWorkerPool::new(0, 10);
         let state = Arc::new(AppState {
             fetcher,
@@ -663,7 +681,7 @@ mod tests {
 
         let worker_pool = RenderWorkerPool::new(1, 10);
         let state = Arc::new(AppState {
-            fetcher: TextureFetcher::new(100, 60, TextureAccess::default()),
+            fetcher: TextureFetcher::new(TEST_CACHE, TextureAccess::default()),
             worker_pool,
             scene_limits: SceneLimits::default(),
             start_time: Instant::now(),
@@ -754,7 +772,7 @@ mod tests {
             networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
             local_root: None,
         };
-        let fetcher = TextureFetcher::new(100, 60, access);
+        let fetcher = TextureFetcher::new(TEST_CACHE, access);
         let worker_pool = RenderWorkerPool::new(1, 10);
         let state = Arc::new(AppState {
             fetcher,
@@ -869,7 +887,7 @@ mod tests {
             networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
             local_root: None,
         };
-        let fetcher = TextureFetcher::new(100, 60, access);
+        let fetcher = TextureFetcher::new(TEST_CACHE, access);
         let worker_pool = RenderWorkerPool::new(1, 10);
         let state = Arc::new(AppState {
             fetcher,

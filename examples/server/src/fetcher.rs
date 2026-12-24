@@ -30,6 +30,79 @@ pub struct TextureAccess {
     pub local_root: Option<LocalTextureRoot>,
 }
 
+/// Bounds of the in-memory texture cache. Whichever is reached first evicts entries; setting
+/// either size to 0 disables caching.
+#[derive(Clone, Copy, Debug)]
+pub struct CacheLimits {
+    pub max_entries: u64,
+    pub max_bytes: u64,
+    pub ttl: Duration,
+}
+
+#[cfg(test)]
+pub const TEST_CACHE: CacheLimits = CacheLimits {
+    max_entries: 100,
+    max_bytes: 64 * 1024 * 1024,
+    ttl: Duration::from_secs(60),
+};
+
+/// Texture bytes by URL, bounded by [`CacheLimits`].
+#[derive(Clone)]
+struct TextureCache {
+    entries: Cache<String, Vec<u8>>,
+    /// Inserting an entry of at least this size evicts right away.
+    eager_eviction_size: u64,
+}
+
+impl TextureCache {
+    /// Moka enforces a single capacity, so an entry weighs its size, but at least `min_weight`,
+    /// an equal share of `max_bytes`: small entries then run into `max_entries`, large ones into
+    /// `max_bytes`, and no mix of them exceeds either.
+    fn new(limits: CacheLimits) -> Self {
+        let min_weight = match limits.max_bytes.checked_div(limits.max_entries) {
+            Some(share) => share.clamp(1, u32::MAX.into()) as u32,
+            None => 1,
+        };
+        let capacity = u64::from(min_weight)
+            .saturating_mul(limits.max_entries)
+            .min(limits.max_bytes);
+        let entries = Cache::builder()
+            .weigher(move |url: &String, bytes: &Vec<u8>| {
+                entry_size(url, bytes).map_or(u32::MAX, |size| size.max(min_weight))
+            })
+            .max_capacity(capacity)
+            .time_to_live(limits.ttl)
+            .build();
+        Self {
+            entries,
+            eager_eviction_size: limits.max_bytes / 4096,
+        }
+    }
+
+    async fn get(&self, url: &str) -> Option<Vec<u8>> {
+        self.entries.get(url).await
+    }
+
+    async fn insert(&self, url: String, bytes: Vec<u8>) {
+        // Moka could not count anything larger in full.
+        let Some(size) = entry_size(&url, &bytes) else {
+            return;
+        };
+        self.entries.insert(url, bytes).await;
+        // Moka evicts in batches, after 64 to 384 inserts. That is cheap and exceeds the limit by
+        // less than 10% (384 / 4096) for small entries, but by hundreds of MB for large ones.
+        // Evicting at once takes a lock shared by all inserts, so only large entries do it.
+        if u64::from(size) >= self.eager_eviction_size {
+            self.entries.run_pending_tasks().await;
+        }
+    }
+}
+
+/// Size of a cache entry. The URL is chosen by the client and can itself be large.
+fn entry_size(url: &str, bytes: &[u8]) -> Option<u32> {
+    u32::try_from(url.len() + bytes.len()).ok()
+}
+
 /// Base URLs of the identity-provider APIs that resolve player names.
 #[derive(Clone)]
 struct ProfileApis {
@@ -66,20 +139,15 @@ pub struct TextureFetcher {
     /// deployments that reach the internet only through a proxy can still look up players.
     api_client: reqwest::Client,
     profile_apis: ProfileApis,
-    cache: Cache<String, Vec<u8>>,
+    cache: TextureCache,
 }
 
 impl TextureFetcher {
-    pub fn new(max_cache_entries: u64, ttl_secs: u64, access: TextureAccess) -> Self {
+    pub fn new(cache: CacheLimits, access: TextureAccess) -> Self {
         let api_client = base_client_builder()
             .redirect(redirect::Policy::none())
             .build()
             .expect("Failed to initialize HTTP client");
-
-        let cache = Cache::builder()
-            .max_capacity(max_cache_entries)
-            .time_to_live(Duration::from_secs(ttl_secs))
-            .build();
 
         Self {
             texture_client: build_texture_client(&access.networks),
@@ -87,7 +155,7 @@ impl TextureFetcher {
             access,
             api_client,
             profile_apis: ProfileApis::default(),
-            cache,
+            cache: TextureCache::new(cache),
         }
     }
 
@@ -833,7 +901,7 @@ mod tests {
         let target = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
         let origin = HttpFixture::redirecting_to(&target.url()).await;
 
-        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default());
+        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default());
         let resp = fetcher.api_client.get(origin.url()).send().await.unwrap();
 
         // The 3xx response itself is returned instead of being followed.
@@ -846,7 +914,7 @@ mod tests {
     async fn test_mojang_profile_rejects_cross_domain_redirect() {
         let target = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
         let origin = HttpFixture::redirecting_to(&target.url()).await;
-        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default())
+        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default())
             .with_profile_api_base(&origin.base());
 
         assert_error!(
@@ -861,7 +929,7 @@ mod tests {
     async fn test_mojang_profile_rejects_same_host_redirect() {
         // The relative location points back at the fixture, so following it would connect again.
         let origin = HttpFixture::redirecting_to("/moved").await;
-        let fetcher = TextureFetcher::new(1, 1, TextureAccess::default())
+        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default())
             .with_profile_api_base(&origin.base());
 
         assert_error!(
@@ -876,20 +944,23 @@ mod tests {
         format!("exceeds maximum size of {MAX_IMAGE_MB}MB")
     }
 
-    fn fetcher_allowing(networks: &[&str]) -> TextureFetcher {
+    fn allowing(networks: &[&str]) -> TextureAccess {
         let blocks = networks.iter().map(|n| n.parse().unwrap()).collect();
-        let access = TextureAccess {
+        TextureAccess {
             networks: NetworkPolicy::new(blocks),
             local_root: None,
-        };
-        TextureFetcher::new(10, 60, access)
+        }
+    }
+
+    fn fetcher_allowing(networks: &[&str]) -> TextureFetcher {
+        TextureFetcher::new(TEST_CACHE, allowing(networks))
     }
 
     #[tokio::test]
     async fn test_fetch_never_contacts_disallowed_hosts() {
         let fixture = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
         let port = fixture.port;
-        let fetcher = TextureFetcher::new(10, 60, TextureAccess::default());
+        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default());
         for host in [
             "127.0.0.1",
             "127.1",
@@ -1064,7 +1135,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_fetch_limits_data_uris() {
-        let fetcher = TextureFetcher::new(10, 60, TextureAccess::default());
+        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default());
         let data_uri = |len: usize| {
             let payload = base64::engine::general_purpose::STANDARD.encode(vec![0u8; len]);
             format!("data:image/png;base64,{payload}")
@@ -1087,7 +1158,7 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_rejects_local_paths_by_default() {
         let existing = std::env::current_exe().unwrap();
-        let fetcher = TextureFetcher::new(10, 60, TextureAccess::default());
+        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default());
         for target in [existing.to_str().unwrap(), "Cargo.toml", "/nonexistent"] {
             assert_error!(fetcher.fetch(target).await, BadRequest, "Target must be");
         }
@@ -1101,7 +1172,7 @@ mod tests {
             networks: NetworkPolicy::default(),
             local_root: Some(LocalTextureRoot::new(&root).unwrap()),
         };
-        let fetcher = TextureFetcher::new(10, 60, access);
+        let fetcher = TextureFetcher::new(TEST_CACHE, access);
         let manifest = std::fs::read(root.join("Cargo.toml")).unwrap();
         assert_eq!(fetcher.fetch("Cargo.toml").await.unwrap(), manifest);
         for target in ["../../Cargo.toml", "/etc/passwd", "missing.png"] {
@@ -1145,5 +1216,127 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Entry count and total size, keys included, of what `cache` holds.
+    fn cache_usage(cache: &TextureCache) -> (usize, usize) {
+        cache
+            .entries
+            .iter()
+            .fold((0, 0), |(entries, size), (key, bytes)| {
+                (entries + 1, size + key.len() + bytes.len())
+            })
+    }
+
+    #[tokio::test]
+    async fn test_cache_stays_within_byte_limit() {
+        let fixture = HttpFixture::start(UNSIZED_OK.to_string(), MAX_IMAGE_BYTES / 65536).await;
+        let max_bytes = 3 * MAX_IMAGE_BYTES as u64;
+        let limits = CacheLimits {
+            max_entries: 2048,
+            max_bytes,
+            ttl: Duration::from_secs(60),
+        };
+        let fetcher = TextureFetcher::new(limits, allowing(&["127.0.0.1"]));
+        for i in 0..12 {
+            let bytes = fetcher.fetch(&format!("{}?{i}", fixture.url())).await;
+            assert_eq!(bytes.unwrap().len(), MAX_IMAGE_BYTES);
+            let (_, size) = cache_usage(&fetcher.cache);
+            assert!(size as u64 <= max_bytes, "{size} bytes cached");
+        }
+        assert!(cache_usage(&fetcher.cache).0 > 0);
+    }
+
+    #[tokio::test]
+    async fn test_cache_limits_hold_for_any_entry_size() {
+        for (max_entries, max_bytes, entry_size, expected) in [
+            // Small entries are bounded by their number, large ones by their size.
+            (8, 8000, 10, 8),
+            (8, 8000, 1000, 8),
+            (8, 8000, 2000, 4),
+            (7, 8000, 10, 7),
+            // An entry larger than the whole cache is not kept.
+            (8, 8000, 8001, 0),
+            (0, 8000, 10, 0),
+            (8, 0, 10, 0),
+            // The equal share per entry (8 GiB) exceeds the largest weight Moka can express.
+            (2, 1 << 34, 10, 2),
+        ] {
+            let cache = TextureCache::new(CacheLimits {
+                max_entries,
+                max_bytes,
+                ttl: Duration::from_secs(60),
+            });
+            for i in 0..100 {
+                // Two-byte keys, counted as part of the entry.
+                let bytes = vec![0; usize::saturating_sub(entry_size, 2)];
+                cache.insert(format!("{i:02}"), bytes).await;
+            }
+            cache.entries.run_pending_tasks().await;
+            let (entries, size) = cache_usage(&cache);
+            let case = (max_entries, max_bytes, entry_size);
+            assert_eq!(entries, expected, "{case:?}");
+            assert!(size as u64 <= max_bytes, "{case:?}: {size} bytes cached");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_cache_overshoots_by_less_than_ten_percent_between_evictions() {
+        let max_bytes = 4096 * 1024;
+        let cache = TextureCache::new(CacheLimits {
+            max_entries: 100_000,
+            max_bytes,
+            ttl: Duration::from_secs(60),
+        });
+        let mut inserts = tokio::task::JoinSet::new();
+        for task in 0..16 {
+            let cache = cache.clone();
+            inserts.spawn(async move {
+                for i in 0..1000 {
+                    // Just below the size that evicts at once.
+                    let url = format!("{task:02}/{i:03}");
+                    let bytes = vec![0; 1023 - url.len()];
+                    cache.insert(url, bytes).await;
+                    if i % 50 == 0 {
+                        let (_, size) = cache_usage(&cache);
+                        assert!(size as u64 <= max_bytes * 11 / 10, "{size} bytes cached");
+                    }
+                }
+            });
+        }
+        while let Some(result) = inserts.join_next().await {
+            result.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn test_cache_counts_keys_towards_the_byte_limit() {
+        let cache = TextureCache::new(CacheLimits {
+            max_entries: 100,
+            max_bytes: 10_000,
+            ttl: Duration::from_secs(60),
+        });
+        for i in 0..100 {
+            cache.insert(format!("{i:01000}"), Vec::new()).await;
+        }
+        cache.entries.run_pending_tasks().await;
+        assert_eq!(cache_usage(&cache), (10, 10_000));
+    }
+
+    #[tokio::test]
+    async fn test_cache_serves_repeats_until_ttl_expires() {
+        let fixture = HttpFixture::start(UNSIZED_OK.to_string(), 1).await;
+        let limits = CacheLimits {
+            ttl: Duration::from_millis(500),
+            ..TEST_CACHE
+        };
+        let fetcher = TextureFetcher::new(limits, allowing(&["127.0.0.1"]));
+        for _ in 0..3 {
+            fetcher.fetch(&fixture.url()).await.unwrap();
+        }
+        assert_eq!(fixture.connections(), 1);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        fetcher.fetch(&fixture.url()).await.unwrap();
+        assert_eq!(fixture.connections(), 2);
     }
 }

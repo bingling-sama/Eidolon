@@ -82,8 +82,12 @@ pub fn run_render(
         }
 
         info!("Loading scene from config: {}", config_path.display());
-        let loaded_scene =
-            load_scene_from_config(&renderer, config_path, CameraOverrides::from(&scene))?;
+        let loaded_scene = load_scene_from_config(
+            &renderer,
+            config_path,
+            CameraOverrides::from(&scene),
+            (viewport.width, viewport.height),
+        )?;
         info!(
             "Scene loaded with {} characters",
             loaded_scene.characters.len()
