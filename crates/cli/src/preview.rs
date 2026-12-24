@@ -216,8 +216,12 @@ impl PreviewInteraction {
     fn update_camera_pan(&self, base: cgmath::Vector3<f32>, camera: &mut Camera) {
         let (right, up) = camera.screen_axes();
         let distance_per_pixel = 0.005 / camera.scale;
-        let new_target = base - (right * self.pan_x + up * self.pan_y) * distance_per_pixel;
-        camera.target = [new_target.x, new_target.y, new_target.z];
+        // Recompute from the drag's base position and apply the accumulated
+        // offset once, so incremental cursor moves never compound on top of a
+        // previously panned target (one 20px drag == two 10px drags).
+        let offset = (right * self.pan_x + up * self.pan_y) * distance_per_pixel;
+        camera.target = [base.x, base.y, base.z];
+        camera.pan(-offset.x, -offset.y);
     }
 
     pub fn update_pan(&self, position: &mut cgmath::Vector3<f32>, camera: &Camera) {
@@ -639,6 +643,26 @@ mod tests {
         assert_ne!(camera.target, initial_target);
         assert_eq!(camera.yaw, 180.0);
         assert_eq!(camera.pitch, 90.0);
+    }
+
+    #[test]
+    fn preview_pan_matches_one_drag_of_twenty_pixels_and_two_drags_of_ten() {
+        let mut single = PreviewInteraction::default();
+        let mut single_camera = Camera::default();
+        single.mouse_input(MouseButton::Left, true);
+        single.cursor_moved_camera(100.0, 100.0, &mut single_camera);
+        single.cursor_moved_camera(120.0, 100.0, &mut single_camera);
+
+        let mut split = PreviewInteraction::default();
+        let mut split_camera = Camera::default();
+        split.mouse_input(MouseButton::Left, true);
+        split.cursor_moved_camera(100.0, 100.0, &mut split_camera);
+        split.cursor_moved_camera(110.0, 100.0, &mut split_camera);
+        split.mouse_input(MouseButton::Left, false);
+        split.mouse_input(MouseButton::Left, true);
+        split.cursor_moved_camera(120.0, 100.0, &mut split_camera);
+
+        assert_eq!(single_camera.target, split_camera.target);
     }
 
     #[test]
