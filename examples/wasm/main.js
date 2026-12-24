@@ -462,6 +462,22 @@ function syncBackground() {
   }
 }
 
+// Build "<span>name</span> <span class=file-tag ...>tag</span>" without
+// innerHTML so user-controlled file names can never inject markup (DOM XSS).
+function setFileLabel(el, name, tagText, tagClass) {
+  el.replaceChildren();
+  const nameSpan = document.createElement("span");
+  nameSpan.textContent = name;
+  el.appendChild(nameSpan);
+  if (tagText && tagClass) {
+    el.appendChild(document.createTextNode(" "));
+    const tagSpan = document.createElement("span");
+    tagSpan.className = `file-tag ${tagClass}`;
+    tagSpan.textContent = tagText;
+    el.appendChild(tagSpan);
+  }
+}
+
 // ---- File picker ----
 fileInput.addEventListener("change", () => {
   const file = fileInput.files?.[0];
@@ -500,10 +516,13 @@ fileInput.addEventListener("change", () => {
       if (rep.kind === "cape" || rep.kind === "elytra") {
         fileInput.value = "";
         fileName.textContent = "";
-        accessoryFileName.innerHTML =
-          `<span>${file.name}</span> <span class="file-tag badge-cape">${
-            rep.kind === "elytra" ? "Elytra" : "Cape"
-          }</span>`;
+        accessoryFileName.textContent = "";
+        setFileLabel(
+          accessoryFileName,
+          file.name,
+          rep.kind === "elytra" ? "Elytra" : "Cape",
+          "badge-cape",
+        );
         accessoryBytes = bytes;
         selectAccessoryMode.value = rep.kind === "elytra" ? "elytra" : "cape";
         applyAccessory();
@@ -515,8 +534,7 @@ fileInput.addEventListener("change", () => {
         ? "Legacy 64x32 (Auto 2x)"
         : (rep.is_hd ? `HD (${rep.hd_scale}x)` : "Standard");
       const tagClass = rep.can_auto_upgrade ? "badge-warn" : "badge-skin";
-      fileName.innerHTML =
-        `<span>${file.name}</span> <span class="file-tag ${tagClass}">${tagText}</span>`;
+      setFileLabel(fileName, file.name, tagText, tagClass);
     } catch (e) {
       console.debug("Texture inspection failed:", e);
       fileName.textContent = file.name;
@@ -603,8 +621,7 @@ accessoryInput.addEventListener("change", () => {
 
         const kindLabel = report.kind === "elytra" ? "Elytra" : "Cape";
         const tagText = report.is_hd ? `${kindLabel} (${report.hd_scale}x HD)` : kindLabel;
-        accessoryFileName.innerHTML =
-          `<span>${file.name}</span> <span class="file-tag badge-cape">${tagText}</span>`;
+        setFileLabel(accessoryFileName, file.name, tagText, "badge-cape");
 
         if (report.kind === "elytra") {
           selectAccessoryMode.value = "elytra";
@@ -808,18 +825,48 @@ btnExport.addEventListener("click", async () => {
 });
 
 // ---- Helpers ----
+// Build the error empty-state via DOM APIs so user-controlled strings
+// (e.g. file names passed as title/detail) render as plain text.
 function showError(title, detail) {
-  resultDiv.innerHTML = `
-    <div class="empty-state">
-      <div class="icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-          <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>
-          <line x1="12" y1="16" x2="12.01" y2="16"/>
-        </svg>
-      </div>
-      <h2>${title}</h2>
-      <p>${detail || "Try a different skin file."}</p>
-    </div>`;
+  resultDiv.replaceChildren();
+
+  const state = document.createElement("div");
+  state.className = "empty-state";
+
+  const icon = document.createElement("div");
+  icon.className = "icon";
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  const circle = document.createElementNS(svgNS, "circle");
+  circle.setAttribute("cx", "12");
+  circle.setAttribute("cy", "12");
+  circle.setAttribute("r", "10");
+  const line1 = document.createElementNS(svgNS, "line");
+  line1.setAttribute("x1", "12");
+  line1.setAttribute("y1", "8");
+  line1.setAttribute("x2", "12");
+  line1.setAttribute("y2", "12");
+  const line2 = document.createElementNS(svgNS, "line");
+  line2.setAttribute("x1", "12");
+  line2.setAttribute("y1", "16");
+  line2.setAttribute("x2", "12.01");
+  line2.setAttribute("y2", "16");
+  svg.append(circle, line1, line2);
+  icon.appendChild(svg);
+
+  const h2 = document.createElement("h2");
+  h2.textContent = title;
+
+  const p = document.createElement("p");
+  p.textContent = detail || "Try a different skin file.";
+
+  state.append(icon, h2, p);
+  resultDiv.appendChild(state);
 }
 
 updatePlayButton();
