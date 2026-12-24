@@ -225,6 +225,7 @@ Renders a 3D scene containing multiple characters specified in JSON. If `camera`
 }
 ```
 
+- A scene has 1 to 64 characters.
 - Each character supports: `skin` (or `skinUrl`), `cape` (or `capeUrl`), `elytra` (or `elytraUrl`), `skin_type` (or `slim`), `position` (or `pos_x`, `pos_y`, `pos_z`), `rotation` (or `rot_x`, `rot_y`, `rot_z`), `posture`, `nametag`, and joint angle overrides.
 - Returns `image/png` or `image/webp`.
 
@@ -258,7 +259,7 @@ the endpoint returns HTTP 503:
 - **Upstream Rate Limits**: Unauthenticated profile lookups against Mojang (`api.mojang.com` / `sessionserver.mojang.com`) are throttled by Mojang (~600 requests / 10 minutes per IP). LittleSkin endpoints also apply per-IP rate limits.
 - **Texture Caching**: Downloaded texture bytes are cached in an in-memory LRU cache (`--cache-entries`, `--cache-ttl`).
 - **Memory Footprint**: `/url/json/all` concurrently renders three separate views and encodes them to base64, which temporarily allocates multiple image buffers. Ensure worker concurrency (`--workers`) matches host memory capacity.
-- **Texture Download Limits**: `--max-downloads` bounds the textures downloaded at the same time across all requests, and `--scene-downloads` how many of them a single scene may use; further downloads wait. A scene may have up to 64 characters. It is rejected with HTTP 400 once its textures exceed `--scene-max-mb` combined.
+- **Texture Download Limits**: `--max-downloads` bounds the textures downloaded at the same time across all requests, and `--scene-downloads` how many of them a single scene may use; further downloads wait. A scene is rejected with HTTP 400 once its textures exceed `--scene-max-mb` combined. Player lookups against Mojang and LittleSkin do not count as texture downloads.
 
 ## Testing
 

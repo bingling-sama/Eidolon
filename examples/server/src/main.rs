@@ -69,14 +69,14 @@ struct CliArgs {
     /// Maximum concurrent texture downloads for a single scene
     #[arg(
         long,
-        default_value_t = SceneLimits::default().max_downloads,
+        default_value_t = SceneLimits::default().concurrent_downloads,
         env = "EIDOLON_SCENE_DOWNLOADS"
     )]
     scene_downloads: NonZeroUsize,
 
     /// Maximum combined size of a scene's textures in MB
     #[arg(long, default_value_t = SceneLimits::default().max_mb, env = "EIDOLON_SCENE_MAX_MB")]
-    scene_max_mb: usize,
+    scene_max_mb: NonZeroUsize,
 
     /// Directory local texture paths may be read from; local paths are rejected when unset
     #[arg(long, value_name = "DIR", env = "EIDOLON_TEXTURE_DIR")]
@@ -127,7 +127,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fetcher: fetcher.with_max_downloads(args.max_downloads),
         worker_pool,
         scene_limits: SceneLimits {
-            max_downloads: args.scene_downloads,
+            concurrent_downloads: args.scene_downloads,
             max_mb: args.scene_max_mb,
         },
         start_time: Instant::now(),
@@ -286,10 +286,10 @@ mod tests {
             .unwrap()
     }
 
-    fn scene_limits(max_downloads: usize, max_mb: usize) -> SceneLimits {
+    fn scene_limits(concurrent_downloads: usize, max_mb: usize) -> SceneLimits {
         SceneLimits {
-            max_downloads: NonZeroUsize::new(max_downloads).unwrap(),
-            max_mb,
+            concurrent_downloads: NonZeroUsize::new(concurrent_downloads).unwrap(),
+            max_mb: NonZeroUsize::new(max_mb).unwrap(),
         }
     }
 
@@ -474,7 +474,7 @@ mod tests {
         let parse = |args: &[&str]| CliArgs::try_parse_from([&["eidolon-server"], args].concat());
         let limits = |args: CliArgs| {
             let downloads = (args.max_downloads.get(), args.scene_downloads.get());
-            (downloads, args.scene_max_mb)
+            (downloads, args.scene_max_mb.get())
         };
         assert_eq!(limits(parse(&[]).unwrap()), ((32, 8), 64));
 
@@ -485,9 +485,14 @@ mod tests {
         ];
         assert_eq!(limits(parse(&args).unwrap()), ((100, 20), 128));
 
-        // Without any slot, downloads would wait forever.
-        assert!(parse(&["--max-downloads=0"]).is_err());
-        assert!(parse(&["--scene-downloads=0"]).is_err());
+        // Zero would make downloads wait forever, or reject every scene.
+        for option in [
+            "--max-downloads=0",
+            "--scene-downloads=0",
+            "--scene-max-mb=0",
+        ] {
+            assert!(parse(&[option]).is_err(), "{option}");
+        }
     }
 
     #[tokio::test]

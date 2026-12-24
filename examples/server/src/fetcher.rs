@@ -1,11 +1,12 @@
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
 use moka::future::Cache;
 use reqwest::{redirect, Url};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tracing::{debug, warn};
 
 use crate::error::AppError;
@@ -52,7 +53,8 @@ pub struct TextureFetcher {
     /// Downloads textures from untrusted URLs. Built from `access.networks`, so `access` must not
     /// change after construction.
     texture_client: reqwest::Client,
-    /// One permit per texture download, held until its body has been read.
+    /// One permit per texture download, held until its body has been read. The profile lookups of
+    /// `api_client` do not take one.
     download_slots: Arc<Semaphore>,
     access: TextureAccess,
     /// Queries the fixed identity-provider APIs. Redirects are never
@@ -107,6 +109,16 @@ impl TextureFetcher {
     }
 
     pub async fn fetch(&self, target: &str) -> Result<Vec<u8>, AppError> {
+        self.fetch_within(target, &ByteBudget::unlimited()).await
+    }
+
+    /// Fetch `target`, taking its size from `budget`. Fails as soon as the budget is exceeded, for
+    /// http(s) targets before or while downloading.
+    pub async fn fetch_within(
+        &self,
+        target: &str,
+        budget: &ByteBudget,
+    ) -> Result<Vec<u8>, AppError> {
         let target = target.trim();
         if target.is_empty() {
             return Err(AppError::BadRequest("Target URL is empty".to_string()));
@@ -115,18 +127,18 @@ impl TextureFetcher {
         // 1. Data URI (e.g. data:image/png;base64,...)
         if let Some(rest) = target.strip_prefix("data:") {
             if let Some((_, data)) = rest.split_once(";base64,") {
-                return decode_data_uri_payload(data.trim());
+                return budget.charge(decode_data_uri_payload(data.trim())?);
             }
         }
 
         // 2. HTTP / HTTPS URL
         if let Some(url) = parse_http_url(target) {
-            return self.fetch_url(target, url).await;
+            return self.fetch_url(target, url, budget).await;
         }
 
         // 3. Local file below the configured texture directory
         if let Some(root) = &self.access.local_root {
-            return read_local_texture(root.clone(), target).await;
+            return budget.charge(read_local_texture(root.clone(), target).await?);
         }
 
         Err(unsupported_target(
@@ -135,10 +147,15 @@ impl TextureFetcher {
         ))
     }
 
-    async fn fetch_url(&self, target: &str, url: Url) -> Result<Vec<u8>, AppError> {
+    async fn fetch_url(
+        &self,
+        target: &str,
+        url: Url,
+        budget: &ByteBudget,
+    ) -> Result<Vec<u8>, AppError> {
         if let Some(cached) = self.cache.get(target).await {
             debug!("Texture cache hit: {}", target);
-            return Ok(cached);
+            return budget.charge(cached);
         }
 
         let blocked = || {
@@ -150,11 +167,7 @@ impl TextureFetcher {
             .check_url(&url)
             .map_err(|_| blocked())?;
 
-        let _slot = self
-            .download_slots
-            .acquire()
-            .await
-            .map_err(|e| AppError::Internal(format!("Texture download slots closed: {e}")))?;
+        let _slot = acquire_slot(&self.download_slots).await?;
 
         debug!("Fetching texture from network: {}", target);
         let mut response = self.texture_client.get(url).send().await.map_err(|e| {
@@ -173,14 +186,14 @@ impl TextureFetcher {
         }
 
         let too_large = || image_too_large(&format!("Texture '{target}'"));
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_IMAGE_BYTES as u64)
-        {
-            return Err(too_large());
+        if let Some(length) = response.content_length() {
+            if length > MAX_IMAGE_BYTES as u64 {
+                return Err(too_large());
+            }
+            budget.check(length)?;
         }
 
-        // Content-Length may be absent, so also stop as soon as the body outgrows the limit.
+        // Content-Length may be absent, so also stop as soon as the body outgrows either limit.
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|e| {
             AppError::FetchError(format!("Failed to read response body for '{target}': {e}"))
@@ -188,6 +201,7 @@ impl TextureFetcher {
             if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
                 return Err(too_large());
             }
+            budget.take(chunk.len())?;
             bytes.extend_from_slice(&chunk);
         }
 
@@ -416,7 +430,64 @@ impl TextureFetcher {
     }
 }
 
-fn download_slots(limit: NonZeroUsize) -> Arc<Semaphore> {
+/// Bytes that the textures of one request may still take up, shared by its concurrent fetches.
+pub struct ByteBudget {
+    limit_mb: usize,
+    remaining: AtomicUsize,
+}
+
+impl ByteBudget {
+    pub fn new(limit_mb: NonZeroUsize) -> Self {
+        let limit_mb = limit_mb.get();
+        Self {
+            limit_mb,
+            remaining: AtomicUsize::new(limit_mb.saturating_mul(1024 * 1024)),
+        }
+    }
+
+    fn unlimited() -> Self {
+        Self::new(NonZeroUsize::MAX)
+    }
+
+    /// Fail if `bytes` more would exceed the budget, without taking them.
+    fn check(&self, bytes: u64) -> Result<(), AppError> {
+        if bytes > self.remaining.load(Ordering::Relaxed) as u64 {
+            return Err(self.exceeded());
+        }
+        Ok(())
+    }
+
+    fn take(&self, bytes: usize) -> Result<(), AppError> {
+        self.remaining
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                remaining.checked_sub(bytes)
+            })
+            .map(|_| ())
+            .map_err(|_| self.exceeded())
+    }
+
+    /// Take the size of an already loaded texture.
+    fn charge(&self, texture: Vec<u8>) -> Result<Vec<u8>, AppError> {
+        self.take(texture.len())?;
+        Ok(texture)
+    }
+
+    fn exceeded(&self) -> AppError {
+        AppError::BadRequest(format!(
+            "Textures exceed a combined size of {}MB",
+            self.limit_mb
+        ))
+    }
+}
+
+pub async fn acquire_slot(slots: &Semaphore) -> Result<SemaphorePermit<'_>, AppError> {
+    slots
+        .acquire()
+        .await
+        .map_err(|e| AppError::Internal(format!("Texture download slots closed: {e}")))
+}
+
+pub fn download_slots(limit: NonZeroUsize) -> Arc<Semaphore> {
     Arc::new(Semaphore::new(limit.get().min(Semaphore::MAX_PERMITS)))
 }
 
@@ -618,7 +689,6 @@ fn url_encode(input: &str) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -945,6 +1015,51 @@ mod tests {
             fetcher.fetch(&exact.url()).await.unwrap().len(),
             MAX_IMAGE_BYTES
         );
+    }
+
+    #[tokio::test]
+    async fn test_fetch_within_stops_at_the_shared_budget() {
+        let fetcher = fetcher_allowing(&["127.0.0.1"]);
+        let mb = |n| NonZeroUsize::new(n).unwrap();
+        let exceeded = "combined size of 1MB";
+
+        // Declared up front: rejected without waiting for a body that never arrives, although
+        // the texture on its own would be small enough.
+        let declared = HttpFixture::start(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                1024 * 1024 + 1
+            ),
+            0,
+        )
+        .await;
+        let budget = ByteBudget::new(mb(1));
+        let result = fetcher.fetch_within(&declared.url(), &budget).await;
+        assert_error!(result, BadRequest, exceeded);
+
+        // Undeclared: aborted while streaming, well before all 256 MiB have been sent.
+        let undeclared = HttpFixture::start(UNSIZED_OK.to_string(), 4096).await;
+        let budget = ByteBudget::new(mb(1));
+        let result = fetcher.fetch_within(&undeclared.url(), &budget).await;
+        assert_error!(result, BadRequest, exceeded);
+        assert!(undeclared.body_sent.load(Ordering::SeqCst) < 64 * 1024 * 1024);
+
+        // Downloads, cache hits, and data URIs all count: 12 + 3 + 1 times 64 KiB fill 1 MB.
+        let budget = ByteBudget::new(mb(1));
+        let large = HttpFixture::start(UNSIZED_OK.to_string(), 12).await;
+        let small = HttpFixture::start(UNSIZED_OK.to_string(), 1).await;
+        fetcher.fetch_within(&large.url(), &budget).await.unwrap();
+        for _ in 0..3 {
+            fetcher.fetch_within(&small.url(), &budget).await.unwrap();
+        }
+        assert_eq!(small.connections(), 1);
+        let payload = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 65536]);
+        let data_uri = format!("data:image/png;base64,{payload}");
+        fetcher.fetch_within(&data_uri, &budget).await.unwrap();
+        for target in [small.url(), data_uri] {
+            let result = fetcher.fetch_within(&target, &budget).await;
+            assert_error!(result, BadRequest, exceeded);
+        }
     }
 
     #[tokio::test]
