@@ -54,7 +54,7 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 Every endpoint accepts the same targets for skins, capes, and elytra, each limited to 10 MB:
 
 - **`http(s)` URL**: Only public addresses are contacted. Loopback, private, link-local, and other special-purpose addresses are rejected with HTTP 400, also when a host name resolves to one or a redirect leads to one. To load textures from your own network, list its addresses, e.g. `--allowed-networks 192.168.1.0/24,fd00:1234::/32`. Texture downloads do not use `HTTP_PROXY` / `HTTPS_PROXY`, because a proxy would bypass this check.
-- **Base64 data URI**: `data:image/png;base64,...`. Request bodies are capped at 2 MB, so pass larger images by URL.
+- **Base64 data URI**: `data:image/png;base64,...`. The 10 MB limit applies to the decoded image, but a separate 2 MB limit on the whole request body (the default of the web framework, not a texture limit) is reached first. Pass larger images by URL.
 - **Local file**: Rejected unless `--texture-dir` is set. Paths are relative to that directory; anything outside it, including through `..` or symlinks, is rejected. Only the server operator should be able to write to it.
 
 ## API Endpoints

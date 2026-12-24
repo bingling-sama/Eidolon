@@ -53,6 +53,10 @@ pub struct TextureFetcher {
     /// Queries the fixed identity-provider APIs. Redirects are never
     /// followed, so a compromised provider cannot steer the server toward
     /// arbitrary addresses via a 3xx response.
+    ///
+    /// Unlike `texture_client`, this one deliberately keeps the system proxy and DNS resolver: its
+    /// hosts are fixed rather than chosen by clients, so there is no target address to check, and
+    /// deployments that reach the internet only through a proxy can still look up players.
     api_client: reqwest::Client,
     profile_apis: ProfileApis,
     cache: Cache<String, Vec<u8>>,
@@ -596,33 +600,82 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    /// Serves a single request with `response` and returns the bound address.
-    async fn one_shot_server(response: Vec<u8>) -> std::net::SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 2048];
-            let _ = sock.read(&mut buf).await.unwrap();
-            let _ = sock.write_all(&response).await;
-        });
-        addr
+    /// HTTP fixture on 127.0.0.1 that answers every connection with `head`, followed by
+    /// `body_chunks` chunks of 64 KiB. Counts the connections and body bytes it handled.
+    struct HttpFixture {
+        port: u16,
+        connections: Arc<AtomicUsize>,
+        body_sent: Arc<AtomicUsize>,
     }
 
-    fn redirect_response(location: std::net::SocketAddr) -> Vec<u8> {
-        format!(
-            "HTTP/1.1 302 Found\r\nLocation: http://{location}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        )
-        .into_bytes()
-    }
-
-    fn assert_fetch_error_mentions(err: &AppError, needle: &str) {
-        match err {
-            AppError::FetchError(msg) => {
-                assert!(msg.contains(needle), "unexpected error message: {msg}")
+    impl HttpFixture {
+        async fn start(head: String, body_chunks: usize) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let connections = Arc::new(AtomicUsize::new(0));
+            let body_sent = Arc::new(AtomicUsize::new(0));
+            let (connection_count, sent_count) = (connections.clone(), body_sent.clone());
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    connection_count.fetch_add(1, Ordering::SeqCst);
+                    let (head, sent_count) = (head.clone(), sent_count.clone());
+                    tokio::spawn(async move {
+                        let mut request = [0u8; 4096];
+                        let _ = stream.read(&mut request).await;
+                        if stream.write_all(head.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        let chunk = vec![0u8; 64 * 1024];
+                        for _ in 0..body_chunks {
+                            if stream.write_all(&chunk).await.is_err() {
+                                return;
+                            }
+                            sent_count.fetch_add(chunk.len(), Ordering::SeqCst);
+                        }
+                    });
+                }
+            });
+            Self {
+                port,
+                connections,
+                body_sent,
             }
-            other => panic!("expected AppError::FetchError, got {other:?}"),
         }
+
+        async fn redirecting_to(location: &str) -> Self {
+            let head = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            );
+            Self::start(head, 0).await
+        }
+
+        fn base(&self) -> String {
+            format!("http://127.0.0.1:{}", self.port)
+        }
+
+        fn url(&self) -> String {
+            format!("{}/skin.png", self.base())
+        }
+
+        fn connections(&self) -> usize {
+            self.connections.load(Ordering::SeqCst)
+        }
+    }
+
+    const EMPTY_OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const UNSIZED_OK: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+
+    /// Assert that `$result` is the given `AppError` variant with a message containing `$expected`.
+    macro_rules! assert_error {
+        ($result:expr, $variant:ident, $expected:expr $(,)?) => {{
+            let (result, expected) = ($result, $expected);
+            assert!(
+                matches!(&result, Err(AppError::$variant(message)) if message.contains(expected)),
+                "expected {} containing {expected:?}, got {result:?}",
+                stringify!($variant)
+            );
+        }};
     }
 
     #[test]
@@ -685,149 +738,51 @@ mod tests {
 
     #[tokio::test]
     async fn test_api_client_rejects_redirect() {
-        // Redirect target that must never be contacted; counted if it is.
-        let target_hits = Arc::new(AtomicUsize::new(0));
-        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let target_addr = target.local_addr().unwrap();
-        let hits = target_hits.clone();
-        tokio::spawn(async move {
-            while let Ok((mut sock, _)) = target.accept().await {
-                hits.fetch_add(1, Ordering::SeqCst);
-                let mut buf = [0u8; 2048];
-                let _ = sock.read(&mut buf).await;
-                let _ = sock
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                    .await;
-            }
-        });
-
-        let origin_addr = one_shot_server(redirect_response(target_addr)).await;
-        let origin_url = format!("http://{origin_addr}/");
+        let target = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
+        let origin = HttpFixture::redirecting_to(&target.url()).await;
 
         let fetcher = TextureFetcher::new(1, 1, TextureAccess::default());
-        let resp = fetcher.api_client.get(&origin_url).send().await.unwrap();
+        let resp = fetcher.api_client.get(origin.url()).send().await.unwrap();
 
         // The 3xx response itself is returned instead of being followed.
         assert_eq!(resp.status(), reqwest::StatusCode::FOUND);
-        assert_eq!(resp.url().as_str(), origin_url);
-        assert_eq!(
-            target_hits.load(Ordering::SeqCst),
-            0,
-            "redirect target was contacted"
-        );
+        assert_eq!(resp.url().as_str(), origin.url());
+        assert_eq!(target.connections(), 0, "redirect target was contacted");
     }
 
     #[tokio::test]
     async fn test_mojang_profile_rejects_cross_domain_redirect() {
-        // Bound then dropped: if the client followed the redirect, the
-        // connection would be refused and the error would not mention it.
-        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let target_addr = target.local_addr().unwrap();
-        drop(target);
-
-        let origin_addr = one_shot_server(redirect_response(target_addr)).await;
+        let target = HttpFixture::start(EMPTY_OK.to_string(), 0).await;
+        let origin = HttpFixture::redirecting_to(&target.url()).await;
         let fetcher = TextureFetcher::new(1, 1, TextureAccess::default())
-            .with_profile_api_base(&format!("http://{origin_addr}"));
+            .with_profile_api_base(&origin.base());
 
-        let err = fetcher.resolve_mojang_player("Steve").await.unwrap_err();
-        assert_fetch_error_mentions(&err, "redirect");
+        assert_error!(
+            fetcher.resolve_mojang_player("Steve").await,
+            FetchError,
+            "refusing to follow"
+        );
+        assert_eq!(target.connections(), 0, "redirect target was contacted");
     }
 
     #[tokio::test]
     async fn test_mojang_profile_rejects_same_host_redirect() {
-        // First connection gets a same-host redirect; a second connection
-        // (only reachable by following it) would resolve successfully.
-        let connections = Arc::new(AtomicUsize::new(0));
-        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin_addr = origin.local_addr().unwrap();
-        let count = connections.clone();
-        tokio::spawn(async move {
-            while let Ok((mut sock, _)) = origin.accept().await {
-                let n = count.fetch_add(1, Ordering::SeqCst);
-                let mut buf = [0u8; 2048];
-                let _ = sock.read(&mut buf).await;
-                if n == 0 {
-                    let _ = sock.write_all(&redirect_response(origin_addr)).await;
-                } else {
-                    let _ = sock
-                        .write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 41\r\nConnection: close\r\n\r\n{\"id\":\"00000000000000000000000000000001\"}",
-                        )
-                        .await;
-                }
-            }
-        });
-
+        // The relative location points back at the fixture, so following it would connect again.
+        let origin = HttpFixture::redirecting_to("/moved").await;
         let fetcher = TextureFetcher::new(1, 1, TextureAccess::default())
-            .with_profile_api_base(&format!("http://{origin_addr}"));
+            .with_profile_api_base(&origin.base());
 
-        let err = fetcher.resolve_mojang_player("Steve").await.unwrap_err();
-        assert_fetch_error_mentions(&err, "redirect");
-        // The redirect was refused, not followed: the 200 was never fetched.
-        assert_eq!(connections.load(Ordering::SeqCst), 1);
+        assert_error!(
+            fetcher.resolve_mojang_player("Steve").await,
+            FetchError,
+            "refusing to follow"
+        );
+        assert_eq!(origin.connections(), 1);
     }
 
-    /// HTTP fixture on 127.0.0.1 that answers every connection with `head`, followed by
-    /// `body_chunks` chunks of 64 KiB. Counts the connections and body bytes it handled.
-    struct HttpFixture {
-        port: u16,
-        connections: Arc<AtomicUsize>,
-        body_sent: Arc<AtomicUsize>,
+    fn size_limit_message() -> String {
+        format!("exceeds maximum size of {MAX_IMAGE_MB}MB")
     }
-
-    impl HttpFixture {
-        async fn start(head: String, body_chunks: usize) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let connections = Arc::new(AtomicUsize::new(0));
-            let body_sent = Arc::new(AtomicUsize::new(0));
-            let (connection_count, sent_count) = (connections.clone(), body_sent.clone());
-            tokio::spawn(async move {
-                while let Ok((mut stream, _)) = listener.accept().await {
-                    connection_count.fetch_add(1, Ordering::SeqCst);
-                    let (head, sent_count) = (head.clone(), sent_count.clone());
-                    tokio::spawn(async move {
-                        let mut request = [0u8; 4096];
-                        let _ = stream.read(&mut request).await;
-                        if stream.write_all(head.as_bytes()).await.is_err() {
-                            return;
-                        }
-                        let chunk = vec![0u8; 64 * 1024];
-                        for _ in 0..body_chunks {
-                            if stream.write_all(&chunk).await.is_err() {
-                                return;
-                            }
-                            sent_count.fetch_add(chunk.len(), Ordering::SeqCst);
-                        }
-                    });
-                }
-            });
-            Self {
-                port,
-                connections,
-                body_sent,
-            }
-        }
-
-        async fn redirecting_to(location: &str) -> Self {
-            let head = format!(
-                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\
-                 Connection: close\r\n\r\n"
-            );
-            Self::start(head, 0).await
-        }
-
-        fn url(&self) -> String {
-            format!("http://127.0.0.1:{}/skin.png", self.port)
-        }
-
-        fn connections(&self) -> usize {
-            self.connections.load(Ordering::SeqCst)
-        }
-    }
-
-    const EMPTY_OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    const UNSIZED_OK: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
 
     fn fetcher_allowing(networks: &[&str]) -> TextureFetcher {
         let blocks = networks.iter().map(|n| n.parse().unwrap()).collect();
@@ -836,14 +791,6 @@ mod tests {
             local_root: None,
         };
         TextureFetcher::new(10, 60, access)
-    }
-
-    #[track_caller]
-    fn assert_bad_request(result: Result<Vec<u8>, AppError>, expected: &str) {
-        match result {
-            Err(AppError::BadRequest(message)) if message.contains(expected) => {}
-            other => panic!("expected BadRequest containing {expected:?}, got {other:?}"),
-        }
     }
 
     #[tokio::test]
@@ -867,7 +814,11 @@ mod tests {
             "LOCALHOST",
         ] {
             let target = format!("http://{host}:{port}/skin.png");
-            assert_bad_request(fetcher.fetch(&target).await, "disallowed address");
+            assert_error!(
+                fetcher.fetch(&target).await,
+                BadRequest,
+                "disallowed address"
+            );
         }
         for target in [
             "http://169.254.169.254/latest/meta-data/",
@@ -875,7 +826,11 @@ mod tests {
             "https://192.168.1.1/",
             "HTTP://169.254.169.254/",
         ] {
-            assert_bad_request(fetcher.fetch(target).await, "disallowed address");
+            assert_error!(
+                fetcher.fetch(target).await,
+                BadRequest,
+                "disallowed address"
+            );
         }
         assert_eq!(fixture.connections(), 0);
     }
@@ -900,7 +855,11 @@ mod tests {
             format!("http://[::ffff:127.0.0.2]:{}/", internal.port),
         ] {
             let first = HttpFixture::redirecting_to(&location).await;
-            assert_bad_request(fetcher.fetch(&first.url()).await, "disallowed address");
+            assert_error!(
+                fetcher.fetch(&first.url()).await,
+                BadRequest,
+                "disallowed address"
+            );
             assert_eq!(first.connections(), 1);
         }
         assert_eq!(internal.connections(), 0);
@@ -943,20 +902,22 @@ mod tests {
             0,
         )
         .await;
-        assert_bad_request(
+        assert_error!(
             fetcher.fetch(&declared.url()).await,
-            "exceeds maximum size of 10MB",
+            BadRequest,
+            &size_limit_message(),
         );
 
         // Undeclared: aborted while streaming, well before all 256 MiB have been sent.
         let undeclared = HttpFixture::start(UNSIZED_OK.to_string(), 4096).await;
-        assert_bad_request(
+        assert_error!(
             fetcher.fetch(&undeclared.url()).await,
-            "exceeds maximum size of 10MB",
+            BadRequest,
+            &size_limit_message(),
         );
         assert!(undeclared.body_sent.load(Ordering::SeqCst) < 64 * 1024 * 1024);
 
-        // Exactly 10 MB still passes.
+        // Exactly the limit still passes.
         let exact = HttpFixture::start(UNSIZED_OK.to_string(), MAX_IMAGE_BYTES / 65536).await;
         assert_eq!(
             fetcher.fetch(&exact.url()).await.unwrap().len(),
@@ -978,9 +939,10 @@ mod tests {
             MAX_IMAGE_BYTES + 2,
             MAX_IMAGE_BYTES + 3,
         ] {
-            assert_bad_request(
+            assert_error!(
                 fetcher.fetch(&data_uri(len)).await,
-                "exceeds maximum size of 10MB",
+                BadRequest,
+                &size_limit_message(),
             );
         }
     }
@@ -990,7 +952,7 @@ mod tests {
         let existing = std::env::current_exe().unwrap();
         let fetcher = TextureFetcher::new(10, 60, TextureAccess::default());
         for target in [existing.to_str().unwrap(), "Cargo.toml", "/nonexistent"] {
-            assert_bad_request(fetcher.fetch(target).await, "Target must be");
+            assert_error!(fetcher.fetch(target).await, BadRequest, "Target must be");
         }
     }
 
@@ -1006,7 +968,7 @@ mod tests {
         let manifest = std::fs::read(root.join("Cargo.toml")).unwrap();
         assert_eq!(fetcher.fetch("Cargo.toml").await.unwrap(), manifest);
         for target in ["../../Cargo.toml", "/etc/passwd", "missing.png"] {
-            assert_bad_request(fetcher.fetch(target).await, "Target must be");
+            assert_error!(fetcher.fetch(target).await, BadRequest, "Target must be");
         }
     }
 
