@@ -621,4 +621,89 @@ mod tests {
             );
         }
     }
+
+    /// POST renders depend on the request body, so their responses must not
+    /// declare `public` cacheability: a shared cache keyed on the URL could
+    /// replay one user's result for another user's body. GET renders keep
+    /// their public cache policy.
+    #[tokio::test]
+    async fn test_post_renders_are_not_publicly_cacheable() {
+        if eidolon_core::renderer::Renderer::new().is_err() {
+            return;
+        }
+
+        // Local fixture server serving a valid skin.
+        let fixture_app = Router::new().route("/skin-ok", get(fixture_valid_skin_handler));
+        let fixture_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind fixture listener");
+        let fixture_addr = fixture_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(fixture_listener, fixture_app).await;
+        });
+
+        let access = TextureAccess {
+            networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
+            local_root: None,
+        };
+        let fetcher = TextureFetcher::new(100, 60, access);
+        let worker_pool = RenderWorkerPool::new(1, 10);
+        let state = Arc::new(AppState {
+            fetcher,
+            worker_pool,
+            start_time: Instant::now(),
+        });
+        let app = create_app(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind server listener");
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+        let skin_url = format!("http://{fixture_addr}/skin-ok");
+
+        for (path, body) in [
+            ("/render", format!(r#"{{"skinUrl":"{skin_url}"}}"#)),
+            (
+                "/scene/render",
+                format!(r#"{{"characters":[{{"skinUrl":"{skin_url}"}}]}}"#),
+            ),
+        ] {
+            let res = client
+                .post(format!("http://{addr}{path}"))
+                .header("Content-Type", "application/json")
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), reqwest::StatusCode::OK, "POST {path}");
+            let cache_control = res
+                .headers()
+                .get(reqwest::header::CACHE_CONTROL)
+                .expect("POST response must carry Cache-Control")
+                .to_str()
+                .unwrap();
+            assert!(
+                !cache_control.contains("public"),
+                "POST {path} must not be publicly cacheable, got: {cache_control}"
+            );
+        }
+
+        let res = client
+            .get(format!("http://{addr}/render?skinUrl={skin_url}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::OK, "GET /render");
+        let cache_control = res
+            .headers()
+            .get(reqwest::header::CACHE_CONTROL)
+            .expect("GET response must carry Cache-Control")
+            .to_str()
+            .unwrap();
+        assert_eq!(cache_control, "public, max-age=86400", "GET /render");
+    }
 }

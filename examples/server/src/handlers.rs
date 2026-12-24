@@ -33,7 +33,7 @@ pub async fn render_get_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<RenderQuery>,
 ) -> Result<Response, AppError> {
-    handle_render(state, query, RenderMode::Single).await
+    handle_render(state, query, RenderMode::Single, true).await
 }
 
 pub async fn render_post_handler(
@@ -43,7 +43,7 @@ pub async fn render_post_handler(
     body: axum::body::Bytes,
 ) -> Result<Response, AppError> {
     let resolved_query = parse_post_query(query, &headers, body)?;
-    handle_render(state, resolved_query, RenderMode::Single).await
+    handle_render(state, resolved_query, RenderMode::Single, false).await
 }
 
 fn parse_post_query(
@@ -102,7 +102,7 @@ pub async fn url_image_get_handler(
 ) -> Result<Response, AppError> {
     let mode = parse_view_mode(&view)?;
     query.format = Some("png".to_string());
-    handle_render(state, query, mode).await
+    handle_render(state, query, mode, true).await
 }
 
 /// Handler for POST /url/image/:view
@@ -116,7 +116,7 @@ pub async fn url_image_post_handler(
     let mode = parse_view_mode(&view)?;
     let mut resolved_query = parse_post_query(query, &headers, body)?;
     resolved_query.format = Some("png".to_string());
-    handle_render(state, resolved_query, mode).await
+    handle_render(state, resolved_query, mode, false).await
 }
 
 /// Handler for GET /url/json/all
@@ -124,7 +124,7 @@ pub async fn url_json_all_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<RenderQuery>,
 ) -> Result<Response, AppError> {
-    handle_render(state, query, RenderMode::JsonAll).await
+    handle_render(state, query, RenderMode::JsonAll, true).await
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -161,7 +161,7 @@ pub async fn mojang_image_handler(
         rq.slim = Some(is_slim);
     }
     rq.format = Some("png".to_string());
-    handle_render(state, rq, mode).await
+    handle_render(state, rq, mode, true).await
 }
 
 /// Handler for GET /littleskin/image/:view?name=...
@@ -191,13 +191,25 @@ pub async fn littleskin_image_handler(
         rq.slim = Some(is_slim);
     }
     rq.format = Some("png".to_string());
-    handle_render(state, rq, mode).await
+    handle_render(state, rq, mode, true).await
+}
+
+/// Cache-Control for render responses. Responses to POST renders depend on
+/// the request body (skinUrl/capeUrl/pose), so shared caches keyed only on
+/// the URL must not store and replay them across different bodies.
+fn cache_control_header(cacheable: bool) -> &'static str {
+    if cacheable {
+        "public, max-age=86400"
+    } else {
+        "no-store, no-cache, must-revalidate"
+    }
 }
 
 async fn handle_render(
     state: Arc<AppState>,
     query: RenderQuery,
     mode: RenderMode,
+    cacheable: bool,
 ) -> Result<Response, AppError> {
     let start = Instant::now();
 
@@ -250,11 +262,9 @@ async fn handle_render(
 
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
-    let cache_control = if mode == RenderMode::JsonAll {
-        "no-store, no-cache, must-revalidate"
-    } else {
-        "public, max-age=86400"
-    };
+    // JsonAll carries user-provided URLs/values and is never cached; every
+    // other mode is only publicly cacheable for GET renders.
+    let cache_control = cache_control_header(cacheable && mode != RenderMode::JsonAll);
     headers.insert(header::CACHE_CONTROL, cache_control.parse().unwrap());
     headers.insert("X-Render-Time-Ms", elapsed_ms.to_string().parse().unwrap());
 
@@ -370,7 +380,7 @@ pub async fn render_scene_handler(
     headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
     headers.insert(
         header::CACHE_CONTROL,
-        "public, max-age=86400".parse().unwrap(),
+        cache_control_header(false).parse().unwrap(),
     );
     headers.insert("X-Render-Time-Ms", elapsed_ms.to_string().parse().unwrap());
 
@@ -382,4 +392,20 @@ pub async fn health_handler(State(state): State<Arc<AppState>>) -> impl IntoResp
         "status": "ok",
         "uptime_secs": state.start_time.elapsed().as_secs(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_control_policy_for_get_and_post_renders() {
+        // GET renders may be cached publicly; POST renders depend on the
+        // request body and must never be stored by shared caches.
+        assert_eq!(cache_control_header(true), "public, max-age=86400");
+        assert_eq!(
+            cache_control_header(false),
+            "no-store, no-cache, must-revalidate"
+        );
+    }
 }
