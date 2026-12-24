@@ -46,6 +46,9 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 | `--queue-capacity`   | `EIDOLON_QUEUE_CAPACITY`   | `256`     | Maximum pending render queue depth                      |
 | `--cache-entries`    | `EIDOLON_CACHE_ENTRIES`    | `2048`    | Max in-memory texture cache count                       |
 | `--cache-ttl`        | `EIDOLON_CACHE_TTL`        | `3600`    | Texture cache TTL in seconds                            |
+| `--max-downloads`    | `EIDOLON_MAX_DOWNLOADS`    | `32`      | Max concurrent texture downloads, all requests combined |
+| `--scene-downloads`  | `EIDOLON_SCENE_DOWNLOADS`  | `8`       | Max concurrent texture downloads for one scene          |
+| `--scene-max-mb`     | `EIDOLON_SCENE_MAX_MB`     | `64`      | Max combined size of one scene's textures in MB         |
 | `--texture-dir`      | `EIDOLON_TEXTURE_DIR`      | unset     | Directory local texture paths may be read from          |
 | `--allowed-networks` | `EIDOLON_ALLOWED_NETWORKS` | unset     | Non-public IPs or CIDR blocks texture URLs may point to |
 
@@ -255,7 +258,7 @@ the endpoint returns HTTP 503:
 - **Upstream Rate Limits**: Unauthenticated profile lookups against Mojang (`api.mojang.com` / `sessionserver.mojang.com`) are throttled by Mojang (~600 requests / 10 minutes per IP). LittleSkin endpoints also apply per-IP rate limits.
 - **Texture Caching**: Downloaded texture bytes are cached in an in-memory LRU cache (`--cache-entries`, `--cache-ttl`).
 - **Memory Footprint**: `/url/json/all` concurrently renders three separate views and encodes them to base64, which temporarily allocates multiple image buffers. Ensure worker concurrency (`--workers`) matches host memory capacity.
-- **Texture Download Limits**: At most 32 textures are downloaded at the same time across all requests, 8 of them for a single scene; further downloads wait. A scene may have up to 64 characters, and its textures up to 64 MB combined; larger scenes are rejected with HTTP 400.
+- **Texture Download Limits**: `--max-downloads` bounds the textures downloaded at the same time across all requests, and `--scene-downloads` how many of them a single scene may use; further downloads wait. A scene may have up to 64 characters. It is rejected with HTTP 400 once its textures exceed `--scene-max-mb` combined.
 
 ## Testing
 

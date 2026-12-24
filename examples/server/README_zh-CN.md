@@ -46,6 +46,9 @@ cargo run --release -p eidolon-server -- --port 8080 --workers 2
 | `--queue-capacity`   | `EIDOLON_QUEUE_CAPACITY`   | `256`     | 待渲染任务队列容量                      |
 | `--cache-entries`    | `EIDOLON_CACHE_ENTRIES`    | `2048`    | 内存纹理缓存最大数量                    |
 | `--cache-ttl`        | `EIDOLON_CACHE_TTL`        | `3600`    | 纹理缓存存活时间（秒）                  |
+| `--max-downloads`    | `EIDOLON_MAX_DOWNLOADS`    | `32`      | 所有请求合计的纹理并发下载上限          |
+| `--scene-downloads`  | `EIDOLON_SCENE_DOWNLOADS`  | `8`       | 单个场景的纹理并发下载上限              |
+| `--scene-max-mb`     | `EIDOLON_SCENE_MAX_MB`     | `64`      | 单个场景的纹理总大小上限（MB）          |
 | `--texture-dir`      | `EIDOLON_TEXTURE_DIR`      | 未设置    | 允许读取本地纹理的目录                  |
 | `--allowed-networks` | `EIDOLON_ALLOWED_NETWORKS` | 未设置    | 纹理 URL 可指向的非公网 IP 或 CIDR 网段 |
 
@@ -254,7 +257,7 @@ worker 创建渲染器均失败）时，端点返回 HTTP 503：
 - **上游接口限流**：对 Mojang 官方接口（`api.mojang.com` / `sessionserver.mojang.com`）的未认证请求受 Mojang 频率限制（约每 10 分钟每 IP 600 次请求）。LittleSkin 接口亦有相应单 IP 频率限制。
 - **纹理缓存机制**：已下载的皮肤与披风二进制缓存于内存 LRU 缓存中（通过 `--cache-entries` 与 `--cache-ttl` 调整）。
 - **内存占用考量**：`/url/json/all` 端点会并发渲染 3 个视角并编码为 Base64，请求期间会短暂占用未压缩的 RGBA 帧缓冲显存与内存。配置并发数（`--workers`）时请匹配宿主机资源。
-- **纹理下载限制**：所有请求合计最多同时下载 32 张纹理，单个场景最多占其中 8 个，其余下载排队等待。一个场景最多 64 个角色，纹理合计不超过 64 MB，超出时以 HTTP 400 拒绝。
+- **纹理下载限制**：`--max-downloads` 限制所有请求合计同时下载的纹理数，`--scene-downloads` 限制单个场景最多占用其中几个，其余下载排队等待。一个场景最多 64 个角色，纹理合计超过 `--scene-max-mb` 时以 HTTP 400 拒绝。
 
 ## 自动化测试
 

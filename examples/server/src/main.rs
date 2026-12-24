@@ -7,6 +7,7 @@ mod target;
 mod test_fixtures;
 mod worker;
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -25,7 +26,7 @@ use crate::fetcher::{TextureAccess, TextureFetcher};
 use crate::handlers::{
     health_handler, littleskin_image_handler, mojang_image_handler, render_get_handler,
     render_post_handler, render_scene_handler, root_handler, url_image_get_handler,
-    url_image_post_handler, url_json_all_handler, AppState,
+    url_image_post_handler, url_json_all_handler, AppState, SceneLimits,
 };
 use crate::target::{CidrBlock, LocalTextureRoot, NetworkPolicy};
 use crate::worker::RenderWorkerPool;
@@ -60,6 +61,22 @@ struct CliArgs {
     /// Texture cache time-to-live in seconds
     #[arg(long, default_value_t = 3600, env = "EIDOLON_CACHE_TTL")]
     cache_ttl: u64,
+
+    /// Maximum concurrent texture downloads across all requests
+    #[arg(long, default_value_t = fetcher::DEFAULT_MAX_DOWNLOADS, env = "EIDOLON_MAX_DOWNLOADS")]
+    max_downloads: NonZeroUsize,
+
+    /// Maximum concurrent texture downloads for a single scene
+    #[arg(
+        long,
+        default_value_t = SceneLimits::default().max_downloads,
+        env = "EIDOLON_SCENE_DOWNLOADS"
+    )]
+    scene_downloads: NonZeroUsize,
+
+    /// Maximum combined size of a scene's textures in MB
+    #[arg(long, default_value_t = SceneLimits::default().max_mb, env = "EIDOLON_SCENE_MAX_MB")]
+    scene_max_mb: usize,
 
     /// Directory local texture paths may be read from; local paths are rejected when unset
     #[arg(long, value_name = "DIR", env = "EIDOLON_TEXTURE_DIR")]
@@ -107,8 +124,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let worker_pool = RenderWorkerPool::new(args.workers.max(1), args.queue_capacity.max(1));
 
     let state = Arc::new(AppState {
-        fetcher,
+        fetcher: fetcher.with_max_downloads(args.max_downloads),
         worker_pool,
+        scene_limits: SceneLimits {
+            max_downloads: args.scene_downloads,
+            max_mb: args.scene_max_mb,
+        },
         start_time: Instant::now(),
     });
 
@@ -179,8 +200,6 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fetcher::MAX_CONCURRENT_DOWNLOADS;
-    use crate::handlers::{MAX_CONCURRENT_SCENE_FETCHES, MAX_SCENE_TEXTURE_MB};
     use crate::test_fixtures::{encode_png, wrap_ico};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -242,14 +261,16 @@ mod tests {
 
     /// Server without render workers that may load textures from 127.0.0.1. A request whose
     /// textures were all fetched ends in 503.
-    async fn serve_without_workers() -> String {
+    async fn serve_without_workers(max_downloads: usize, scene_limits: SceneLimits) -> String {
         let access = TextureAccess {
             networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
             local_root: None,
         };
         serve(create_app(Arc::new(AppState {
-            fetcher: TextureFetcher::new(1000, 60, access),
+            fetcher: TextureFetcher::new(1000, 60, access)
+                .with_max_downloads(NonZeroUsize::new(max_downloads).unwrap()),
             worker_pool: RenderWorkerPool::new(0, 10),
+            scene_limits,
             start_time: Instant::now(),
         })))
         .await
@@ -265,20 +286,24 @@ mod tests {
             .unwrap()
     }
 
+    fn scene_limits(max_downloads: usize, max_mb: usize) -> SceneLimits {
+        SceneLimits {
+            max_downloads: NonZeroUsize::new(max_downloads).unwrap(),
+            max_mb,
+        }
+    }
+
     #[tokio::test]
     async fn test_texture_downloads_share_a_global_limit() {
         let host = TextureHost::start(b"texture".to_vec(), Duration::from_millis(50)).await;
-        let base = serve_without_workers().await;
+        let base = serve_without_workers(20, scene_limits(6, 64)).await;
         let slots = ["skin", "cape", "elytra"];
 
         // A single scene stays below the limit, however many textures it has.
         let response = post_scene(base.clone(), host.full_scene("alone", &slots)).await;
         assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(host.requests.load(Ordering::SeqCst), 64 * slots.len());
-        assert_eq!(
-            host.peak.load(Ordering::SeqCst),
-            MAX_CONCURRENT_SCENE_FETCHES
-        );
+        assert_eq!(host.peak.load(Ordering::SeqCst), 6);
 
         // Scenes and single renders together do not exceed it either.
         let mut requests = tokio::task::JoinSet::new();
@@ -296,24 +321,20 @@ mod tests {
                 reqwest::StatusCode::SERVICE_UNAVAILABLE
             );
         }
-        assert_eq!(host.peak.load(Ordering::SeqCst), MAX_CONCURRENT_DOWNLOADS);
+        assert_eq!(host.peak.load(Ordering::SeqCst), 20);
     }
 
     #[tokio::test]
     async fn test_scene_stops_fetching_once_over_the_size_limit() {
-        const TEXTURE_MB: usize = 10;
-        let texture = vec![0; TEXTURE_MB * 1024 * 1024];
+        let texture = vec![0; 10 * 1024 * 1024];
         let host = TextureHost::start(texture, Duration::ZERO).await;
-        let base = serve_without_workers().await;
+        let base = serve_without_workers(20, scene_limits(3, 45)).await;
 
         let response = post_scene(base, host.full_scene("large", &["skin"])).await;
         assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
         let requests = host.requests.load(Ordering::SeqCst);
-        let needed = MAX_SCENE_TEXTURE_MB / TEXTURE_MB + 1;
-        assert!(
-            requests < needed + MAX_CONCURRENT_SCENE_FETCHES,
-            "{requests} textures requested"
-        );
+        // The fifth texture exceeds 45 MB, with up to two more in progress by then.
+        assert!((5..=7).contains(&requests), "{requests} textures requested");
 
         // The remaining fetches are not continued in the background.
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -370,6 +391,7 @@ mod tests {
         let base = serve(create_app(Arc::new(AppState {
             fetcher: TextureFetcher::new(100, 60, access).with_profile_api_base(&profile_host),
             worker_pool: RenderWorkerPool::new(0, 10),
+            scene_limits: SceneLimits::default(),
             start_time: Instant::now(),
         })))
         .await;
@@ -447,6 +469,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_cli_parses_download_limits() {
+        let parse = |args: &[&str]| CliArgs::try_parse_from([&["eidolon-server"], args].concat());
+        let limits = |args: CliArgs| {
+            let downloads = (args.max_downloads.get(), args.scene_downloads.get());
+            (downloads, args.scene_max_mb)
+        };
+        assert_eq!(limits(parse(&[]).unwrap()), ((32, 8), 64));
+
+        let args = [
+            "--max-downloads=100",
+            "--scene-downloads=20",
+            "--scene-max-mb=128",
+        ];
+        assert_eq!(limits(parse(&args).unwrap()), ((100, 20), 128));
+
+        // Without any slot, downloads would wait forever.
+        assert!(parse(&["--max-downloads=0"]).is_err());
+        assert!(parse(&["--scene-downloads=0"]).is_err());
+    }
+
     #[tokio::test]
     async fn test_http_api_endpoints() {
         let fetcher = TextureFetcher::new(100, 60, TextureAccess::default());
@@ -454,6 +497,7 @@ mod tests {
         let state = Arc::new(AppState {
             fetcher,
             worker_pool,
+            scene_limits: SceneLimits::default(),
             start_time: Instant::now(),
         });
 
@@ -616,6 +660,7 @@ mod tests {
         let state = Arc::new(AppState {
             fetcher: TextureFetcher::new(100, 60, TextureAccess::default()),
             worker_pool,
+            scene_limits: SceneLimits::default(),
             start_time: Instant::now(),
         });
         let app = create_app(state);
@@ -709,6 +754,7 @@ mod tests {
         let state = Arc::new(AppState {
             fetcher,
             worker_pool,
+            scene_limits: SceneLimits::default(),
             start_time: Instant::now(),
         });
         let app = create_app(state);
@@ -823,6 +869,7 @@ mod tests {
         let state = Arc::new(AppState {
             fetcher,
             worker_pool,
+            scene_limits: SceneLimits::default(),
             start_time: Instant::now(),
         });
         let app = create_app(state);

@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,8 +17,7 @@ const MAX_IMAGE_BYTES: usize = MAX_IMAGE_MB * 1024 * 1024;
 const MAX_IMAGE_BASE64_LEN: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
 /// Redirects followed after the initial request.
 const MAX_TEXTURE_REDIRECTS: usize = 10;
-/// Texture downloads in progress at any time, across all requests.
-pub const MAX_CONCURRENT_DOWNLOADS: usize = 32;
+pub const DEFAULT_MAX_DOWNLOADS: NonZeroUsize = NonZeroUsize::new(32).unwrap();
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = "Eidolon-Render-Server/1.0";
 
@@ -81,12 +81,18 @@ impl TextureFetcher {
 
         Self {
             texture_client: build_texture_client(&access.networks),
-            download_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
+            download_slots: download_slots(DEFAULT_MAX_DOWNLOADS),
             access,
             api_client,
             profile_apis: ProfileApis::default(),
             cache,
         }
+    }
+
+    /// Run up to `limit` texture downloads at a time, across all requests.
+    pub fn with_max_downloads(mut self, limit: NonZeroUsize) -> Self {
+        self.download_slots = download_slots(limit);
+        self
     }
 
     /// Resolve player names against a local fixture instead of the real providers.
@@ -408,6 +414,10 @@ impl TextureFetcher {
             extract_textures_from_profile(&session_info, player_id)?;
         Ok((skin_url, cape_url, official_name, is_slim))
     }
+}
+
+fn download_slots(limit: NonZeroUsize) -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(limit.get().min(Semaphore::MAX_PERMITS)))
 }
 
 fn base_client_builder() -> reqwest::ClientBuilder {

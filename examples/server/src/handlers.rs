@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -19,6 +20,7 @@ use crate::worker::{JobPayload, RenderJob, RenderMode, RenderWorkerPool, SceneCh
 pub struct AppState {
     pub fetcher: TextureFetcher,
     pub worker_pool: RenderWorkerPool,
+    pub scene_limits: SceneLimits,
     pub start_time: Instant,
 }
 
@@ -273,18 +275,33 @@ async fn handle_render(
 
 /// Maximum number of characters allowed in a single scene render request.
 const MAX_SCENE_CHARACTERS: usize = 64;
-/// Textures one scene request fetches at a time, so that it cannot take every download slot.
-pub const MAX_CONCURRENT_SCENE_FETCHES: usize = 8;
-/// Combined size of all textures of one scene.
-pub const MAX_SCENE_TEXTURE_MB: usize = 64;
+
+/// Bounds of what a single scene request may fetch.
+#[derive(Clone, Copy, Debug)]
+pub struct SceneLimits {
+    /// Textures fetched at a time, so that one scene cannot take every download slot.
+    pub max_downloads: NonZeroUsize,
+    /// Combined size of all textures.
+    pub max_mb: usize,
+}
+
+impl Default for SceneLimits {
+    fn default() -> Self {
+        Self {
+            max_downloads: NonZeroUsize::new(8).unwrap(),
+            max_mb: 64,
+        }
+    }
+}
 
 /// Skin, cape, and elytra bytes of one scene character.
 type CharacterTextures = [Option<Vec<u8>>; 3];
 
 /// Fetch the textures of all `characters`, in order. Stops at the first failure, or as soon as
-/// the textures exceed `MAX_SCENE_TEXTURE_MB`.
+/// the textures exceed `limits.max_mb`.
 async fn fetch_scene_textures(
     fetcher: &TextureFetcher,
+    limits: SceneLimits,
     characters: &[SceneCharacterQuery],
 ) -> Result<Vec<CharacterTextures>, AppError> {
     let mut targets = Vec::new();
@@ -310,7 +327,7 @@ async fn fetch_scene_textures(
     // Returning early drops the set, which aborts the fetches still running.
     let mut fetches = tokio::task::JoinSet::new();
     loop {
-        while fetches.len() < MAX_CONCURRENT_SCENE_FETCHES {
+        while fetches.len() < limits.max_downloads.get() {
             let Some((idx, slot, target)) = targets.next() else {
                 break;
             };
@@ -326,9 +343,10 @@ async fn fetch_scene_textures(
         let (idx, slot, bytes) =
             fetched.map_err(|e| AppError::Internal(format!("Fetch task failed: {e}")))??;
         total_bytes += bytes.len();
-        if total_bytes > MAX_SCENE_TEXTURE_MB * 1024 * 1024 {
+        if total_bytes > limits.max_mb.saturating_mul(1024 * 1024) {
             return Err(AppError::BadRequest(format!(
-                "Scene textures exceed a combined size of {MAX_SCENE_TEXTURE_MB}MB"
+                "Scene textures exceed a combined size of {}MB",
+                limits.max_mb
             )));
         }
         textures[idx][slot] = Some(bytes);
@@ -355,7 +373,8 @@ pub async fn render_scene_handler(
         )));
     }
 
-    let textures = fetch_scene_textures(&state.fetcher, &query.characters).await?;
+    let textures =
+        fetch_scene_textures(&state.fetcher, state.scene_limits, &query.characters).await?;
 
     let mut scene_characters = Vec::with_capacity(num_characters);
     for (char_q, [skin, cape_bytes, elytra_bytes]) in query.characters.iter().zip(textures) {
