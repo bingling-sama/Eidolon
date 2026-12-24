@@ -323,9 +323,13 @@ impl ApplicationHandler for PreviewApp {
         }
 
         if let Some(config_path) = &self.scene_config_path {
-            let loaded_scene =
-                load_scene_from_config(&renderer, config_path, self.camera_overrides)
-                    .expect("Failed to load scene from config");
+            let loaded_scene = load_scene_from_config(
+                &renderer,
+                config_path,
+                self.camera_overrides,
+                (size.width, size.height),
+            )
+            .expect("Failed to load scene from config");
             self.camera = loaded_scene.camera;
             self.scene = Some(loaded_scene);
         } else if let Some(texture_path) = &self.texture_path {

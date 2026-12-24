@@ -224,6 +224,7 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
     renderer: &Renderer,
     config_path: P,
     camera_overrides: CameraOverrides,
+    output_size: (u32, u32),
 ) -> Result<Scene, SceneConfigError> {
     let path = config_path.as_ref();
     let content = std::fs::read_to_string(path)?;
@@ -304,7 +305,13 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
     }
 
     if auto_frame && !scene.characters.is_empty() {
-        scene.auto_frame_camera(60.0, 16.0 / 9.0);
+        let (width, height) = output_size;
+        let aspect = if width > 0 && height > 0 {
+            width as f32 / height as f32
+        } else {
+            16.0 / 9.0
+        };
+        scene.auto_frame_camera(60.0, aspect);
     }
 
     camera_overrides.apply(&mut scene.camera);
@@ -574,6 +581,80 @@ mod tests {
                 ErrorKind::InvalidValue
             );
         }
+    }
+
+    #[test]
+    fn scene_auto_frame_uses_output_size_and_keeps_explicit_camera() {
+        let renderer = Renderer::new().expect("create headless renderer");
+        let skin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("resources")
+            .join("bingling_sama.png");
+        let skin = skin.to_str().expect("skin path is utf-8");
+
+        let dir = std::env::temp_dir().join(format!("eidolon-scene-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let overrides = CameraOverrides {
+            preset: None,
+            yaw: None,
+            pitch: None,
+            zoom: None,
+        };
+
+        // Horizontally spread characters without an explicit camera: the
+        // initial auto-frame must use the requested output aspect ratio.
+        let auto = serde_json::json!({
+            "characters": [
+                { "skin": skin, "position": [-4.0, 0.0, 0.0] },
+                { "skin": skin, "position": [4.0, 0.0, 0.0] },
+            ],
+        });
+        let auto_path = dir.join("auto.json");
+        std::fs::write(&auto_path, serde_json::to_vec(&auto).expect("serialize"))
+            .expect("write auto config");
+
+        let landscape = load_scene_from_config(&renderer, &auto_path, overrides, (1920, 1080))
+            .expect("load landscape scene");
+        let portrait = load_scene_from_config(&renderer, &auto_path, overrides, (600, 1200))
+            .expect("load portrait scene");
+
+        assert!(
+            portrait.camera.scale < landscape.camera.scale,
+            "portrait output must zoom out further than landscape \
+             ({} >= {})",
+            portrait.camera.scale,
+            landscape.camera.scale
+        );
+        assert_eq!(landscape.camera.target[0], 0.0);
+        assert_eq!(portrait.camera.target[0], 0.0);
+
+        // An explicit camera must win over auto-framing at every output size.
+        let explicit = serde_json::json!({
+            "camera": { "yaw": 45.0, "pitch": 30.0, "scale": 2.5, "target": [1.0, 2.0, 3.0] },
+            "characters": [
+                { "skin": skin, "position": [-4.0, 0.0, 0.0] },
+                { "skin": skin, "position": [4.0, 0.0, 0.0] },
+            ],
+        });
+        let explicit_path = dir.join("explicit.json");
+        std::fs::write(
+            &explicit_path,
+            serde_json::to_vec(&explicit).expect("serialize"),
+        )
+        .expect("write explicit config");
+
+        for size in [(1920, 1080), (600, 1200)] {
+            let scene = load_scene_from_config(&renderer, &explicit_path, overrides, size)
+                .expect("load explicit-camera scene");
+            assert_eq!(scene.camera.yaw, 45.0);
+            assert_eq!(scene.camera.pitch, 30.0);
+            assert_eq!(scene.camera.scale, 2.5);
+            assert_eq!(scene.camera.target, [1.0, 2.0, 3.0]);
+        }
+
+        std::fs::remove_dir_all(&dir).expect("clean temp dir");
     }
 
     #[test]
