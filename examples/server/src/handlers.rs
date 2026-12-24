@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 
 use crate::error::AppError;
 use crate::fetcher::TextureFetcher;
-use crate::model::{RenderQuery, SceneRenderQuery};
+use crate::model::{RenderQuery, SceneCharacterQuery, SceneRenderQuery};
 use crate::worker::{JobPayload, RenderJob, RenderMode, RenderWorkerPool, SceneCharacterTextures};
 
 pub struct AppState {
@@ -271,11 +271,69 @@ async fn handle_render(
     Ok((StatusCode::OK, headers, bytes).into_response())
 }
 
-type CharacterTextureResult = (usize, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
-type CharacterTextureTuple = (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
-
 /// Maximum number of characters allowed in a single scene render request.
 const MAX_SCENE_CHARACTERS: usize = 64;
+/// Textures one scene request fetches at a time, so that it cannot take every download slot.
+pub const MAX_CONCURRENT_SCENE_FETCHES: usize = 8;
+/// Combined size of all textures of one scene.
+pub const MAX_SCENE_TEXTURE_MB: usize = 64;
+
+/// Skin, cape, and elytra bytes of one scene character.
+type CharacterTextures = [Option<Vec<u8>>; 3];
+
+/// Fetch the textures of all `characters`, in order. Stops at the first failure, or as soon as
+/// the textures exceed `MAX_SCENE_TEXTURE_MB`.
+async fn fetch_scene_textures(
+    fetcher: &TextureFetcher,
+    characters: &[SceneCharacterQuery],
+) -> Result<Vec<CharacterTextures>, AppError> {
+    let mut targets = Vec::new();
+    for (idx, character) in characters.iter().enumerate() {
+        let skin = character.resolved_skin_url().ok_or_else(|| {
+            AppError::BadRequest("Each character must have a 'skin' or 'skinUrl'".to_string())
+        })?;
+        let slots = [
+            Some(skin),
+            character.resolved_cape_url(),
+            character.resolved_elytra_url(),
+        ];
+        for (slot, target) in slots.into_iter().enumerate() {
+            if let Some(target) = target {
+                targets.push((idx, slot, target.to_string()));
+            }
+        }
+    }
+
+    let mut textures = vec![CharacterTextures::default(); characters.len()];
+    let mut total_bytes = 0;
+    let mut targets = targets.into_iter();
+    // Returning early drops the set, which aborts the fetches still running.
+    let mut fetches = tokio::task::JoinSet::new();
+    loop {
+        while fetches.len() < MAX_CONCURRENT_SCENE_FETCHES {
+            let Some((idx, slot, target)) = targets.next() else {
+                break;
+            };
+            let fetcher = fetcher.clone();
+            fetches.spawn(async move {
+                let bytes = fetcher.fetch(&target).await?;
+                Ok::<_, AppError>((idx, slot, bytes))
+            });
+        }
+        let Some(fetched) = fetches.join_next().await else {
+            return Ok(textures);
+        };
+        let (idx, slot, bytes) =
+            fetched.map_err(|e| AppError::Internal(format!("Fetch task failed: {e}")))??;
+        total_bytes += bytes.len();
+        if total_bytes > MAX_SCENE_TEXTURE_MB * 1024 * 1024 {
+            return Err(AppError::BadRequest(format!(
+                "Scene textures exceed a combined size of {MAX_SCENE_TEXTURE_MB}MB"
+            )));
+        }
+        textures[idx][slot] = Some(bytes);
+    }
+}
 
 pub async fn render_scene_handler(
     State(state): State<Arc<AppState>>,
@@ -289,7 +347,7 @@ pub async fn render_scene_handler(
         ));
     }
 
-    // Bound the allocation below and the number of spawned fetch tasks.
+    // Bound the allocations and the number of fetches below.
     let num_characters = query.characters.len();
     if num_characters > MAX_SCENE_CHARACTERS {
         return Err(AppError::BadRequest(format!(
@@ -297,65 +355,17 @@ pub async fn render_scene_handler(
         )));
     }
 
-    let mut join_set = tokio::task::JoinSet::new();
-
-    for (idx, char_q) in query.characters.iter().enumerate() {
-        let skin_target = char_q
-            .resolved_skin_url()
-            .ok_or_else(|| {
-                AppError::BadRequest("Each character must have a 'skin' or 'skinUrl'".to_string())
-            })?
-            .to_string();
-        let cape_target = char_q.resolved_cape_url().map(|s| s.to_string());
-        let elytra_target = char_q.resolved_elytra_url().map(|s| s.to_string());
-
-        let fetcher = state.fetcher.clone();
-        join_set.spawn(async move {
-            let skin_fut = fetcher.fetch(&skin_target);
-            let cape_fut = async {
-                match cape_target {
-                    Some(ref t) => fetcher.fetch(t).await.map(Some),
-                    None => Ok(None),
-                }
-            };
-            let elytra_fut = async {
-                match elytra_target {
-                    Some(ref t) => fetcher.fetch(t).await.map(Some),
-                    None => Ok(None),
-                }
-            };
-
-            let (skin_res, cape_res, elytra_res) = tokio::join!(skin_fut, cape_fut, elytra_fut);
-            let skin_bytes = skin_res?;
-            let cape_bytes = cape_res?;
-            let elytra_bytes = elytra_res?;
-            Result::<CharacterTextureResult, AppError>::Ok((
-                idx,
-                skin_bytes,
-                cape_bytes,
-                elytra_bytes,
-            ))
-        });
-    }
-
-    let mut fetched_results: Vec<Option<CharacterTextureTuple>> =
-        (0..query.characters.len()).map(|_| None).collect();
-    while let Some(join_res) = join_set.join_next().await {
-        let (idx, skin_bytes, cape_bytes, elytra_bytes) =
-            join_res.map_err(|e| AppError::Internal(format!("Fetch task failed: {e}")))??;
-        fetched_results[idx] = Some((skin_bytes, cape_bytes, elytra_bytes));
-    }
+    let textures = fetch_scene_textures(&state.fetcher, &query.characters).await?;
 
     let mut scene_characters = Vec::with_capacity(num_characters);
-    for (char_q, textures_opt) in query.characters.clone().into_iter().zip(fetched_results) {
-        let (skin_bytes, cape_bytes, elytra_bytes) = textures_opt.ok_or_else(|| {
-            AppError::Internal("Missing texture results for character".to_string())
-        })?;
+    for (char_q, [skin, cape_bytes, elytra_bytes]) in query.characters.iter().zip(textures) {
+        let skin_bytes =
+            skin.ok_or_else(|| AppError::Internal("Missing skin bytes for character".to_string()))?;
         scene_characters.push(SceneCharacterTextures {
             skin_bytes,
             cape_bytes,
             elytra_bytes,
-            query: char_q,
+            query: char_q.clone(),
         });
     }
 

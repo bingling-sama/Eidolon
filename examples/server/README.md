@@ -255,6 +255,7 @@ the endpoint returns HTTP 503:
 - **Upstream Rate Limits**: Unauthenticated profile lookups against Mojang (`api.mojang.com` / `sessionserver.mojang.com`) are throttled by Mojang (~600 requests / 10 minutes per IP). LittleSkin endpoints also apply per-IP rate limits.
 - **Texture Caching**: Downloaded texture bytes are cached in an in-memory LRU cache (`--cache-entries`, `--cache-ttl`).
 - **Memory Footprint**: `/url/json/all` concurrently renders three separate views and encodes them to base64, which temporarily allocates multiple image buffers. Ensure worker concurrency (`--workers`) matches host memory capacity.
+- **Texture Download Limits**: At most 32 textures are downloaded at the same time across all requests, 8 of them for a single scene; further downloads wait. A scene may have up to 64 characters, and its textures up to 64 MB combined; larger scenes are rejected with HTTP 400.
 
 ## Testing
 

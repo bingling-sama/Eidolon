@@ -179,7 +179,11 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fetcher::MAX_CONCURRENT_DOWNLOADS;
+    use crate::handlers::{MAX_CONCURRENT_SCENE_FETCHES, MAX_SCENE_TEXTURE_MB};
     use crate::test_fixtures::{encode_png, wrap_ico};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     async fn serve(app: Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -190,6 +194,130 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         base
+    }
+
+    /// Texture host that serves `body` after `delay` and counts its requests.
+    struct TextureHost {
+        url: String,
+        requests: Arc<AtomicUsize>,
+        peak: Arc<AtomicUsize>,
+    }
+
+    impl TextureHost {
+        async fn start(body: Vec<u8>, delay: Duration) -> Self {
+            let body = axum::body::Bytes::from(body);
+            let requests = Arc::new(AtomicUsize::new(0));
+            let active = Arc::new(AtomicUsize::new(0));
+            let peak = Arc::new(AtomicUsize::new(0));
+            let (request_count, peak_count) = (requests.clone(), peak.clone());
+            let handler = get(move || async move {
+                request_count.fetch_add(1, Ordering::SeqCst);
+                let now_active = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak_count.fetch_max(now_active, Ordering::SeqCst);
+                tokio::time::sleep(delay).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+                body
+            });
+            Self {
+                url: serve(Router::new().route("/{texture}", handler)).await,
+                requests,
+                peak,
+            }
+        }
+
+        /// Scene of 64 characters whose `slots` all have a URL of their own.
+        fn full_scene(&self, name: &str, slots: &[&str]) -> String {
+            let characters: Vec<_> = (0..64)
+                .map(|i| {
+                    let textures = slots.iter().map(|slot| {
+                        let url = format!("{}/{name}-{i}-{slot}", self.url);
+                        (slot.to_string(), serde_json::Value::from(url))
+                    });
+                    serde_json::Value::Object(textures.collect())
+                })
+                .collect();
+            serde_json::json!({ "characters": characters }).to_string()
+        }
+    }
+
+    /// Server without render workers that may load textures from 127.0.0.1. A request whose
+    /// textures were all fetched ends in 503.
+    async fn serve_without_workers() -> String {
+        let access = TextureAccess {
+            networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
+            local_root: None,
+        };
+        serve(create_app(Arc::new(AppState {
+            fetcher: TextureFetcher::new(1000, 60, access),
+            worker_pool: RenderWorkerPool::new(0, 10),
+            start_time: Instant::now(),
+        })))
+        .await
+    }
+
+    async fn post_scene(base: String, body: String) -> reqwest::Response {
+        reqwest::Client::new()
+            .post(format!("{base}/scene/render"))
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_texture_downloads_share_a_global_limit() {
+        let host = TextureHost::start(b"texture".to_vec(), Duration::from_millis(50)).await;
+        let base = serve_without_workers().await;
+        let slots = ["skin", "cape", "elytra"];
+
+        // A single scene stays below the limit, however many textures it has.
+        let response = post_scene(base.clone(), host.full_scene("alone", &slots)).await;
+        assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(host.requests.load(Ordering::SeqCst), 64 * slots.len());
+        assert_eq!(
+            host.peak.load(Ordering::SeqCst),
+            MAX_CONCURRENT_SCENE_FETCHES
+        );
+
+        // Scenes and single renders together do not exceed it either.
+        let mut requests = tokio::task::JoinSet::new();
+        for i in 0..6 {
+            let body = host.full_scene(&format!("scene{i}"), &["skin"]);
+            requests.spawn(post_scene(base.clone(), body));
+        }
+        for i in 0..40 {
+            let url = format!("{base}/render?skinUrl={}/single-{i}", host.url);
+            requests.spawn(async move { reqwest::get(url).await.unwrap() });
+        }
+        while let Some(response) = requests.join_next().await {
+            assert_eq!(
+                response.unwrap().status(),
+                reqwest::StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+        assert_eq!(host.peak.load(Ordering::SeqCst), MAX_CONCURRENT_DOWNLOADS);
+    }
+
+    #[tokio::test]
+    async fn test_scene_stops_fetching_once_over_the_size_limit() {
+        const TEXTURE_MB: usize = 10;
+        let texture = vec![0; TEXTURE_MB * 1024 * 1024];
+        let host = TextureHost::start(texture, Duration::ZERO).await;
+        let base = serve_without_workers().await;
+
+        let response = post_scene(base, host.full_scene("large", &["skin"])).await;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+        let requests = host.requests.load(Ordering::SeqCst);
+        let needed = MAX_SCENE_TEXTURE_MB / TEXTURE_MB + 1;
+        assert!(
+            requests < needed + MAX_CONCURRENT_SCENE_FETCHES,
+            "{requests} textures requested"
+        );
+
+        // The remaining fetches are not continued in the background.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(host.requests.load(Ordering::SeqCst), requests);
     }
 
     /// Identity provider for both the Mojang and LittleSkin routes. The player name selects the

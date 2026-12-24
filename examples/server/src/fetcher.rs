@@ -4,6 +4,7 @@ use std::time::Duration;
 use base64::Engine;
 use moka::future::Cache;
 use reqwest::{redirect, Url};
+use tokio::sync::Semaphore;
 use tracing::{debug, warn};
 
 use crate::error::AppError;
@@ -15,6 +16,8 @@ const MAX_IMAGE_BYTES: usize = MAX_IMAGE_MB * 1024 * 1024;
 const MAX_IMAGE_BASE64_LEN: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
 /// Redirects followed after the initial request.
 const MAX_TEXTURE_REDIRECTS: usize = 10;
+/// Texture downloads in progress at any time, across all requests.
+pub const MAX_CONCURRENT_DOWNLOADS: usize = 32;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = "Eidolon-Render-Server/1.0";
 
@@ -49,6 +52,8 @@ pub struct TextureFetcher {
     /// Downloads textures from untrusted URLs. Built from `access.networks`, so `access` must not
     /// change after construction.
     texture_client: reqwest::Client,
+    /// One permit per texture download, held until its body has been read.
+    download_slots: Arc<Semaphore>,
     access: TextureAccess,
     /// Queries the fixed identity-provider APIs. Redirects are never
     /// followed, so a compromised provider cannot steer the server toward
@@ -76,6 +81,7 @@ impl TextureFetcher {
 
         Self {
             texture_client: build_texture_client(&access.networks),
+            download_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
             access,
             api_client,
             profile_apis: ProfileApis::default(),
@@ -137,6 +143,12 @@ impl TextureFetcher {
             .networks
             .check_url(&url)
             .map_err(|_| blocked())?;
+
+        let _slot = self
+            .download_slots
+            .acquire()
+            .await
+            .map_err(|e| AppError::Internal(format!("Texture download slots closed: {e}")))?;
 
         debug!("Fetching texture from network: {}", target);
         let mut response = self.texture_client.get(url).send().await.map_err(|e| {
