@@ -527,7 +527,7 @@ impl ByteBudget {
 
     fn take(&self, bytes: usize) -> Result<(), AppError> {
         self.remaining
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
                 remaining.checked_sub(bytes)
             })
             .map(|_| ())
