@@ -1,15 +1,18 @@
+use std::any::Any;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use base64::Engine;
-use crossbeam_channel::{bounded, Sender, TrySendError};
+use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use eidolon_core::{
     animation::AnimationPreset,
     back_equipment::{BackEquipment, BackEquipmentKind},
     camera::Camera,
     character::{Character, Posture, SkinType},
+    error::EidolonError,
     output::{encode_static_image, StaticFormat},
     renderer::Renderer,
 };
@@ -50,9 +53,12 @@ pub enum JobPayload {
     },
 }
 
+/// Encoded image or JSON bytes and their content type.
+pub type RenderResult = Result<(Vec<u8>, &'static str), AppError>;
+
 pub struct RenderJob {
     pub payload: JobPayload,
-    pub responder: oneshot::Sender<Result<(Vec<u8>, &'static str), AppError>>,
+    pub responder: oneshot::Sender<RenderResult>,
 }
 
 #[derive(Clone)]
@@ -66,84 +72,13 @@ impl RenderWorkerPool {
         let (sender, receiver) = bounded::<RenderJob>(queue_capacity);
         let alive_workers = Arc::new(AtomicUsize::new(0));
 
-        if num_workers > 0 {
-            for worker_id in 0..num_workers {
-                let rx = receiver.clone();
-                let alive = Arc::clone(&alive_workers);
-                thread::Builder::new()
-                    .name(format!("render-worker-{worker_id}"))
-                    .spawn(move || {
-                        info!("Render worker {} started", worker_id);
-                        let renderer = match Renderer::new() {
-                            Ok(r) => r,
-                            Err(e) => {
-                                error!("Worker {worker_id} failed to initialize Renderer: {e}");
-                                return;
-                            }
-                        };
-                        alive.fetch_add(1, Ordering::SeqCst);
-                        info!("Worker {} Renderer initialized successfully", worker_id);
-
-                        while let Ok(job) = rx.recv() {
-                            let result = match job.payload {
-                                JobPayload::Single {
-                                    skin_bytes,
-                                    cape_bytes,
-                                    elytra_bytes,
-                                    query,
-                                    mode,
-                                } => match mode {
-                                    RenderMode::Single => execute_render(
-                                        &renderer,
-                                        skin_bytes,
-                                        cape_bytes,
-                                        elytra_bytes,
-                                        &query,
-                                    ),
-                                    RenderMode::Front => execute_render_single_view(
-                                        &renderer,
-                                        skin_bytes,
-                                        cape_bytes,
-                                        elytra_bytes,
-                                        &query,
-                                        false,
-                                    ),
-                                    RenderMode::Back => execute_render_single_view(
-                                        &renderer,
-                                        skin_bytes,
-                                        cape_bytes,
-                                        elytra_bytes,
-                                        &query,
-                                        true,
-                                    ),
-                                    RenderMode::Both => execute_render_both(
-                                        &renderer,
-                                        skin_bytes,
-                                        cape_bytes,
-                                        elytra_bytes,
-                                        &query,
-                                    ),
-                                    RenderMode::JsonAll => execute_render_json_all(
-                                        &renderer,
-                                        skin_bytes,
-                                        cape_bytes,
-                                        elytra_bytes,
-                                        &query,
-                                    ),
-                                },
-                                JobPayload::Scene { characters, query } => {
-                                    execute_render_scene(&renderer, characters, &query)
-                                }
-                            };
-                            let _ = job.responder.send(result);
-                        }
-                        alive.fetch_sub(1, Ordering::SeqCst);
-                        info!("Render worker {} shutting down", worker_id);
-                        // Leak renderer on process exit to avoid Mesa/OSMesa driver destruction race with main thread exit
-                        std::mem::forget(renderer);
-                    })
-                    .expect("Failed to spawn render worker thread");
-            }
+        for worker_id in 0..num_workers {
+            let jobs = receiver.clone();
+            let alive = Arc::clone(&alive_workers);
+            thread::Builder::new()
+                .name(format!("render-worker-{worker_id}"))
+                .spawn(move || run_worker(worker_id, &jobs, &alive, Renderer::new))
+                .expect("Failed to spawn render worker thread");
         }
 
         Self {
@@ -164,6 +99,124 @@ impl RenderWorkerPool {
             // Renderer initializations failed). That is not "queue full".
             Err(TrySendError::Full(_)) => Err(AppError::QueueFull),
             Err(TrySendError::Disconnected(_)) => Err(AppError::WorkersUnavailable),
+        }
+    }
+}
+
+/// Counts a worker as alive until its thread exits, whether it returns or unwinds.
+struct AliveGuard<'a>(&'a AtomicUsize);
+
+impl<'a> AliveGuard<'a> {
+    fn new(alive: &'a AtomicUsize) -> Self {
+        alive.fetch_add(1, Ordering::SeqCst);
+        Self(alive)
+    }
+}
+
+impl Drop for AliveGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn run_worker(
+    worker_id: usize,
+    jobs: &Receiver<RenderJob>,
+    alive: &AtomicUsize,
+    create_renderer: impl Fn() -> Result<Renderer, EidolonError>,
+) {
+    info!("Render worker {} started", worker_id);
+    let mut renderer = match create_renderer() {
+        Ok(r) => r,
+        Err(e) => {
+            error!("Worker {worker_id} failed to initialize Renderer: {e}");
+            return;
+        }
+    };
+    let _alive = AliveGuard::new(alive);
+    info!("Worker {} Renderer initialized successfully", worker_id);
+
+    while let Ok(RenderJob { payload, responder }) = jobs.recv() {
+        // The payload is consumed and the renderer is never rendered with again after a panic, so
+        // nothing a panicking job left half-done is used again.
+        let panic = match catch_unwind(AssertUnwindSafe(|| execute_job(&renderer, payload))) {
+            Ok(result) => {
+                let _ = responder.send(result);
+                continue;
+            }
+            Err(panic) => panic,
+        };
+        error!(
+            "Worker {worker_id} panicked while rendering, replacing its Renderer: {}",
+            panic_message(&*panic)
+        );
+        // The message may expose internals, so it only goes to the log.
+        let _ = responder.send(Err(AppError::Internal(
+            "Rendering failed unexpectedly".to_string(),
+        )));
+
+        // Dropping a renderer in an unknown state may panic as well.
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(renderer))) {
+            error!(
+                "Worker {worker_id} panicked while dropping its Renderer: {}",
+                panic_message(&*panic)
+            );
+        }
+        renderer = match create_renderer() {
+            Ok(r) => r,
+            // Exit like after a failed initialization, so that `/health` reports the loss.
+            Err(e) => {
+                error!("Worker {worker_id} failed to replace its Renderer, exiting: {e}");
+                return;
+            }
+        };
+    }
+
+    info!("Render worker {} shutting down", worker_id);
+    // Leak renderer on process exit to avoid Mesa/OSMesa driver destruction race with main thread exit
+    std::mem::forget(renderer);
+}
+
+/// The message of a caught panic, if it has one.
+fn panic_message(panic: &(dyn Any + Send)) -> &str {
+    if let Some(message) = panic.downcast_ref::<&str>() {
+        message
+    } else if let Some(message) = panic.downcast_ref::<String>() {
+        message
+    } else {
+        "unknown panic"
+    }
+}
+
+fn execute_job(renderer: &Renderer, payload: JobPayload) -> RenderResult {
+    match payload {
+        JobPayload::Single {
+            skin_bytes,
+            cape_bytes,
+            elytra_bytes,
+            query,
+            mode,
+        } => match mode {
+            RenderMode::Single => {
+                execute_render(renderer, skin_bytes, cape_bytes, elytra_bytes, &query)
+            }
+            RenderMode::Front | RenderMode::Back => execute_render_single_view(
+                renderer,
+                skin_bytes,
+                cape_bytes,
+                elytra_bytes,
+                &query,
+                mode == RenderMode::Back,
+            ),
+            RenderMode::Both => {
+                execute_render_both(renderer, skin_bytes, cape_bytes, elytra_bytes, &query)
+            }
+            RenderMode::JsonAll => {
+                execute_render_json_all(renderer, skin_bytes, cape_bytes, elytra_bytes, &query)
+            }
+        },
+        JobPayload::Scene { characters, query } => {
+            execute_render_scene(renderer, characters, &query)
         }
     }
 }
@@ -389,7 +442,7 @@ fn execute_render_scene(
     renderer: &Renderer,
     characters: Vec<SceneCharacterTextures>,
     query: &SceneRenderQuery,
-) -> Result<(Vec<u8>, &'static str), AppError> {
+) -> RenderResult {
     let (width, height) = query.dimensions();
 
     let (camera, auto_frame) = if let Some(ref cam_cfg) = query.camera {
@@ -451,7 +504,7 @@ fn execute_render(
     cape_bytes: Option<Vec<u8>>,
     elytra_bytes: Option<Vec<u8>>,
     query: &RenderQuery,
-) -> Result<(Vec<u8>, &'static str), AppError> {
+) -> RenderResult {
     let character = build_character(
         renderer,
         &skin_bytes,
@@ -526,7 +579,7 @@ fn execute_render_single_view(
     elytra_bytes: Option<Vec<u8>>,
     query: &RenderQuery,
     is_back: bool,
-) -> Result<(Vec<u8>, &'static str), AppError> {
+) -> RenderResult {
     let posture = if query.posture.is_some() {
         let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref());
         preset.sample(sample_time)
@@ -584,7 +637,7 @@ fn execute_render_both(
     cape_bytes: Option<Vec<u8>>,
     elytra_bytes: Option<Vec<u8>>,
     query: &RenderQuery,
-) -> Result<(Vec<u8>, &'static str), AppError> {
+) -> RenderResult {
     let (front_posture, back_posture) = if query.posture.is_some() {
         let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref());
         let p = preset.sample(sample_time);
@@ -670,7 +723,7 @@ fn execute_render_json_all(
     cape_bytes: Option<Vec<u8>>,
     elytra_bytes: Option<Vec<u8>>,
     query: &RenderQuery,
-) -> Result<(Vec<u8>, &'static str), AppError> {
+) -> RenderResult {
     let (front_posture, back_posture) = if query.posture.is_some() {
         let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref());
         let p = preset.sample(sample_time);
@@ -846,6 +899,9 @@ fn apply_opaque_background(img: &mut image::RgbaImage) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::encode_png;
+    use std::cell::Cell;
+    use std::sync::Once;
 
     #[test]
     fn test_civil_from_days_and_date_string() {
@@ -975,5 +1031,124 @@ mod tests {
             pool.submit(dummy_render_job()),
             Err(AppError::WorkersUnavailable)
         ));
+    }
+
+    thread_local! {
+        static PANIC_ON_NAMETAG_UPLOAD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Panics once when wgpu logs the creation of a nametag's vertex buffer on a thread that has
+    /// set `PANIC_ON_NAMETAG_UPLOAD`. At that point the renderer holds its nametag cache lock.
+    struct PanickingLogger;
+
+    impl log::Log for PanickingLogger {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            PANIC_ON_NAMETAG_UPLOAD.get()
+        }
+
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata())
+                && record.args().to_string().contains("Nametag Vertex Buffer")
+            {
+                PANIC_ON_NAMETAG_UPLOAD.set(false);
+                panic!("nametag upload panic for a test");
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    /// Run a worker on this thread with two jobs that render a nametag. The first one panics
+    /// halfway through.
+    fn run_worker_with_panicking_job(
+        create_renderer: impl Fn() -> Result<Renderer, EidolonError>,
+    ) -> [Result<RenderResult, oneshot::error::RecvError>; 2] {
+        static LOGGER: Once = Once::new();
+        LOGGER.call_once(|| {
+            log::set_logger(&PanickingLogger).unwrap();
+            log::set_max_level(log::LevelFilter::Trace);
+        });
+
+        let (sender, jobs) = bounded(2);
+        let results = ["first", "second"].map(|nametag| {
+            let (responder, result) = oneshot::channel();
+            let payload = JobPayload::Single {
+                skin_bytes: encode_png(&image::DynamicImage::new_rgba8(64, 64)),
+                cape_bytes: None,
+                elytra_bytes: None,
+                query: Box::new(RenderQuery {
+                    nametag: Some(nametag.to_string()),
+                    ..Default::default()
+                }),
+                mode: RenderMode::Single,
+            };
+            sender.send(RenderJob { payload, responder }).unwrap();
+            result
+        });
+        drop(sender);
+
+        let alive = AtomicUsize::new(0);
+        PANIC_ON_NAMETAG_UPLOAD.set(true);
+        run_worker(0, &jobs, &alive, create_renderer);
+        assert!(!PANIC_ON_NAMETAG_UPLOAD.get(), "no nametag was uploaded");
+        assert_eq!(alive.load(Ordering::SeqCst), 0);
+        drop(jobs);
+        results.map(|result| result.blocking_recv())
+    }
+
+    #[test]
+    fn test_worker_survives_panic_while_rendering() {
+        let [panicked, after] = run_worker_with_panicking_job(Renderer::new);
+
+        // The panicking request is answered instead of being dropped, without internal details.
+        match panicked.unwrap() {
+            Err(AppError::Internal(message)) => {
+                assert_eq!(message, "Rendering failed unexpectedly")
+            }
+            other => panic!("expected an internal error, got {other:?}"),
+        }
+        // With the old renderer, the poisoned nametag cache would make this one panic too.
+        let (image, content_type) = after.unwrap().unwrap();
+        assert_eq!(content_type, "image/png");
+        assert!(!image.is_empty());
+    }
+
+    #[test]
+    fn test_worker_exits_if_its_renderer_cannot_be_replaced() {
+        let created = Cell::new(false);
+        let [panicked, after] = run_worker_with_panicking_job(|| {
+            if created.replace(true) {
+                return Err(EidolonError::Gpu("no renderer for a test".to_string()));
+            }
+            Renderer::new()
+        });
+
+        assert!(matches!(panicked, Ok(Err(AppError::Internal(_)))));
+        // The remaining job is released instead of being left hanging.
+        assert!(after.is_err());
+    }
+
+    #[test]
+    fn test_panic_message() {
+        let caught = |job: fn()| catch_unwind(job).unwrap_err();
+        assert_eq!(panic_message(&*caught(|| panic!("static"))), "static");
+        assert_eq!(
+            panic_message(&*caught(|| panic!("formatted {}", 1))),
+            "formatted 1"
+        );
+        let other = caught(|| std::panic::panic_any(1));
+        assert_eq!(panic_message(&*other), "unknown panic");
+    }
+
+    #[test]
+    fn test_alive_guard_is_released_on_unwind() {
+        let alive = AtomicUsize::new(0);
+        let unwound = catch_unwind(AssertUnwindSafe(|| {
+            let _alive = AliveGuard::new(&alive);
+            assert_eq!(alive.load(Ordering::SeqCst), 1);
+            panic!("worker panic for a test");
+        }));
+        assert!(unwound.is_err());
+        assert_eq!(alive.load(Ordering::SeqCst), 0);
     }
 }

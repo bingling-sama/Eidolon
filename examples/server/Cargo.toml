@@ -20,3 +20,6 @@ clap = { workspace = true, features = ["env"] }
 image = { workspace = true, features = ["default"] }
 base64.workspace = true
 crossbeam-channel.workspace = true
+
+[dev-dependencies]
+log.workspace = true

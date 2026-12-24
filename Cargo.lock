@@ -1029,6 +1029,7 @@ dependencies = [
  "crossbeam-channel",
  "eidolon-core",
  "image",
+ "log",
  "moka",
  "reqwest",
  "serde",
