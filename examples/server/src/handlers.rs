@@ -388,10 +388,33 @@ pub async fn render_scene_handler(
 }
 
 pub async fn health_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    Json(json!({
-        "status": "ok",
-        "uptime_secs": state.start_time.elapsed().as_secs(),
-    }))
+    let alive = state.worker_pool.alive_workers();
+    let uptime_secs = state.start_time.elapsed().as_secs();
+
+    if alive == 0 {
+        // All workers either failed to initialize or exited; report the
+        // service as unavailable instead of claiming health (issue #50).
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "status": "unavailable",
+                "reason": "no render workers available",
+                "workers": 0,
+                "uptime_secs": uptime_secs,
+            })),
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": "ok",
+            "workers": alive,
+            "uptime_secs": uptime_secs,
+        })),
+    )
+        .into_response()
 }
 
 #[cfg(test)]

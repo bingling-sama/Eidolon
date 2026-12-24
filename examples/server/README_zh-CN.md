@@ -232,6 +232,19 @@ curl "http://127.0.0.1:8080/render?skinUrl=https://textures.minecraft.net/textur
 ```json
 {
   "status": "ok",
+  "workers": 2,
+  "uptime_secs": 120
+}
+```
+
+`workers` 为已完成初始化的渲染 worker 数量。当没有任何存活 worker（例如所有
+worker 创建渲染器均失败）时，端点返回 HTTP 503：
+
+```json
+{
+  "status": "unavailable",
+  "reason": "no render workers available",
+  "workers": 0,
   "uptime_secs": 120
 }
 ```

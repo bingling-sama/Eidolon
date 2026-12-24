@@ -349,16 +349,16 @@ mod tests {
         assert_eq!(body["status"], 200);
         assert_eq!(body["msg"], "SkinRenderMC");
 
-        // 2. GET /health
+        // 2. GET /health without render workers reports 503 (issue #50)
         let res = client
             .get(format!("http://{addr}/health"))
             .send()
             .await
             .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        assert_eq!(res.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
         let body_bytes = res.bytes().await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-        assert_eq!(body["status"], "ok");
+        assert_eq!(body["status"], "unavailable");
 
         // 3. GET /url/image/invalid
         let res = client
@@ -474,6 +474,50 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+
+    /// /health reports ok once at least one render worker has finished
+    /// initializing. Skipped where a headless renderer cannot be created.
+    #[tokio::test]
+    async fn test_health_ok_with_live_worker() {
+        if eidolon_core::renderer::Renderer::new().is_err() {
+            return;
+        }
+
+        let worker_pool = RenderWorkerPool::new(1, 10);
+        let state = Arc::new(AppState {
+            fetcher: TextureFetcher::new(100, 60, TextureAccess::default()),
+            worker_pool,
+            start_time: Instant::now(),
+        });
+        let app = create_app(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind server listener");
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+
+        // Worker initialization is asynchronous: poll until /health flips to ok.
+        for _ in 0..200 {
+            let res = client
+                .get(format!("http://{addr}/health"))
+                .send()
+                .await
+                .unwrap();
+            if res.status() == reqwest::StatusCode::OK {
+                let body_bytes = res.bytes().await.unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+                assert_eq!(body["status"], "ok");
+                assert_eq!(body["workers"], 1);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("render worker never became alive");
     }
 
     /// 8x8192 grayscale PNG: tiny on disk, huge as decoded RGBA.

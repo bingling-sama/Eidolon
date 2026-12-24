@@ -1,8 +1,10 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use base64::Engine;
-use crossbeam_channel::{bounded, Sender};
+use crossbeam_channel::{bounded, Sender, TrySendError};
 use eidolon_core::{
     animation::AnimationPreset,
     back_equipment::{BackEquipment, BackEquipmentKind},
@@ -56,15 +58,18 @@ pub struct RenderJob {
 #[derive(Clone)]
 pub struct RenderWorkerPool {
     sender: Sender<RenderJob>,
+    alive_workers: Arc<AtomicUsize>,
 }
 
 impl RenderWorkerPool {
     pub fn new(num_workers: usize, queue_capacity: usize) -> Self {
         let (sender, receiver) = bounded::<RenderJob>(queue_capacity);
+        let alive_workers = Arc::new(AtomicUsize::new(0));
 
         if num_workers > 0 {
             for worker_id in 0..num_workers {
                 let rx = receiver.clone();
+                let alive = Arc::clone(&alive_workers);
                 thread::Builder::new()
                     .name(format!("render-worker-{worker_id}"))
                     .spawn(move || {
@@ -76,6 +81,7 @@ impl RenderWorkerPool {
                                 return;
                             }
                         };
+                        alive.fetch_add(1, Ordering::SeqCst);
                         info!("Worker {} Renderer initialized successfully", worker_id);
 
                         while let Ok(job) = rx.recv() {
@@ -131,6 +137,7 @@ impl RenderWorkerPool {
                             };
                             let _ = job.responder.send(result);
                         }
+                        alive.fetch_sub(1, Ordering::SeqCst);
                         info!("Render worker {} shutting down", worker_id);
                         // Leak renderer on process exit to avoid Mesa/OSMesa driver destruction race with main thread exit
                         std::mem::forget(renderer);
@@ -139,11 +146,25 @@ impl RenderWorkerPool {
             }
         }
 
-        Self { sender }
+        Self {
+            sender,
+            alive_workers,
+        }
+    }
+
+    pub fn alive_workers(&self) -> usize {
+        self.alive_workers.load(Ordering::SeqCst)
     }
 
     pub fn submit(&self, job: RenderJob) -> Result<(), AppError> {
-        self.sender.try_send(job).map_err(|_| AppError::QueueFull)
+        match self.sender.try_send(job) {
+            Ok(()) => Ok(()),
+            // A live worker keeps a receiver open even while rendering, so the
+            // channel only disconnects when every worker has exited (e.g. all
+            // Renderer initializations failed). That is not "queue full".
+            Err(TrySendError::Full(_)) => Err(AppError::QueueFull),
+            Err(TrySendError::Disconnected(_)) => Err(AppError::WorkersUnavailable),
+        }
     }
 }
 
@@ -928,5 +949,31 @@ mod tests {
             execute_render_scene(&renderer, vec![char1, char2], &scene_query).unwrap();
         assert_eq!(content_type, "image/png");
         assert!(!bytes.is_empty());
+    }
+
+    fn dummy_render_job() -> RenderJob {
+        let (responder, _) = oneshot::channel();
+        RenderJob {
+            payload: JobPayload::Single {
+                skin_bytes: Vec::new(),
+                cape_bytes: None,
+                elytra_bytes: None,
+                query: Box::new(RenderQuery::default()),
+                mode: RenderMode::Single,
+            },
+            responder,
+        }
+    }
+
+    /// With zero workers the channel has no receiver, so submit must report
+    /// "workers unavailable" instead of blaming a full queue (issue #50).
+    #[test]
+    fn test_submit_reports_workers_unavailable_without_workers() {
+        let pool = RenderWorkerPool::new(0, 10);
+        assert_eq!(pool.alive_workers(), 0);
+        assert!(matches!(
+            pool.submit(dummy_render_job()),
+            Err(AppError::WorkersUnavailable)
+        ));
     }
 }

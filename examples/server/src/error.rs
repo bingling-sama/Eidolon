@@ -12,6 +12,7 @@ pub enum AppError {
     FetchError(String),
     RenderError(String),
     QueueFull,
+    WorkersUnavailable,
     Internal(String),
 }
 
@@ -25,6 +26,10 @@ impl IntoResponse for AppError {
             AppError::QueueFull => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Server is busy, queue is full".to_string(),
+            ),
+            AppError::WorkersUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "No render workers available".to_string(),
             ),
             AppError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
         };

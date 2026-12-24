@@ -232,6 +232,20 @@ Healthcheck endpoint. Returns JSON:
 ```json
 {
   "status": "ok",
+  "workers": 2,
+  "uptime_secs": 120
+}
+```
+
+`workers` is the number of render workers that finished initializing. When
+none are alive — for example when every worker failed to create its renderer —
+the endpoint returns HTTP 503:
+
+```json
+{
+  "status": "unavailable",
+  "reason": "no render workers available",
+  "workers": 0,
   "uptime_secs": 120
 }
 ```
