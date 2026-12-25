@@ -686,8 +686,10 @@ mod tests {
     #[test]
     fn preview_camera_pan_keeps_screen_direction_at_top_view() {
         let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
-        camera.target = [8.0, 1.0, 8.0];
+        let mut camera = Camera {
+            target: [8.0, 1.0, 8.0],
+            ..Camera::default()
+        };
         camera.set_view_preset(ViewPreset::Top);
         interaction.mouse_input(MouseButton::Left, true);
         interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
