@@ -358,6 +358,7 @@ let renderer = unsafe { Renderer::new_windowed_composition(visual_ptr, width, he
 - `Model::load_from_obj_bytes()` 可用于从内存加载 OBJ 数据。
 - `Camera::scale`（CLI 里是 `cam_zoom`）以镜头变焦实现放大：相机轨道半径固定，视场角随 `scale` 增大而变窄。
 - `Camera::target` 设置世界空间注视点（默认 `[0.0, 1.0, 0.0]` 对准躯干中心）。在交互式预览中，平移视角会在相机视图平面平行移动 `target`。
+- `Camera::pan(dx, dy)` 沿相机屏幕右/上轴按世界单位平移 `target`；轨道角度、缩放与投影均不变。调用方负责把设备输入（像素 × 灵敏度 ÷ scale）换算成世界单位。
 - 角色旋转顺序为欧拉角：先 X，后 Y，最后 Z。
 - 将 `Character::nametag` 设为 `Some(name)` 可在玩家头顶显示始终朝向相机的标签。标签使用内置 Minecraft 像素字体与 Unifont 回退字体、白字深色阴影、半透明黑底和场景深度测试；仅支持单行，最多渲染 64 个字符；字体不包含的字形会显示字体自身的缺字方框。
 - 标签先变换玩家碰撞箱并计算场景空间 AABB，定位在 AABB 水平中心的最高点上方，再沿场景垂直 Y 轴增加间距。碰撞箱高度为 1.8 个世界单位，默认间距为 0.5 个单位。被遮挡的像素默认以 25% 透明度绘制，然后叠加正常深度测试层；将 `Character::nametag_see_through` 设为 `false` 可完全隐藏被遮挡的像素。

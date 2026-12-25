@@ -378,6 +378,7 @@ composition visual.
 - `Camera::scale` (renamed `cam_zoom` in the CLI) magnifies with a lens zoom: the orbit radius is
   fixed and the field of view narrows as `scale` grows.
 - `Camera::target` sets the look-at point in world space (default `[0.0, 1.0, 0.0]` centers on the character torso). In interactive preview, panning shifts `target` parallel to the camera view plane.
+- `Camera::pan(dx, dy)` moves `target` by a world-space offset along the camera's screen-right and screen-up axes; orbit angles, zoom and projection are unchanged. Callers convert device-space input (pixels × sensitivity ÷ scale) into world units.
 - Character rotation is Euler: X first, then Y, then Z.
 - Set `Character::nametag` to `Some(name)` to draw an unlit, camera-facing label above the player.
   The label uses the bundled Minecraft pixel font (with Unifont fallback for Unicode), a white glyph shadow, a translucent black

@@ -214,10 +214,15 @@ impl PreviewInteraction {
     }
 
     fn update_camera_pan(&self, base: cgmath::Vector3<f32>, camera: &mut Camera) {
-        let (right, up) = camera.screen_axes();
         let distance_per_pixel = 0.005 / camera.scale;
-        let new_target = base - (right * self.pan_x + up * self.pan_y) * distance_per_pixel;
-        camera.target = [new_target.x, new_target.y, new_target.z];
+        // Recompute from the drag's base position and apply the accumulated
+        // screen-axis offset once, so incremental cursor moves never compound
+        // on top of a previously panned target (one 20px drag == two 10px drags).
+        camera.target = [base.x, base.y, base.z];
+        camera.pan(
+            -self.pan_x * distance_per_pixel,
+            -self.pan_y * distance_per_pixel,
+        );
     }
 
     pub fn update_pan(&self, position: &mut cgmath::Vector3<f32>, camera: &Camera) {
@@ -505,6 +510,7 @@ impl ApplicationHandler for PreviewApp {
 mod tests {
     use super::*;
     use clap::Parser;
+    use eidolon_core::camera::ViewPreset;
     use eidolon_core::character::SkinType;
     use eidolon_core::visibility::BodyVisibility;
 
@@ -639,6 +645,61 @@ mod tests {
         assert_ne!(camera.target, initial_target);
         assert_eq!(camera.yaw, 180.0);
         assert_eq!(camera.pitch, 90.0);
+    }
+
+    #[test]
+    fn preview_pan_matches_one_drag_of_twenty_pixels_and_two_drags_of_ten() {
+        let mut single = PreviewInteraction::default();
+        let mut single_camera = Camera::default();
+        single.mouse_input(MouseButton::Left, true);
+        single.cursor_moved_camera(100.0, 100.0, &mut single_camera);
+        single.cursor_moved_camera(120.0, 100.0, &mut single_camera);
+
+        let mut split = PreviewInteraction::default();
+        let mut split_camera = Camera::default();
+        split.mouse_input(MouseButton::Left, true);
+        split.cursor_moved_camera(100.0, 100.0, &mut split_camera);
+        split.cursor_moved_camera(110.0, 100.0, &mut split_camera);
+        split.mouse_input(MouseButton::Left, false);
+        split.mouse_input(MouseButton::Left, true);
+        split.cursor_moved_camera(120.0, 100.0, &mut split_camera);
+
+        assert_eq!(single_camera.target, split_camera.target);
+    }
+
+    #[test]
+    fn preview_camera_pan_follows_screen_axes_at_default_view() {
+        let mut interaction = PreviewInteraction::default();
+        let mut camera = Camera::default();
+        interaction.mouse_input(MouseButton::Left, true);
+        interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
+        // Drag right 100px and up 50px. Default view (yaw 180°, pitch 90°):
+        // screen-right is world -X, screen-up is world +Y, so grabbing the
+        // scene moves the target along +X and -Y.
+        interaction.cursor_moved_camera(200.0, 50.0, &mut camera);
+
+        assert!((camera.target[0] - 0.5).abs() < 1.0e-5);
+        assert!((camera.target[1] - 0.75).abs() < 1.0e-5);
+        assert!(camera.target[2].abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn preview_camera_pan_keeps_screen_direction_at_top_view() {
+        let mut interaction = PreviewInteraction::default();
+        let mut camera = Camera {
+            target: [8.0, 1.0, 8.0],
+            ..Camera::default()
+        };
+        camera.set_view_preset(ViewPreset::Top);
+        interaction.mouse_input(MouseButton::Left, true);
+        interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
+        // Drag straight up 50px. Top view: screen-up is world +Z, so only the
+        // Z component of the target moves, along -Z.
+        interaction.cursor_moved_camera(100.0, 50.0, &mut camera);
+
+        assert!((camera.target[0] - 8.0).abs() < 1.0e-5);
+        assert!((camera.target[1] - 1.0).abs() < 1.0e-5);
+        assert!((camera.target[2] - 7.75).abs() < 1.0e-5);
     }
 
     #[test]

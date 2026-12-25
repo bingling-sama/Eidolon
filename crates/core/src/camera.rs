@@ -122,6 +122,19 @@ impl Camera {
         (right, up)
     }
 
+    /// Move the look-at target by a world-space offset expressed in the camera's
+    /// local screen axes: `+dx` along screen-right and `+dy` along screen-up.
+    ///
+    /// Orbit angles, magnification and projection are untouched; only the target
+    /// (and therefore the eye position) shifts. Callers translate device-space
+    /// input (pixels × sensitivity ÷ scale) into world units.
+    pub fn pan(&mut self, dx: f32, dy: f32) {
+        let (right, up) = self.screen_axes();
+        self.target[0] += right.x * dx + up.x * dy;
+        self.target[1] += right.y * dx + up.y * dy;
+        self.target[2] += right.z * dx + up.z * dy;
+    }
+
     /// Computes the view matrix from camera parameters.
     pub fn get_view_matrix(&self) -> [[f32; 4]; 4] {
         let distance = ORBIT_RADIUS;
@@ -243,6 +256,50 @@ mod tests {
         let near = camera.get_view_matrix();
         assert!(near[0][0] < -0.9999);
         assert!(near[2][1] > 0.9998);
+    }
+
+    #[test]
+    fn pan_moves_target_along_screen_axes_without_changing_orbit_or_projection() {
+        let mut camera = Camera::default();
+        // Default yaw=180°, pitch=90°: screen-right is world -X, screen-up is world +Y.
+        let before_view = camera.get_view_matrix();
+        let before_projection = camera.get_projection_matrix(800, 600);
+
+        camera.pan(0.5, -0.25);
+
+        assert_eq!(camera.target[0], -0.5);
+        assert_eq!(camera.target[1], 0.75);
+        assert!(camera.target[2].abs() < 1.0e-6);
+        assert_eq!(camera.yaw, 180.0);
+        assert_eq!(camera.pitch, 90.0);
+        assert_eq!(camera.scale, 1.0);
+        let after_view = camera.get_view_matrix();
+        // Only the translation column moves; the rotation rows stay the same
+        // up to the floating-point rounding of `eye - center` at the new target.
+        for (before_row, after_row) in before_view[..3].iter().zip(&after_view[..3]) {
+            for (before, after) in before_row.iter().zip(after_row) {
+                assert!((after - before).abs() < 1.0e-6);
+            }
+        }
+        assert_ne!(after_view, before_view);
+        assert_eq!(camera.get_projection_matrix(800, 600), before_projection);
+    }
+
+    #[test]
+    fn pan_at_top_view_moves_target_along_screen_up_and_stays_finite() {
+        let mut camera = Camera {
+            target: [8.0, 1.0, 8.0],
+            ..Camera::default()
+        };
+        camera.set_view_preset(ViewPreset::Top);
+        // Top preset (yaw 180°, pitch 180°): screen-right is world -X, screen-up is world +Z.
+        camera.pan(0.3, 0.5);
+
+        assert!((camera.target[0] - 7.7).abs() < 1.0e-6);
+        assert!((camera.target[1] - 1.0).abs() < 1.0e-6);
+        assert!((camera.target[2] - 8.5).abs() < 1.0e-6);
+        let view = camera.get_view_matrix();
+        assert!(view.iter().flatten().all(|value| value.is_finite()));
     }
 
     #[test]
