@@ -214,14 +214,15 @@ impl PreviewInteraction {
     }
 
     fn update_camera_pan(&self, base: cgmath::Vector3<f32>, camera: &mut Camera) {
-        let (right, up) = camera.screen_axes();
         let distance_per_pixel = 0.005 / camera.scale;
         // Recompute from the drag's base position and apply the accumulated
-        // offset once, so incremental cursor moves never compound on top of a
-        // previously panned target (one 20px drag == two 10px drags).
-        let offset = (right * self.pan_x + up * self.pan_y) * distance_per_pixel;
+        // screen-axis offset once, so incremental cursor moves never compound
+        // on top of a previously panned target (one 20px drag == two 10px drags).
         camera.target = [base.x, base.y, base.z];
-        camera.pan(-offset.x, -offset.y);
+        camera.pan(
+            -self.pan_x * distance_per_pixel,
+            -self.pan_y * distance_per_pixel,
+        );
     }
 
     pub fn update_pan(&self, position: &mut cgmath::Vector3<f32>, camera: &Camera) {
@@ -509,6 +510,7 @@ impl ApplicationHandler for PreviewApp {
 mod tests {
     use super::*;
     use clap::Parser;
+    use eidolon_core::camera::ViewPreset;
     use eidolon_core::character::SkinType;
     use eidolon_core::visibility::BodyVisibility;
 
@@ -663,6 +665,39 @@ mod tests {
         split.cursor_moved_camera(120.0, 100.0, &mut split_camera);
 
         assert_eq!(single_camera.target, split_camera.target);
+    }
+
+    #[test]
+    fn preview_camera_pan_follows_screen_axes_at_default_view() {
+        let mut interaction = PreviewInteraction::default();
+        let mut camera = Camera::default();
+        interaction.mouse_input(MouseButton::Left, true);
+        interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
+        // Drag right 100px and up 50px. Default view (yaw 180°, pitch 90°):
+        // screen-right is world -X, screen-up is world +Y, so grabbing the
+        // scene moves the target along +X and -Y.
+        interaction.cursor_moved_camera(200.0, 50.0, &mut camera);
+
+        assert!((camera.target[0] - 0.5).abs() < 1.0e-5);
+        assert!((camera.target[1] - 0.75).abs() < 1.0e-5);
+        assert!(camera.target[2].abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn preview_camera_pan_keeps_screen_direction_at_top_view() {
+        let mut interaction = PreviewInteraction::default();
+        let mut camera = Camera::default();
+        camera.target = [8.0, 1.0, 8.0];
+        camera.set_view_preset(ViewPreset::Top);
+        interaction.mouse_input(MouseButton::Left, true);
+        interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
+        // Drag straight up 50px. Top view: screen-up is world +Z, so only the
+        // Z component of the target moves, along -Z.
+        interaction.cursor_moved_camera(100.0, 50.0, &mut camera);
+
+        assert!((camera.target[0] - 8.0).abs() < 1.0e-5);
+        assert!((camera.target[1] - 1.0).abs() < 1.0e-5);
+        assert!((camera.target[2] - 7.75).abs() < 1.0e-5);
     }
 
     #[test]
