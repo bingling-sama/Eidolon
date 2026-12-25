@@ -13,7 +13,7 @@ use winit::event_loop::EventLoop;
 use crate::args::{resolve_render_output, RenderAnimationArgs, SceneArgs, ViewportArgs};
 use crate::preview::{PreviewApp, PreviewInteraction, PreviewPlayback};
 use crate::scene::{
-    apply_posture_overrides, load_character, load_scene_from_config,
+    apply_posture_overrides, background_from_scene_args, load_character, load_scene_from_config,
     scene_state_and_camera_from_scene, CameraOverrides, PostureOverrides,
 };
 
@@ -82,7 +82,7 @@ pub fn run_render(
         }
 
         info!("Loading scene from config: {}", config_path.display());
-        let loaded_scene = load_scene_from_config(
+        let mut loaded_scene = load_scene_from_config(
             &renderer,
             config_path,
             CameraOverrides::from(&scene),
@@ -92,6 +92,12 @@ pub fn run_render(
             "Scene loaded with {} characters",
             loaded_scene.characters.len()
         );
+
+        // Explicit CLI background flags override the config's background (camera-flags
+        // precedence is applied the same way inside `load_scene_from_config`).
+        if scene.background_image.is_some() || scene.panorama.is_some() {
+            loaded_scene.background = background_from_scene_args(&renderer, &scene)?;
+        }
 
         info!("Rendering scene...");
         let mut frame_producer =
@@ -111,13 +117,21 @@ pub fn run_render(
     let (mut character, camera) = load_character(&renderer, &skin, &scene)?;
     info!("Character resources loaded");
 
+    info!("Loading background resources");
+    let background = background_from_scene_args(&renderer, &scene)?;
+
     info!("Rendering...");
     let mut frame_producer = |time| {
         if animation.animate {
             let sampled = scene.posture.animation_preset().sample(time);
             character.posture = apply_posture_overrides(sampled, &scene);
         }
-        renderer.render(&character, &camera, viewport.width, viewport.height)
+        let frame_scene = eidolon_core::scene::Scene::with_characters_and_background(
+            vec![character.clone()],
+            camera,
+            background.clone(),
+        );
+        renderer.render_scene(&frame_scene, viewport.width, viewport.height)
     };
     let written = write_output(&output_path, output_intent, &mut frame_producer)?;
     info!("Done. Saved: {}", written.display());
@@ -148,6 +162,10 @@ pub fn run_preview(
         texture_path: skin,
         cape_atlas_path: scene.cape,
         elytra_atlas_path: scene.elytra,
+        background_image_path: scene.background_image,
+        panorama_path: scene.panorama,
+        background_fit: scene.background_fit.into(),
+        background: None,
         initial_size: PhysicalSize::new(viewport.width, viewport.height),
         transparent,
         #[cfg(windows)]

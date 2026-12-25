@@ -2,6 +2,7 @@ use std::path::Path;
 
 use eidolon_core::{
     back_equipment::{BackEquipment, BackEquipmentKind},
+    background::{Background, BackgroundFit},
     camera::{Camera, ViewPreset},
     character::{Character, Posture, SkinType},
     error::EidolonError,
@@ -18,6 +19,51 @@ pub struct SceneConfigFile {
     #[serde(default)]
     pub camera: Option<CameraConfig>,
     pub characters: Vec<CharacterConfig>,
+    #[serde(default)]
+    pub background: Option<BackgroundConfig>,
+}
+
+/// Background section of a scene config. Exactly one of `color`, `image`, or `panorama`
+/// must be present; the loader validates this.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundConfig {
+    #[serde(default)]
+    pub color: Option<[f64; 4]>,
+    #[serde(default)]
+    pub image: Option<BackgroundImageConfig>,
+    #[serde(default)]
+    pub panorama: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundImageConfig {
+    pub path: String,
+    #[serde(default = "default_background_fit", with = "background_fit_serde")]
+    pub fit: BackgroundFit,
+}
+
+fn default_background_fit() -> BackgroundFit {
+    BackgroundFit::Cover
+}
+
+/// Serde bridge for [`BackgroundFit`]: an invalid `fit` string fails at parse time instead of
+/// surfacing only when the scene is loaded.
+mod background_fit_serde {
+    use eidolon_core::background::BackgroundFit;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(fit: &BackgroundFit, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(fit.as_str())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BackgroundFit, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse().map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +181,7 @@ pub enum SceneConfigError {
     InvalidSkinType(String),
     InvalidPosture(String),
     InvalidPath(String),
+    InvalidBackground(String),
     Core(EidolonError),
 }
 
@@ -147,6 +194,7 @@ impl std::fmt::Display for SceneConfigError {
             Self::InvalidSkinType(s) => write!(f, "invalid skin_type: {s}"),
             Self::InvalidPosture(s) => write!(f, "invalid posture: {s}"),
             Self::InvalidPath(s) => write!(f, "invalid path in scene config: {s}"),
+            Self::InvalidBackground(s) => write!(f, "invalid background in scene config: {s}"),
             Self::Core(e) => write!(f, "core renderer error in scene config: {e}"),
         }
     }
@@ -314,8 +362,113 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
         scene.auto_frame_camera(60.0, aspect);
     }
 
+    if let Some(bg_config) = &config.background {
+        scene.background = Some(load_background_from_config(renderer, base_dir, bg_config)?);
+    }
+
     camera_overrides.apply(&mut scene.camera);
     Ok(scene)
+}
+
+/// Resolved selection from a background config section (pure, renderer-free).
+#[derive(Debug)]
+enum BackgroundSelection {
+    Color([f64; 4]),
+    Image { path: String, fit: BackgroundFit },
+    Panorama(String),
+}
+
+/// Validate a background config section: exactly one of `color`/`image`/`panorama`.
+fn select_background_config(
+    config: &BackgroundConfig,
+) -> Result<BackgroundSelection, SceneConfigError> {
+    let present = [
+        config.color.is_some(),
+        config.image.is_some(),
+        config.panorama.is_some(),
+    ]
+    .into_iter()
+    .filter(|p| *p)
+    .count();
+    if present != 1 {
+        return Err(SceneConfigError::InvalidBackground(
+            "exactly one of 'color', 'image', or 'panorama' must be set".to_string(),
+        ));
+    }
+
+    if let Some(color) = config.color {
+        return Ok(BackgroundSelection::Color(color));
+    }
+
+    if let Some(image) = &config.image {
+        return Ok(BackgroundSelection::Image {
+            path: image.path.clone(),
+            fit: image.fit,
+        });
+    }
+
+    Ok(BackgroundSelection::Panorama(
+        config.panorama.clone().expect("presence validated above"),
+    ))
+}
+
+/// Load the scene background described by a config section. Exactly one of `color`, `image`,
+/// or `panorama` must be present; image/panorama paths resolve relative to the config file.
+fn load_background_from_config(
+    renderer: &Renderer,
+    base_dir: &Path,
+    config: &BackgroundConfig,
+) -> Result<Background, SceneConfigError> {
+    let join = |rel: &str| -> Result<String, SceneConfigError> {
+        let path = base_dir.join(rel);
+        path.to_str().map(str::to_owned).ok_or_else(|| {
+            SceneConfigError::InvalidPath(format!(
+                "invalid unicode in background path: {}",
+                path.display()
+            ))
+        })
+    };
+
+    match select_background_config(config)? {
+        BackgroundSelection::Color(color) => Ok(Background::Color(color)),
+        BackgroundSelection::Image { path, fit } => {
+            Ok(renderer.load_background_image(&join(&path)?)?.with_fit(fit))
+        }
+        BackgroundSelection::Panorama(path) => Ok(renderer.load_panorama(&join(&path)?)?),
+    }
+}
+
+/// Load the CLI background from explicit paths (`--background-image` / `--panorama`).
+///
+/// Returns `None` when neither path is given. Shared by `render`, `preview`, and the
+/// scene-config CLI-flag override path.
+pub fn load_background_paths(
+    renderer: &Renderer,
+    image_path: Option<&str>,
+    fit: BackgroundFit,
+    panorama_path: Option<&str>,
+) -> Result<Option<Background>, EidolonError> {
+    if let Some(path) = image_path {
+        Ok(Some(renderer.load_background_image(path)?.with_fit(fit)))
+    } else if let Some(path) = panorama_path {
+        Ok(Some(renderer.load_panorama(path)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Build the scene background from CLI flags (`--background-image` / `--panorama`).
+/// Returns `None` when neither flag is given.
+pub fn background_from_scene_args(
+    renderer: &Renderer,
+    scene: &SceneArgs,
+) -> Result<Option<Background>, EidolonError> {
+    load_background_paths(
+        renderer,
+        scene.background_image.as_deref(),
+        scene.background_fit.into(),
+        scene.panorama.as_deref(),
+    )
 }
 
 /// The same flag precedence applies to single skins, configured scenes and preview.
@@ -518,6 +671,9 @@ mod tests {
             cam_yaw: None,
             cam_pitch: None,
             cam_zoom: None,
+            background_image: None,
+            panorama: None,
+            background_fit: crate::args::BackgroundFitCli::Cover,
             posture: PostureCli::Idle,
             head_yaw: None,
             head_pitch: None,
@@ -655,6 +811,62 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&dir).expect("clean temp dir");
+    }
+
+    #[test]
+    fn background_config_requires_exactly_one_variant() {
+        let empty = BackgroundConfig::default();
+        assert!(select_background_config(&empty).is_err());
+
+        let color = BackgroundConfig {
+            color: Some([1.0, 1.0, 1.0, 1.0]),
+            ..Default::default()
+        };
+        assert!(matches!(
+            select_background_config(&color),
+            Ok(BackgroundSelection::Color([1.0, 1.0, 1.0, 1.0]))
+        ));
+
+        let image = BackgroundConfig {
+            image: Some(BackgroundImageConfig {
+                path: "bg.png".to_string(),
+                fit: BackgroundFit::Stretch,
+            }),
+            ..Default::default()
+        };
+        match select_background_config(&image) {
+            Ok(BackgroundSelection::Image { path, fit }) => {
+                assert_eq!(path, "bg.png");
+                assert_eq!(fit, BackgroundFit::Stretch);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        let panorama = BackgroundConfig {
+            panorama: Some("sky.jpg".to_string()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            select_background_config(&panorama),
+            Ok(BackgroundSelection::Panorama(ref p)) if p == "sky.jpg"
+        ));
+
+        let both = BackgroundConfig {
+            color: Some([0.0, 0.0, 0.0, 1.0]),
+            image: Some(BackgroundImageConfig {
+                path: "bg.png".to_string(),
+                fit: BackgroundFit::Cover,
+            }),
+            ..Default::default()
+        };
+        assert!(select_background_config(&both).is_err());
+
+        // An invalid fit string is rejected at parse time, not at load time.
+        let bad_fit_json = r#"{
+            "characters": [],
+            "background": { "image": { "path": "bg.png", "fit": "fill" } }
+        }"#;
+        assert!(parse_scene_config_str(bad_fit_json, false).is_err());
     }
 
     #[test]
