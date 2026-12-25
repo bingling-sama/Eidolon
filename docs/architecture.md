@@ -9,7 +9,7 @@ model loading, frame rendering, and rendered-output policy.
 Eidolon is structured as a Cargo + pnpm monorepo:
 
 - `crates/core` (`eidolon-core`): Pure rendering engine library.
-  - `src/lib.rs` exposes core modules: `animation`, `assets`, `back_equipment`, `body`, `camera`, `character`, `classifier`, `constants`, `converter`, `error`, `model`, `output`, `renderer`, `scene`.
+  - `src/lib.rs` exposes core modules: `animation`, `assets`, `back_equipment`, `background`, `body`, `camera`, `character`, `classifier`, `constants`, `converter`, `error`, `model`, `output`, `renderer`, `scene`.
   - `src/animation.rs` provides stateless `AnimationPreset` sampling, stateful `AnimationTimeline` playback, and deterministic `AnimationSchedule` frame times.
   - `src/classifier.rs` provides texture inspection, HD scale detection, and auto-classification (`inspect_texture`, `classify_texture`).
   - `src/output.rs` owns output intent, path resolution, format validation, timing, encoding, and file writing (PNG, WebP, GIF, APNG, AVIF).
@@ -25,6 +25,7 @@ Eidolon is structured as a Cargo + pnpm monorepo:
   - Private `src/texture.rs` uploads PNG atlases and expands legacy single-layer Skins when required.
   - `src/renderer/` contains the shared `wgpu` renderer split into submodules:
     - `mod.rs` — `Renderer` struct: headless + windowed creation, single-pass multi-character rendering with dynamic uniform chunking, public API.
+    - `background.rs` — background pass uniforms (viewport/fit/inverse view-projection) and CPU-side mirrors of the shader math.
     - `nametag.rs` — Minecraft / Unifont text rasterization, cached label geometry, and billboard transforms.
     - `pipeline.rs` — wgpu render pipeline creation from the embedded WGSL shader.
     - `readback.rs` — GPU → CPU buffer copy with row-padding, mapped readback to `ImageBuffer`.

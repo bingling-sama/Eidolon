@@ -195,7 +195,37 @@ Multi-character features:
 - `scene.add_character(character)` appends character entities. Characters are positioned and rotated in world space via `character.position` and `character.rotation` (`cgmath::Vector3<f32>`).
 - `scene.compute_bounding_box()` calculates the combined scene-space AABB bounding box `(Point3<f32>, Point3<f32>)` across all characters.
 - `scene.auto_frame_camera(fov_deg, aspect_ratio)` automatically adjusts the camera target position and zoom scale to frame all characters.
-- `renderer.render_scene(&scene, width, height)` renders all characters in a single render pass with 3 phases (Phase 1: character bodies/layers, Phase 2: occluded translucent nametags, Phase 3: front nametags) and dynamic uniform chunking.
+- `renderer.render_scene(&scene, width, height)` renders all characters in a single render pass with 4 phases (Phase 0: background, Phase 1: character bodies/layers, Phase 2: occluded translucent nametags, Phase 3: front nametags) and dynamic uniform chunking.
+
+## Scene Backgrounds
+
+A scene can carry a `Background`: a solid `Color`, a 2D `Image` with a fit mode, or an
+equirectangular `Panorama` that follows the camera rotation. `Scene::background` defaults to
+`None`, which keeps the renderer-wide backdrop clear color (`Renderer::set_clear_color`,
+transparent black by default).
+
+```rust
+use eidolon_core::background::{Background, BackgroundFit};
+
+// Solid color (overrides the backdrop for this scene):
+scene.background = Some(Background::Color([0.09, 0.11, 0.13, 1.0]));
+
+// 2D image composited over the backdrop, with a fill mode:
+let image = renderer.load_background_image("bg.png")?; // PNG/JPEG/WebP/…
+scene.background = Some(image.with_fit(BackgroundFit::Contain));
+// fit modes: Cover (default), Contain (letterbox shows the backdrop), Stretch
+
+// Equirectangular panorama following camera yaw/pitch (pan is ignored):
+scene.background = Some(renderer.load_panorama("sky.jpg")?);
+```
+
+- `Renderer::load_background_image` / `load_panorama` read from a file; the `_from_memory`
+  variants decode bytes (used by the WASM adapter, which caps input slices at 64 MiB).
+  Decoding is bounded to 4096px per dimension and 128 MiB.
+- Background textures are bound to the renderer that created them; `render_scene` rejects a
+  `Scene` whose background belongs to a different renderer context.
+- The background is drawn first in the same render pass (depth write off); characters
+  alpha-composite over it, so semi-transparent skin pixels show the background through.
 
 ## Custom Posture
 
@@ -355,7 +385,8 @@ let body = renderer.load_body("skin.png", SkinType::Classic)?;
 let character = Character::from_body(body);
 
 // In your event loop:
-renderer.render_frame(&character, &camera)?;
+let scene = Scene::with_characters(vec![character.clone()], camera);
+renderer.render_scene_frame(&scene)?;
 ```
 
 A window created with `with_transparent(true)` still presents through an HWND swap chain, which
