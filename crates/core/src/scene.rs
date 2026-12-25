@@ -1,13 +1,17 @@
 use cgmath::Point3;
 
+use crate::background::Background;
 use crate::camera::Camera;
 use crate::character::Character;
 
-/// A 3D scene containing multiple characters and a shared camera.
+/// A 3D scene containing multiple characters, a shared camera, and an optional background.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub characters: Vec<Character>,
     pub camera: Camera,
+    /// Optional background (solid color, 2D image, or panorama). `None` keeps the
+    /// renderer-wide backdrop clear color.
+    pub background: Option<Background>,
 }
 
 impl Scene {
@@ -15,11 +19,28 @@ impl Scene {
         Self {
             characters: Vec::new(),
             camera,
+            background: None,
         }
     }
 
     pub fn with_characters(characters: Vec<Character>, camera: Camera) -> Self {
-        Self { characters, camera }
+        Self {
+            characters,
+            camera,
+            background: None,
+        }
+    }
+
+    pub fn with_characters_and_background(
+        characters: Vec<Character>,
+        camera: Camera,
+        background: Option<Background>,
+    ) -> Self {
+        Self {
+            characters,
+            camera,
+            background,
+        }
     }
 
     pub fn add_character(&mut self, character: Character) -> usize {

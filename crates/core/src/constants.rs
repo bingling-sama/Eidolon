@@ -118,3 +118,101 @@ fn fs_see_through(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(tex_color.rgb, tex_color.a * 0.25);
 }
 "#;
+
+/// Background shader: fullscreen 2D image (fit modes) and equirectangular panorama.
+///
+/// A single vertex entry point emits a fullscreen triangle (no vertex buffer). The image
+/// fragment applies the requested fit (`cover`/`contain`/`stretch`); out-of-range `contain`
+/// texels are discarded, revealing the backdrop. The panorama fragment unprojects each pixel
+/// with the rotation-only inverse view-projection (translation removed) and samples the
+/// equirectangular texture with `u = atan2(z, x)/(2π)+0.5`, `v = asin(y)/π+0.5`.
+///
+/// Under a perspective lens the reconstructed rays spread across the field of view. Under an
+/// orthographic lens the rays fan out from the eye with the (tiny) angular extent of the
+/// ortho frustum, so the panorama reads as a long-focal-length view that still follows
+/// yaw/pitch — not a flat solid color.
+///
+/// # Bind groups
+///
+/// - Group 0, binding 0: uniform buffer (`BackgroundUniforms`: viewport, fit, inv view-proj).
+/// - Group 1, binding 0: background `texture_2d`.
+/// - Group 1, binding 1: sampler (image: linear + transparent border; panorama: linear, u-repeat).
+pub const BACKGROUND_SHADER: &str = r#"
+const PI: f32 = 3.141592653589793;
+
+struct BackgroundUniforms {
+    viewport: vec2<f32>,
+    fit: u32,
+    inv_view_proj: mat4x4<f32>,
+}
+
+@group(0) @binding(0)
+var<uniform> u_bg: BackgroundUniforms;
+
+@group(1) @binding(0)
+var t_bg: texture_2d<f32>;
+@group(1) @binding(1)
+var s_bg: sampler;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) ndc: vec2<f32>,
+}
+
+@vertex
+fn vs_background(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var p = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    var out: VertexOutput;
+    out.position = vec4<f32>(p[vertex_index], 0.0, 1.0);
+    out.ndc = p[vertex_index];
+    // Flip y so the image renders upright (texture row 0 is the top).
+    out.uv = vec2<f32>(p[vertex_index].x * 0.5 + 0.5, 0.5 - p[vertex_index].y * 0.5);
+    return out;
+}
+
+@fragment
+fn fs_image(in: VertexOutput) -> @location(0) vec4<f32> {
+    let image_dims = textureDimensions(t_bg);
+    let image_aspect = f32(image_dims.x) / f32(image_dims.y);
+    let screen_aspect = u_bg.viewport.x / u_bg.viewport.y;
+
+    var image_uv: vec2<f32>;
+    if (u_bg.fit == 2u) {
+        // Stretch: identity mapping.
+        image_uv = in.uv;
+    } else if (u_bg.fit == 0u) {
+        // Cover: fill the viewport, crop the longer image axis.
+        if (screen_aspect > image_aspect) {
+            image_uv = vec2<f32>(in.uv.x, (in.uv.y - 0.5) * (image_aspect / screen_aspect) + 0.5);
+        } else {
+            image_uv = vec2<f32>((in.uv.x - 0.5) * (screen_aspect / image_aspect) + 0.5, in.uv.y);
+        }
+    } else {
+        // Contain: fit entirely; discard the letterbox/pillarbox area so the backdrop shows.
+        if (screen_aspect > image_aspect) {
+            image_uv = vec2<f32>((in.uv.x - 0.5) * (screen_aspect / image_aspect) + 0.5, in.uv.y);
+        } else {
+            image_uv = vec2<f32>(in.uv.x, (in.uv.y - 0.5) * (image_aspect / screen_aspect) + 0.5);
+        }
+    }
+    if (image_uv.x < 0.0 || image_uv.x > 1.0 || image_uv.y < 0.0 || image_uv.y > 1.0) {
+        discard;
+    }
+    return textureSample(t_bg, s_bg, image_uv);
+}
+
+@fragment
+fn fs_panorama(in: VertexOutput) -> @location(0) vec4<f32> {
+    let clip = vec4<f32>(in.ndc, 0.5, 1.0);
+    let world = u_bg.inv_view_proj * clip;
+    let direction = normalize(world.xyz / world.w);
+    let u = atan2(direction.z, direction.x) / (2.0 * PI) + 0.5;
+    let v = asin(clamp(direction.y, -1.0, 1.0)) / PI + 0.5;
+    return textureSample(t_bg, s_bg, vec2<f32>(u, v));
+}
+"#;
