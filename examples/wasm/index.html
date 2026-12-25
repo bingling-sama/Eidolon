@@ -589,6 +589,30 @@
       opacity: 0;
       pointer-events: none;
     }
+    .bg-file-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      cursor: pointer;
+      transition: border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+    }
+    .bg-file-btn:hover { border-color: var(--blue-600); color: var(--text-primary); }
+    .bg-file-btn:disabled { opacity: 0.4; cursor: default; }
+    .bg-fit-select {
+      padding: 4px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+    }
+    .bg-fit-select:disabled { opacity: 0.4; }
     .alpha-slider {
       width: 100px;
       height: 18px;
@@ -1102,6 +1126,42 @@
                 <input type="range" id="input-bg-alpha" class="alpha-slider" min="0" max="100"
                   value="0" title="Background opacity">
               </div>
+            </div>
+            <div class="bg-image-row" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+              <label class="bg-file-btn" for="input-bg-image" title="Upload a background image">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+                  <path d="M3 3h18v18H3z" stroke="currentColor" stroke-width="1.5" />
+                  <path d="m6 15 4-4 3 3 2-2 3 3" stroke="currentColor" stroke-width="1.5"
+                    fill="none" />
+                  <circle cx="9" cy="9" r="1.5" fill="currentColor" />
+                </svg>
+                Background image
+              </label>
+              <input type="file" id="input-bg-image" class="visually-hidden" accept="image/*">
+              <label class="bg-file-btn" for="input-bg-panorama"
+                title="Upload an equirectangular panorama">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+                  <path d="M3 12a9 9 0 1 1 18 0" stroke="currentColor" stroke-width="1.5"
+                    fill="none" />
+                  <path d="M3 12h18" stroke="currentColor" stroke-width="1.5" />
+                </svg>
+                Panorama
+              </label>
+              <input type="file" id="input-bg-panorama" class="visually-hidden"
+                accept="image/*">
+              <button type="button" class="bg-file-btn" id="btn-bg-clear"
+                title="Remove background image/panorama" disabled>Clear</button>
+            </div>
+            <div class="bg-image-row"
+              style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+              <span style="font-size:11px;color:var(--text-muted);">Fit:</span>
+              <select id="select-bg-fit" class="bg-fit-select" disabled>
+                <option value="cover" selected>Cover</option>
+                <option value="contain">Contain</option>
+                <option value="stretch">Stretch</option>
+              </select>
+              <span id="bg-status" class="bg-status"
+                style="font-size:11px;color:var(--text-muted);"></span>
             </div>
           </div>
 
