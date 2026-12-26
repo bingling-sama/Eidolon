@@ -161,6 +161,8 @@ pub struct Character {
     pub rotation: Vector3<f32>,
     /// Visibility of each body part's inner and outer mesh.
     pub body_visibility: BodyVisibility,
+    /// Tint the body and back equipment, e.g. to mark the selected character of a scene.
+    pub highlighted: bool,
 }
 
 impl Character {
@@ -175,6 +177,7 @@ impl Character {
             position: Vector3::new(0.0, 0.0, 0.0),
             rotation: Vector3::new(0.0, 0.0, 0.0),
             body_visibility: BodyVisibility::default(),
+            highlighted: false,
         }
     }
 
@@ -241,6 +244,7 @@ impl Character {
             position: Vector3::new(0.0, 0.0, 0.0),
             rotation: Vector3::new(0.0, 0.0, 0.0),
             body_visibility: BodyVisibility::default(),
+            highlighted: false,
         }
     }
 }
@@ -256,6 +260,7 @@ impl fmt::Debug for Character {
             .field("position", &self.position)
             .field("rotation", &self.rotation)
             .field("body_visibility", &self.body_visibility)
+            .field("highlighted", &self.highlighted)
             .finish()
     }
 }

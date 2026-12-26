@@ -2,6 +2,8 @@
 
 use crate::character::{DefaultPostures, Posture};
 use std::f32::consts::TAU;
+use std::fmt;
+use std::str::FromStr;
 use std::time::Duration;
 
 /// A built-in seamless procedural animation.
@@ -14,14 +16,45 @@ pub enum AnimationPreset {
     Fly,
 }
 
-/// How an [`AnimationTimeline`] behaves when it reaches the preset's cycle end.
+impl FromStr for AnimationPreset {
+    type Err = InvalidAnimationPreset;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "idle" => Ok(Self::Idle),
+            "walk" => Ok(Self::Walk),
+            "run" => Ok(Self::Run),
+            "wave" => Ok(Self::Wave),
+            "fly" => Ok(Self::Fly),
+            _ => Err(InvalidAnimationPreset(value.to_owned())),
+        }
+    }
+}
+
+/// A string did not name an [`AnimationPreset`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidAnimationPreset(pub String);
+
+impl fmt::Display for InvalidAnimationPreset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "expected idle, walk, run, wave, or fly, got '{}'",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for InvalidAnimationPreset {}
+
+/// How an [`AnimationClock`] behaves when it reaches the end of its cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoopMode {
     Loop,
     Once,
 }
 
-/// The result of advancing an [`AnimationTimeline`].
+/// The result of advancing an [`AnimationClock`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdvanceResult {
     Advanced,
@@ -30,10 +63,14 @@ pub enum AdvanceResult {
     Noop,
 }
 
-/// Stateful playback of one procedural animation preset.
+/// Playback position shared by any number of animations that repeat within one cycle.
+///
+/// The clock owns speed, play/pause, seeking, loop/end behavior, and the long-frame-gap policy.
+/// It does not know what it plays: [`AnimationTimeline`] pairs it with one preset and
+/// [`SceneAnimation`] with one preset per character.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AnimationTimeline {
-    preset: AnimationPreset,
+pub struct AnimationClock {
+    cycle: Duration,
     position: Duration,
     speed: f32,
     playing: bool,
@@ -41,14 +78,14 @@ pub struct AnimationTimeline {
     finished: bool,
 }
 
-impl AnimationTimeline {
+impl AnimationClock {
     const MAX_FRAME_GAP: Duration = Duration::from_millis(250);
     const TERMINAL_SAMPLE_OFFSET: Duration = Duration::from_millis(1);
 
-    /// Create a paused, looping timeline at the start of a preset.
-    pub fn new(preset: AnimationPreset) -> Self {
+    /// Create a paused, looping clock at position zero.
+    fn new(cycle: Duration) -> Self {
         Self {
-            preset,
+            cycle,
             position: Duration::ZERO,
             speed: 1.0,
             playing: false,
@@ -57,16 +94,13 @@ impl AnimationTimeline {
         }
     }
 
-    pub fn preset(&self) -> AnimationPreset {
-        self.preset
-    }
-
     pub fn position(&self) -> Duration {
         self.position
     }
 
+    /// The time after which playback loops or finishes.
     pub fn duration(&self) -> Duration {
-        self.preset.cycle_duration()
+        self.cycle
     }
 
     pub fn speed(&self) -> f32 {
@@ -85,14 +119,30 @@ impl AnimationTimeline {
         self.finished
     }
 
-    /// Return the current posture, including while paused.
-    pub fn sample(&self) -> Posture {
+    /// The time at which animations are sampled: the position, or the last visible moment of
+    /// the cycle once one-shot playback has finished.
+    fn sample_time(&self) -> Duration {
         if self.finished && self.loop_mode == LoopMode::Once {
-            self.preset
-                .sample(self.duration().saturating_sub(Self::TERMINAL_SAMPLE_OFFSET))
+            self.cycle.saturating_sub(Self::TERMINAL_SAMPLE_OFFSET)
         } else {
-            self.preset.sample(self.position)
+            self.position
         }
+    }
+
+    /// Return to position zero, keeping speed, loop mode, and play state.
+    fn rewind(&mut self) {
+        self.position = Duration::ZERO;
+        self.finished = false;
+    }
+
+    /// Change the cycle. Animations that repeat within both cycles keep their phase.
+    fn set_cycle(&mut self, cycle: Duration) {
+        self.position = if self.finished {
+            cycle
+        } else {
+            wrap(self.position, cycle)
+        };
+        self.cycle = cycle;
     }
 
     pub fn play(&mut self) {
@@ -103,12 +153,6 @@ impl AnimationTimeline {
 
     pub fn pause(&mut self) {
         self.playing = false;
-    }
-
-    pub fn set_preset(&mut self, preset: AnimationPreset) {
-        self.preset = preset;
-        self.position = Duration::ZERO;
-        self.finished = false;
     }
 
     pub fn set_loop_mode(&mut self, loop_mode: LoopMode) {
@@ -195,35 +239,275 @@ impl AnimationTimeline {
     }
 }
 
+/// Stateful playback of one procedural animation preset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnimationTimeline {
+    preset: AnimationPreset,
+    clock: AnimationClock,
+}
+
+impl AnimationTimeline {
+    /// Create a paused, looping timeline at the start of a preset.
+    pub fn new(preset: AnimationPreset) -> Self {
+        Self {
+            preset,
+            clock: AnimationClock::new(preset.cycle_duration()),
+        }
+    }
+
+    pub fn preset(&self) -> AnimationPreset {
+        self.preset
+    }
+
+    pub fn position(&self) -> Duration {
+        self.clock.position()
+    }
+
+    pub fn duration(&self) -> Duration {
+        self.clock.duration()
+    }
+
+    pub fn speed(&self) -> f32 {
+        self.clock.speed()
+    }
+
+    pub fn loop_mode(&self) -> LoopMode {
+        self.clock.loop_mode()
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.clock.is_playing()
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.clock.is_finished()
+    }
+
+    /// Return the current posture, including while paused.
+    pub fn sample(&self) -> Posture {
+        self.preset.sample(self.clock.sample_time())
+    }
+
+    pub fn play(&mut self) {
+        self.clock.play();
+    }
+
+    pub fn pause(&mut self) {
+        self.clock.pause();
+    }
+
+    pub fn set_preset(&mut self, preset: AnimationPreset) {
+        self.preset = preset;
+        self.clock.rewind();
+        self.clock.set_cycle(preset.cycle_duration());
+    }
+
+    pub fn set_loop_mode(&mut self, loop_mode: LoopMode) {
+        self.clock.set_loop_mode(loop_mode);
+    }
+
+    /// Clamp playback speed to the supported range.
+    pub fn set_speed(&mut self, speed: f32) {
+        self.clock.set_speed(speed);
+    }
+
+    pub fn seek_to(&mut self, position: Duration) {
+        self.clock.seek_to(position);
+    }
+
+    pub fn seek_by(&mut self, delta: Duration) {
+        self.clock.seek_by(delta);
+    }
+
+    pub fn seek_back(&mut self, delta: Duration) {
+        self.clock.seek_back(delta);
+    }
+
+    /// Advance by a platform-provided delta. Long gaps are treated as pauses.
+    pub fn advance(&mut self, delta: Duration) -> AdvanceResult {
+        self.clock.advance(delta)
+    }
+}
+
+/// One character's action in a [`SceneAnimation`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CharacterAnimation {
+    preset: AnimationPreset,
+    /// The preset's phase when the clock is at position zero.
+    offset: Duration,
+}
+
+impl CharacterAnimation {
+    /// Play `preset` so that it shows `phase` when the clock is at `now`.
+    fn starting_at(preset: AnimationPreset, phase: Duration, now: Duration) -> Self {
+        let cycle = preset.cycle_duration();
+        Self {
+            preset,
+            offset: wrap(phase + cycle - wrap(now, cycle), cycle),
+        }
+    }
+
+    fn sample(&self, time: Duration) -> Posture {
+        self.preset.sample(time + self.offset)
+    }
+}
+
+/// The animations of a scene: one shared [`AnimationClock`] and one preset per character.
+///
+/// Characters are addressed by index, in the order of the scene's characters. The clock's cycle
+/// is the shortest time after which every character is back at its starting pose, so looping
+/// playback and offline output of one cycle are seamless for the whole scene.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneAnimation {
+    clock: AnimationClock,
+    characters: Vec<CharacterAnimation>,
+}
+
+impl SceneAnimation {
+    /// Create a paused, looping animation with every character at the representative frame of
+    /// its preset.
+    pub fn new(presets: impl IntoIterator<Item = AnimationPreset>) -> Self {
+        let mut animation = Self {
+            // Also the cycle of a scene without characters, whose clock can still be operated.
+            clock: AnimationClock::new(AnimationPreset::Idle.cycle_duration()),
+            characters: Vec::new(),
+        };
+        for preset in presets {
+            animation.push(preset);
+        }
+        animation
+    }
+
+    pub fn clock(&self) -> &AnimationClock {
+        &self.clock
+    }
+
+    pub fn clock_mut(&mut self) -> &mut AnimationClock {
+        &mut self.clock
+    }
+
+    /// The preset of the character at `index`, or `None` if there is no such character.
+    pub fn preset(&self, index: usize) -> Option<AnimationPreset> {
+        self.characters.get(index).map(|character| character.preset)
+    }
+
+    /// Add a character that currently shows the representative frame of `preset`.
+    pub fn push(&mut self, preset: AnimationPreset) {
+        self.characters.push(CharacterAnimation::starting_at(
+            preset,
+            preset.representative_time(),
+            self.clock.sample_time(),
+        ));
+        self.update_cycle();
+    }
+
+    /// Remove the character at `index`. The others keep their pose.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no character at `index`.
+    pub fn remove(&mut self, index: usize) {
+        self.characters.remove(index);
+        self.update_cycle();
+    }
+
+    /// Remove all characters. The clock keeps running with its current cycle.
+    pub fn clear(&mut self) {
+        self.characters.clear();
+    }
+
+    /// Switch the character at `index` to `preset`, starting at `phase`.
+    ///
+    /// This returns the clock to position zero, so that its position is the time since the
+    /// switch and one-shot playback shows the new preset from its start. The other characters
+    /// keep their pose.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no character at `index`.
+    pub fn switch(&mut self, index: usize, preset: AnimationPreset, phase: Duration) {
+        let now = self.clock.sample_time();
+        for character in &mut self.characters {
+            let cycle = character.preset.cycle_duration();
+            character.offset = wrap(character.offset + now, cycle);
+        }
+        self.characters[index] = CharacterAnimation::starting_at(preset, phase, Duration::ZERO);
+        self.clock.rewind();
+        self.update_cycle();
+    }
+
+    /// Every character's posture at the clock's current position.
+    pub fn postures(&self) -> impl Iterator<Item = Posture> + '_ {
+        self.postures_at(self.clock.sample_time())
+    }
+
+    /// Every character's posture at an explicit clock position.
+    pub fn postures_at(&self, time: Duration) -> impl Iterator<Item = Posture> + '_ {
+        self.characters
+            .iter()
+            .map(move |character| character.sample(time))
+    }
+
+    fn update_cycle(&mut self) {
+        let common = self
+            .characters
+            .iter()
+            .map(|character| character.preset.cycle_duration())
+            .reduce(least_common_multiple);
+        if let Some(cycle) = common {
+            self.clock.set_cycle(cycle);
+        }
+    }
+}
+
+/// `time` modulo a non-zero `cycle`.
+fn wrap(time: Duration, cycle: Duration) -> Duration {
+    Duration::from_nanos((time.as_nanos() % cycle.as_nanos()) as u64)
+}
+
+/// The shortest duration that both non-zero durations divide. The preset cycles are multiples of
+/// 100ms with a common multiple of 12s, so this stays far from overflowing.
+fn least_common_multiple(a: Duration, b: Duration) -> Duration {
+    let (mut gcd, mut rest) = (a.as_nanos(), b.as_nanos());
+    while rest != 0 {
+        (gcd, rest) = (rest, gcd % rest);
+    }
+    Duration::from_nanos((a.as_nanos() / gcd * b.as_nanos()) as u64)
+}
+
 /// Deterministic frame times for one offline animation cycle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnimationSchedule {
-    preset: AnimationPreset,
+    cycle: Duration,
     fps: u32,
     speed: f32,
     frame_count: u32,
 }
 
 impl AnimationSchedule {
+    /// Schedule one cycle of a single preset.
+    ///
     /// Return `None` when FPS or speed is outside the supported output range.
     pub fn new(preset: AnimationPreset, fps: u32, speed: f32) -> Option<Self> {
+        Self::for_cycle(preset.cycle_duration(), fps, speed)
+    }
+
+    /// Schedule one cycle of any animation, such as [`SceneAnimation`]'s common cycle.
+    ///
+    /// Return `None` when FPS or speed is outside the supported output range.
+    pub fn for_cycle(cycle: Duration, fps: u32, speed: f32) -> Option<Self> {
         if !(1..=60).contains(&fps) || !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
             return None;
         }
-        let cycle_seconds = preset.cycle_duration().as_secs_f64();
-        let frame_count = (cycle_seconds / f64::from(speed) * f64::from(fps))
+        let frame_count = (cycle.as_secs_f64() / f64::from(speed) * f64::from(fps))
             .round()
             .max(1.0) as u32;
         Some(Self {
-            preset,
+            cycle,
             fps,
             speed,
             frame_count,
         })
-    }
-
-    pub fn preset(&self) -> AnimationPreset {
-        self.preset
     }
 
     pub fn fps(&self) -> u32 {
@@ -239,13 +523,12 @@ impl AnimationSchedule {
     }
 
     pub fn duration(&self) -> Duration {
-        Duration::from_secs_f64(self.preset.cycle_duration().as_secs_f64() / f64::from(self.speed))
+        Duration::from_secs_f64(self.cycle.as_secs_f64() / f64::from(self.speed))
     }
 
     pub fn sample_time(&self, frame_index: u32) -> Duration {
         debug_assert!(frame_index < self.frame_count);
-        let nanos = self.preset.cycle_duration().as_nanos() * u128::from(frame_index)
-            / u128::from(self.frame_count);
+        let nanos = self.cycle.as_nanos() * u128::from(frame_index) / u128::from(self.frame_count);
         Duration::from_nanos(nanos as u64)
     }
 }
@@ -262,6 +545,16 @@ impl AnimationPreset {
             Self::Run => Duration::from_millis(600),
             Self::Wave => Duration::from_millis(1_200),
             Self::Fly => Duration::from_millis(1_500),
+        }
+    }
+
+    /// The moment of the cycle that represents the action in a still image: the widest swing of
+    /// Walk and Run, and the start of the other presets.
+    pub const fn representative_time(self) -> Duration {
+        match self {
+            Self::Walk => Duration::from_millis(250),
+            Self::Run => Duration::from_millis(150),
+            Self::Idle | Self::Wave | Self::Fly => Duration::ZERO,
         }
     }
 
@@ -616,5 +909,180 @@ mod tests {
         assert_eq!(schedule.duration(), Duration::from_millis(500));
         assert_eq!(schedule.sample_time(0), Duration::ZERO);
         assert!(schedule.sample_time(14) < AnimationPreset::Walk.cycle_duration());
+    }
+
+    #[test]
+    fn schedule_for_a_common_cycle_covers_every_preset() {
+        let animation = SceneAnimation::new([AnimationPreset::Walk, AnimationPreset::Run]);
+        let schedule = AnimationSchedule::for_cycle(animation.clock().duration(), 30, 1.0).unwrap();
+        assert_eq!(schedule.duration(), Duration::from_secs(3));
+        assert_eq!(schedule.frame_count(), 90);
+    }
+
+    #[test]
+    fn preset_names_parse_in_any_case_and_reject_old_names() {
+        for (name, preset) in ["idle", "walk", "Run", "WAVE", "fly"]
+            .into_iter()
+            .zip(AnimationPreset::ALL)
+        {
+            assert_eq!(name.parse(), Ok(preset));
+        }
+        let error = "walking".parse::<AnimationPreset>().unwrap_err();
+        assert!(error.to_string().contains("'walking'"), "{error}");
+    }
+
+    fn postures(animation: &SceneAnimation) -> Vec<Posture> {
+        animation.postures().collect()
+    }
+
+    /// Compare by angle: phases that differ by a nanosecond may round differently.
+    fn assert_same_poses(actual: &[Posture], expected: &[Posture]) {
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.iter().zip(expected) {
+            for (actual, expected) in angles(*actual).into_iter().zip(angles(*expected)) {
+                assert_close(actual, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn scene_animation_starts_paused_at_every_representative_frame() {
+        let animation = SceneAnimation::new(AnimationPreset::ALL);
+        assert!(!animation.clock().is_playing());
+        assert_eq!(animation.clock().position(), Duration::ZERO);
+        let expected =
+            AnimationPreset::ALL.map(|preset| preset.sample(preset.representative_time()));
+        assert_eq!(postures(&animation), expected);
+    }
+
+    #[test]
+    fn scene_animation_samples_each_character_on_the_shared_clock() {
+        let mut animation = SceneAnimation::new([AnimationPreset::Walk, AnimationPreset::Wave]);
+        animation.clock_mut().play();
+        animation.clock_mut().set_speed(2.0);
+        animation.clock_mut().advance(Duration::from_millis(50));
+
+        assert_eq!(
+            postures(&animation),
+            [
+                AnimationPreset::Walk.sample(Duration::from_millis(350)),
+                AnimationPreset::Wave.sample(Duration::from_millis(100)),
+            ]
+        );
+    }
+
+    #[test]
+    fn scene_animation_loops_seamlessly_after_the_common_cycle() {
+        for (presets, seconds) in [
+            (vec![AnimationPreset::Walk], 1),
+            (vec![AnimationPreset::Walk, AnimationPreset::Run], 3),
+            (AnimationPreset::ALL.to_vec(), 12),
+        ] {
+            let mut animation = SceneAnimation::new(presets);
+            let start = postures(&animation);
+            assert_eq!(animation.clock().duration(), Duration::from_secs(seconds));
+
+            animation
+                .clock_mut()
+                .seek_to(Duration::from_secs(seconds) - Duration::from_millis(100));
+            animation.clock_mut().play();
+            assert_eq!(
+                animation.clock_mut().advance(Duration::from_millis(100)),
+                AdvanceResult::Looped
+            );
+            assert_eq!(postures(&animation), start);
+        }
+    }
+
+    #[test]
+    fn added_character_starts_at_its_representative_frame_while_others_keep_moving() {
+        let mut animation = SceneAnimation::new([AnimationPreset::Idle]);
+        animation.clock_mut().seek_to(Duration::from_millis(3_700));
+        let idle = postures(&animation)[0];
+
+        animation.push(AnimationPreset::Run);
+
+        let run = AnimationPreset::Run;
+        assert_eq!(animation.preset(1), Some(run));
+        assert_eq!(
+            postures(&animation),
+            [idle, run.sample(run.representative_time())]
+        );
+    }
+
+    #[test]
+    fn switching_a_preset_restarts_the_clock_but_not_the_other_characters() {
+        let mut animation = SceneAnimation::new([AnimationPreset::Walk, AnimationPreset::Idle]);
+        animation.clock_mut().seek_to(Duration::from_millis(1_700));
+        let before = postures(&animation);
+
+        animation.switch(0, AnimationPreset::Fly, Duration::ZERO);
+
+        assert_eq!(animation.clock().position(), Duration::ZERO);
+        assert_eq!(animation.preset(0), Some(AnimationPreset::Fly));
+        assert_eq!(animation.preset(1), Some(AnimationPreset::Idle));
+        assert_same_poses(
+            &postures(&animation),
+            &[AnimationPreset::Fly.sample(Duration::ZERO), before[1]],
+        );
+
+        animation.clock_mut().seek_to(Duration::from_millis(500));
+        assert_same_poses(
+            &postures(&animation),
+            &[
+                AnimationPreset::Fly.sample(Duration::from_millis(500)),
+                AnimationPreset::Idle.sample(Duration::from_millis(2_200)),
+            ],
+        );
+    }
+
+    #[test]
+    fn switching_a_preset_restarts_finished_one_shot_playback() {
+        let mut animation = SceneAnimation::new([AnimationPreset::Walk]);
+        animation.clock_mut().set_loop_mode(LoopMode::Once);
+        animation.clock_mut().seek_to(Duration::from_secs(1));
+        assert!(animation.clock().is_finished());
+
+        animation.switch(0, AnimationPreset::Wave, Duration::ZERO);
+        animation.clock_mut().play();
+
+        assert!(animation.clock().is_playing());
+        assert_eq!(
+            animation.clock().duration(),
+            AnimationPreset::Wave.cycle_duration()
+        );
+    }
+
+    #[test]
+    fn removing_a_character_shortens_the_cycle_without_moving_the_others() {
+        let mut animation = SceneAnimation::new([AnimationPreset::Idle, AnimationPreset::Walk]);
+        animation.clock_mut().seek_to(Duration::from_millis(3_400));
+        let walk = postures(&animation)[1];
+
+        animation.remove(0);
+
+        assert_eq!(animation.clock().duration(), Duration::from_secs(1));
+        assert_eq!(animation.clock().position(), Duration::from_millis(400));
+        assert_eq!(postures(&animation), [walk]);
+    }
+
+    #[test]
+    fn clock_of_an_empty_scene_can_be_operated() {
+        let mut animation = SceneAnimation::new([]);
+        let clock = animation.clock_mut();
+        clock.play();
+        clock.set_speed(2.0);
+        clock.set_loop_mode(LoopMode::Once);
+        assert_eq!(
+            clock.advance(Duration::from_millis(100)),
+            AdvanceResult::Advanced
+        );
+        assert_eq!(animation.postures().count(), 0);
+
+        animation.push(AnimationPreset::Walk);
+        assert_eq!(
+            postures(&animation),
+            [AnimationPreset::Walk.sample(AnimationPreset::Walk.representative_time())]
+        );
     }
 }

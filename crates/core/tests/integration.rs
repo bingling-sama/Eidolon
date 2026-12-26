@@ -553,6 +553,38 @@ fn render_output_not_blank() {
 }
 
 #[test]
+fn highlight_tints_only_the_highlighted_character() {
+    let renderer = make_renderer();
+    let mut left = character_with_skin(&renderer);
+    let mut right = left.clone();
+    // The camera looks from behind the world's Z axis, so positive X is on the left.
+    left.position.x = 1.0;
+    right.position.x = -1.0;
+    let render = |left: &Character, right: &Character| {
+        let scene = Scene::with_characters(vec![left.clone(), right.clone()], camera_default());
+        renderer.render_scene(&scene, 400, 300).expect("render")
+    };
+
+    let plain = render(&left, &right);
+    left.highlighted = true;
+    let highlighted = render(&left, &right);
+
+    let mut tinted = 0;
+    for ((x, _, before), after) in plain.enumerate_pixels().zip(highlighted.pixels()) {
+        assert_eq!(before[3], after[3], "highlighting must not change coverage");
+        if before != after {
+            assert!(x < 200, "the other character must keep its colors");
+            tinted += 1;
+        }
+    }
+    let covered = plain
+        .enumerate_pixels()
+        .filter(|(x, _, pixel)| *x < 200 && pixel[3] > 0)
+        .count();
+    assert!(tinted > covered / 2, "{tinted} of {covered} pixels tinted");
+}
+
+#[test]
 fn nametag_renders_above_the_player() {
     let renderer = make_renderer();
     let mut character = character_with_skin(&renderer);

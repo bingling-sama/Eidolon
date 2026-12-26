@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use eidolon_core::check::{self, CheckKind, CheckOptions, Report, Severity};
 use eidolon_core::{
     assets::RawSkin,
-    output::{write_output, OutputIntent},
+    output::{write_output, AnimationFormat, OutputIntent},
     renderer::Renderer,
 };
 use log::{error, info};
@@ -11,11 +11,8 @@ use winit::dpi::PhysicalSize;
 use winit::event_loop::EventLoop;
 
 use crate::args::{resolve_render_output, RenderAnimationArgs, SceneArgs, ViewportArgs};
-use crate::preview::{PreviewApp, PreviewInteraction, PreviewPlayback};
-use crate::scene::{
-    apply_posture_overrides, background_from_scene_args, load_character, load_scene_from_config,
-    scene_state_and_camera_from_scene, CameraOverrides, PostureOverrides,
-};
+use crate::preview::PreviewApp;
+use crate::scene::load_scene;
 
 pub fn run_render(
     skin: Option<String>,
@@ -51,18 +48,10 @@ pub fn run_render(
     }
 
     let output_path = PathBuf::from(&output);
-    let output_intent = if animation.animate {
-        OutputIntent::animation_from_path(
-            &output_path,
-            scene.posture.animation_preset(),
-            animation.fps,
-            animation.speed,
-            animation.loop_count,
-            (viewport.width, viewport.height),
-        )?
-    } else {
-        OutputIntent::static_from_path(&output_path, (viewport.width, viewport.height))
-    };
+    if animation.animate {
+        // Reject an unsupported extension before doing any work.
+        AnimationFormat::from_path(&output_path)?;
+    }
 
     info!("Minecraft skin renderer");
     info!(
@@ -74,66 +63,38 @@ pub fn run_render(
     let renderer = Renderer::new()?;
     info!("Renderer ready");
 
-    if let Some(config_path) = scene_config {
-        if animation.animate {
-            return Err(Box::from(
-                "--animate is currently only supported for single-character skin rendering",
-            ));
-        }
+    info!("Loading scene...");
+    let size = (viewport.width, viewport.height);
+    let mut loaded = load_scene(
+        &renderer,
+        skin.as_deref(),
+        scene_config.as_deref(),
+        &scene,
+        size,
+    )?;
+    info!(
+        "Scene loaded with {} characters",
+        loaded.scene.characters.len()
+    );
 
-        info!("Loading scene from config: {}", config_path.display());
-        let mut loaded_scene = load_scene_from_config(
-            &renderer,
-            config_path,
-            CameraOverrides::from(&scene),
-            (viewport.width, viewport.height),
-        )?;
-        info!(
-            "Scene loaded with {} characters",
-            loaded_scene.characters.len()
-        );
-
-        // Explicit CLI background flags override the config's background (camera-flags
-        // precedence is applied the same way inside `load_scene_from_config`).
-        if scene.background_image.is_some() || scene.panorama.is_some() {
-            loaded_scene.background = background_from_scene_args(&renderer, &scene)?;
-        }
-
-        info!("Rendering scene...");
-        let mut frame_producer =
-            |_time| renderer.render_scene(&loaded_scene, viewport.width, viewport.height);
-        let written = write_output(&output_path, output_intent, &mut frame_producer)?;
-        info!("Done. Saved: {}", written.display());
-        return Ok(());
-    }
-
-    let skin = skin.ok_or_else(|| {
-        error!("Skin path or --scene-config must be provided");
-        "skin path or --scene-config must be provided"
-    })?;
-
-    info!("Skin: {}", skin);
-    info!("Loading character resources");
-    let (mut character, camera) = load_character(&renderer, &skin, &scene)?;
-    info!("Character resources loaded");
-
-    info!("Loading background resources");
-    let background = background_from_scene_args(&renderer, &scene)?;
+    let output_intent = if animation.animate {
+        OutputIntent::animation_from_path(
+            &output_path,
+            loaded.animation.clock().duration(),
+            animation.fps,
+            animation.speed,
+            animation.loop_count,
+            size,
+        )?
+    } else {
+        OutputIntent::static_from_path(&output_path, size)
+    };
 
     info!("Rendering...");
-    let mut frame_producer = |time| {
-        if animation.animate {
-            let sampled = scene.posture.animation_preset().sample(time);
-            character.posture = apply_posture_overrides(sampled, &scene);
-        }
-        let frame_scene = eidolon_core::scene::Scene::with_characters_and_background(
-            vec![character.clone()],
-            camera,
-            background.clone(),
-        );
-        renderer.render_scene(&frame_scene, viewport.width, viewport.height)
-    };
-    let written = write_output(&output_path, output_intent, &mut frame_producer)?;
+    let written = write_output(&output_path, output_intent, |time| {
+        loaded.pose_at(time);
+        renderer.render_scene(&loaded.scene, viewport.width, viewport.height)
+    })?;
     info!("Done. Saved: {}", written.display());
     Ok(())
 }
@@ -145,38 +106,11 @@ pub fn run_preview(
     scene: SceneArgs,
     transparent: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (scene_state, camera) = scene_state_and_camera_from_scene(&scene);
-    let posture_overrides = PostureOverrides::from(&scene);
-    let playback = PreviewPlayback::from_posture(scene.posture);
-
     let event_loop = EventLoop::new()?;
-    let mut app = PreviewApp {
-        renderer: None,
-        window: None,
-        character: None,
-        scene: None,
-        scene_config_path: scene_config,
-        camera_overrides: CameraOverrides::from(&scene),
-        scene_state,
-        camera,
-        texture_path: skin,
-        cape_atlas_path: scene.cape,
-        elytra_atlas_path: scene.elytra,
-        background_image_path: scene.background_image,
-        panorama_path: scene.panorama,
-        background_fit: scene.background_fit.into(),
-        background: None,
-        initial_size: PhysicalSize::new(viewport.width, viewport.height),
-        transparent,
-        #[cfg(windows)]
-        composition: None,
-        interaction: PreviewInteraction::default(),
-        playback,
-        posture_overrides,
-    };
+    let initial_size = PhysicalSize::new(viewport.width, viewport.height);
+    let mut app = PreviewApp::new(skin, scene_config, scene, initial_size, transparent);
     event_loop.run_app(&mut app)?;
-
-    Ok(())
+    app.finish()
 }
 
 pub fn run_convert(input: PathBuf, output: PathBuf) -> Result<(), Box<dyn std::error::Error>> {

@@ -35,7 +35,9 @@ pub(crate) struct Uniforms {
     pub view: [[f32; 4]; 4],
     pub model: [[f32; 4]; 4],
     pub offset: f32,
-    pub _padding: [f32; 3],
+    /// Share of the highlight color in the fragment color, from 0 to 1.
+    pub highlight: f32,
+    pub _padding: [f32; 2],
 }
 
 /// Canonical body part order — defines pivot, layer offset, and which model
@@ -75,6 +77,17 @@ pub(crate) fn body_part_ref(i: usize, model: &Model) -> &BodyPart {
     }
 }
 
+/// How strongly a [highlighted](Character::highlighted) character is tinted.
+const HIGHLIGHT_STRENGTH: f32 = 0.35;
+
+fn highlight(character: &Character) -> f32 {
+    if character.highlighted {
+        HIGHLIGHT_STRENGTH
+    } else {
+        0.0
+    }
+}
+
 pub(crate) fn compute_base_model_matrix(character: &Character) -> Matrix4<f32> {
     let translation = Matrix4::from_translation(character.position);
     let character_rotation = Matrix4::from_angle_x(Rad(character.rotation.x.to_radians()))
@@ -106,7 +119,8 @@ pub(crate) fn compute_body_part_uniforms(
             view,
             model: model_matrix.into(),
             offset,
-            _padding: [0.0; 3],
+            highlight: highlight(character),
+            _padding: [0.0; 2],
         }
     };
 
@@ -182,7 +196,8 @@ pub(crate) fn compute_cape_uniform(
         view: camera.get_view_matrix(),
         model: model.into(),
         offset: 0.0,
-        _padding: [0.0; 3],
+        highlight: highlight(character),
+        _padding: [0.0; 2],
     }
 }
 
@@ -209,7 +224,8 @@ pub(crate) fn compute_elytra_uniforms(
             view,
             model: model.into(),
             offset: 0.0,
-            _padding: [0.0; 3],
+            highlight: highlight(character),
+            _padding: [0.0; 2],
         }
     };
 

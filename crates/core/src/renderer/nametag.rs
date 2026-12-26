@@ -271,7 +271,8 @@ pub(crate) fn compute_nametag_uniform(
         view: view.into(),
         model: model.into(),
         offset: 0.0,
-        _padding: [0.0; 3],
+        highlight: 0.0,
+        _padding: [0.0; 2],
     }
 }
 
