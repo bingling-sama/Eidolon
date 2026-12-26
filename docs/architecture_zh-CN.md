@@ -8,7 +8,7 @@ Eidolon 由一个命令行程序和一个可复用渲染库组成。命令行负
 Eidolon 采用 Cargo + pnpm Monorepo 架构：
 
 - `crates/core` (`eidolon-core`)：纯渲染引擎核心库。
-  - `src/lib.rs` 暴露核心模块：`animation`、`assets`、`back_equipment`、`body`、`camera`、`character`、`classifier`、`constants`、`converter`、`error`、`model`、`output`、`renderer`、`scene`。
+  - `src/lib.rs` 暴露核心模块：`animation`、`assets`、`back_equipment`、`background`、`body`、`camera`、`character`、`classifier`、`constants`、`converter`、`error`、`model`、`output`、`renderer`、`scene`。
   - `src/animation.rs` 提供无状态 `AnimationPreset` 采样、有状态 `AnimationTimeline` 播放，以及确定性的 `AnimationSchedule` 帧时刻。
   - `src/classifier.rs` 提供纹理检测、高清倍率推导与自动分类（`inspect_texture`、`classify_texture`）。
   - `src/output.rs` 负责输出意图、路径、格式校验、动画 timing、编码和文件写入（PNG、WebP、GIF、APNG、AVIF）。
@@ -24,6 +24,7 @@ Eidolon 采用 Cargo + pnpm Monorepo 架构：
   - 私有的 `src/texture.rs` 上传 PNG 图集，并在需要时自动展开旧版单层 Skin。
   - `src/renderer/` 包含共享的 `wgpu` 渲染器拆分子模块：
     - `mod.rs` — `Renderer` 结构体：无头及窗口化创建、单 Pass 多角色渲染与动态 uniform 分块、公共渲染 API。
+    - `background.rs` — 背景 pass 的 uniform（视口/fit/逆 view-projection）与 shader 数学的 CPU 镜像。
     - `nametag.rs` — Minecraft / Unifont 文本光栅化、标签缓存几何与 billboard 变换。
     - `pipeline.rs` — 基于嵌入式 WGSL 着色器构建 wgpu 渲染管线。
     - `readback.rs` — GPU → CPU 缓冲区复制（处理行对齐 padding）、映射读取为 `ImageBuffer`。

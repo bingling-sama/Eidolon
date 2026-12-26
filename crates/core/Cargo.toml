@@ -56,3 +56,4 @@ rgb.workspace = true
 [dev-dependencies]
 criterion.workspace = true
 insta = { version = "1.49.0", default-features = false }
+image = { workspace = true }

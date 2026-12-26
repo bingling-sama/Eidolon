@@ -4,6 +4,7 @@ use std::sync::Arc;
 use eidolon_core::{
     animation::{AnimationPreset, AnimationTimeline},
     back_equipment::BackEquipment,
+    background::{Background, BackgroundFit},
     camera::Camera,
     character::{Character, Posture},
     error::EidolonError,
@@ -18,7 +19,9 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::args::PostureCli;
-use crate::scene::{load_scene_from_config, CameraOverrides, PostureOverrides, SceneState};
+use crate::scene::{
+    load_background_paths, load_scene_from_config, CameraOverrides, PostureOverrides, SceneState,
+};
 
 pub(crate) fn load_preview_character(
     renderer: &Renderer,
@@ -50,6 +53,14 @@ pub struct PreviewApp {
     pub texture_path: Option<String>,
     pub cape_atlas_path: Option<String>,
     pub elytra_atlas_path: Option<String>,
+    /// `--background-image` path; overrides the scene-config background when present.
+    pub background_image_path: Option<String>,
+    /// `--panorama` path; overrides the scene-config background when present.
+    pub panorama_path: Option<String>,
+    /// `--background-fit` for the CLI `--background-image`.
+    pub background_fit: BackgroundFit,
+    /// Background loaded with this renderer (single-character path, or CLI-flag override).
+    pub background: Option<Background>,
     pub initial_size: PhysicalSize<u32>,
     pub transparent: bool,
     /// Keeps the DirectComposition objects alive for the surface (Windows transparency).
@@ -328,13 +339,22 @@ impl ApplicationHandler for PreviewApp {
         }
 
         if let Some(config_path) = &self.scene_config_path {
-            let loaded_scene = load_scene_from_config(
+            let mut loaded_scene = load_scene_from_config(
                 &renderer,
                 config_path,
                 self.camera_overrides,
                 (size.width, size.height),
             )
             .expect("Failed to load scene from config");
+            if self.background_image_path.is_some() || self.panorama_path.is_some() {
+                loaded_scene.background = load_background_paths(
+                    &renderer,
+                    self.background_image_path.as_deref(),
+                    self.background_fit,
+                    self.panorama_path.as_deref(),
+                )
+                .expect("Failed to load background");
+            }
             self.camera = loaded_scene.camera;
             self.scene = Some(loaded_scene);
         } else if let Some(texture_path) = &self.texture_path {
@@ -346,6 +366,13 @@ impl ApplicationHandler for PreviewApp {
                 self.elytra_atlas_path.as_deref(),
             )
             .expect("Failed to load preview character");
+            self.background = load_background_paths(
+                &renderer,
+                self.background_image_path.as_deref(),
+                self.background_fit,
+                self.panorama_path.as_deref(),
+            )
+            .expect("Failed to load background");
             self.character = Some(character);
         }
 
@@ -466,7 +493,12 @@ impl ApplicationHandler for PreviewApp {
                     let render_result = if let Some(scene) = &self.scene {
                         renderer.render_scene_frame(scene)
                     } else if let Some(character) = &self.character {
-                        renderer.render_frame(character, &self.camera)
+                        let scene = Scene::with_characters_and_background(
+                            vec![character.clone()],
+                            self.camera,
+                            self.background.clone(),
+                        );
+                        renderer.render_scene_frame(&scene)
                     } else {
                         Ok(())
                     };

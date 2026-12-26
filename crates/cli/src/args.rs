@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use eidolon_core::background::BackgroundFit;
 use eidolon_core::camera::ViewPreset;
 use eidolon_core::check::{CheckKind, Severity};
 use eidolon_core::visibility::BodyPartId;
@@ -67,6 +68,24 @@ impl From<ViewPresetCli> for ViewPreset {
     }
 }
 
+/// How the `--background-image` fills the viewport.
+#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
+pub enum BackgroundFitCli {
+    Cover,
+    Contain,
+    Stretch,
+}
+
+impl From<BackgroundFitCli> for BackgroundFit {
+    fn from(value: BackgroundFitCli) -> Self {
+        match value {
+            BackgroundFitCli::Cover => Self::Cover,
+            BackgroundFitCli::Contain => Self::Contain,
+            BackgroundFitCli::Stretch => Self::Stretch,
+        }
+    }
+}
+
 /// Texture kind for the `check` subcommand.
 #[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
 pub enum KindCli {
@@ -74,7 +93,6 @@ pub enum KindCli {
     Slim,
     Cape,
 }
-
 impl From<KindCli> for CheckKind {
     fn from(value: KindCli) -> Self {
         match value {
@@ -287,6 +305,18 @@ pub struct SceneArgs {
     /// Override camera magnification; higher = larger (default camera: 1).
     #[arg(long, value_parser = parse_positive_scale)]
     pub cam_zoom: Option<f32>,
+
+    /// Render a 2D background image (PNG/JPEG/WebP/...) behind the scene.
+    #[arg(long, conflicts_with = "panorama")]
+    pub background_image: Option<String>,
+
+    /// Render an equirectangular panorama/skybox behind the scene.
+    #[arg(long, conflicts_with = "background_image")]
+    pub panorama: Option<String>,
+
+    /// How the background image fills the viewport: cover, contain, or stretch.
+    #[arg(long, value_enum, default_value_t = BackgroundFitCli::Cover, requires = "background_image")]
+    pub background_fit: BackgroundFitCli,
 
     /// Action posture: idle, walk, run, wave, fly.
     #[arg(long, value_enum, default_value_t = PostureCli::Idle)]
@@ -806,6 +836,52 @@ mod tests {
         .is_ok());
 
         assert!(Args::try_parse_from(["eidolon", "render", "skin.png", "--fps", "60",]).is_err());
+    }
+
+    #[test]
+    fn cli_background_flags_parse_and_conflict() {
+        let args = Args::try_parse_from([
+            "eidolon",
+            "render",
+            "skin.png",
+            "--background-image",
+            "bg.png",
+            "--background-fit",
+            "contain",
+        ])
+        .expect("background image flags should parse");
+        let Command::Render { scene, .. } = args.command else {
+            panic!("Expected Render");
+        };
+        assert_eq!(scene.background_image.as_deref(), Some("bg.png"));
+        assert_eq!(scene.background_fit, BackgroundFitCli::Contain);
+
+        let panorama =
+            Args::try_parse_from(["eidolon", "render", "skin.png", "--panorama", "p.jpg"])
+                .expect("panorama flag should parse");
+        let Command::Render { scene, .. } = panorama.command else {
+            panic!("Expected Render");
+        };
+        assert_eq!(scene.panorama.as_deref(), Some("p.jpg"));
+
+        assert!(Args::try_parse_from([
+            "eidolon",
+            "render",
+            "skin.png",
+            "--background-image",
+            "a.png",
+            "--panorama",
+            "b.png",
+        ])
+        .is_err());
+        assert!(Args::try_parse_from([
+            "eidolon",
+            "render",
+            "skin.png",
+            "--background-fit",
+            "contain",
+        ])
+        .is_err());
     }
 
     #[test]

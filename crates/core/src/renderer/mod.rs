@@ -1,5 +1,6 @@
 //! WGPU renderer: headless RGBA readback and windowed surface preview, shared skin pipeline.
 
+mod background;
 pub(crate) mod nametag;
 mod pipeline;
 mod readback;
@@ -14,6 +15,7 @@ use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 use crate::back_equipment::{BackEquipmentAtlas, BackEquipmentKind};
+use crate::background::{Background, BackgroundFit, BackgroundTexture};
 use crate::body::Body;
 use crate::camera::Camera;
 use crate::character::{Character, SkinType};
@@ -25,7 +27,10 @@ use crate::texture::Texture;
 pub(crate) use uniforms::{MAX_SCENE_CHARACTERS, UNIFORM_SLOTS_PER_CHARACTER};
 
 use nametag::{compute_nametag_uniform, CachedNametag, NametagPass};
-use pipeline::{create_nametag_pipeline, create_pipeline, DEPTH_FORMAT, RENDER_TARGET_FORMAT};
+use pipeline::{
+    create_background_pipeline, create_nametag_pipeline, create_pipeline, BackgroundPass,
+    DEPTH_FORMAT, RENDER_TARGET_FORMAT,
+};
 use uniforms::{
     body_part_ref, compute_body_part_uniforms, compute_cape_uniform, compute_elytra_uniforms,
     CAPE_UNIFORM_INDEX, LEFT_ELYTRA_UNIFORM_INDEX, NAMETAG_UNIFORM_INDEX, PART_CONFIGS,
@@ -41,9 +46,14 @@ pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
     nametag_pipeline: wgpu::RenderPipeline,
     nametag_see_through_pipeline: wgpu::RenderPipeline,
+    background_pipeline: wgpu::RenderPipeline,
+    background_panorama_pipeline: wgpu::RenderPipeline,
     texture_bind_group_layout: wgpu::BindGroupLayout,
     uniform_bind_group_layout: wgpu::BindGroupLayout,
+    background_uniform_bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    background_image_sampler: wgpu::Sampler,
+    background_panorama_sampler: wgpu::Sampler,
     uniform_aligned_size: u32,
     models: ModelCatalog,
     surface: Option<wgpu::Surface<'static>>,
@@ -51,6 +61,8 @@ pub struct Renderer {
     surface_pipeline: Option<wgpu::RenderPipeline>,
     nametag_surface_pipeline: Option<wgpu::RenderPipeline>,
     nametag_see_through_surface_pipeline: Option<wgpu::RenderPipeline>,
+    background_surface_pipeline: Option<wgpu::RenderPipeline>,
+    background_panorama_surface_pipeline: Option<wgpu::RenderPipeline>,
     /// Cached nametag textures and meshes (indexed by text).
     cached_nametags: Mutex<std::collections::HashMap<String, Arc<CachedNametag>>>,
     /// RGBA clear color for the render pass background. Default: transparent black.
@@ -416,6 +428,49 @@ impl Renderer {
             ..Default::default()
         });
 
+        let background_uniform_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Background Uniform Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                            background::BackgroundUniforms,
+                        >() as u64),
+                    },
+                    count: None,
+                }],
+            });
+
+        // 2D background images are photos: linear filtering. Letterbox/pillarbox areas of
+        // `contain` fit are discarded in the shader (ClampToBorder would need the
+        // ADDRESS_MODE_CLAMP_TO_BORDER feature, which is not universally available).
+        let background_image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Background Image Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        // Panoramas wrap horizontally at the seam; the poles clamp to the edge row.
+        let background_panorama_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Background Panorama Sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Pipeline Layout"),
             bind_group_layouts: &[
@@ -424,6 +479,16 @@ impl Renderer {
             ],
             immediate_size: 0,
         });
+
+        let background_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Background Pipeline Layout"),
+                bind_group_layouts: &[
+                    Some(&background_uniform_bind_group_layout),
+                    Some(&texture_bind_group_layout),
+                ],
+                immediate_size: 0,
+            });
 
         let pipeline = create_pipeline(&device, &pipeline_layout, RENDER_TARGET_FORMAT);
         let nametag_pipeline = create_nametag_pipeline(
@@ -437,6 +502,19 @@ impl Renderer {
             &pipeline_layout,
             RENDER_TARGET_FORMAT,
             NametagPass::SeeThrough,
+        );
+
+        let background_pipeline = create_background_pipeline(
+            &device,
+            &background_pipeline_layout,
+            RENDER_TARGET_FORMAT,
+            BackgroundPass::Image,
+        );
+        let background_panorama_pipeline = create_background_pipeline(
+            &device,
+            &background_pipeline_layout,
+            RENDER_TARGET_FORMAT,
+            BackgroundPass::Panorama,
         );
 
         let surface_pipeline = surface_info.as_ref().and_then(|(_, _, format)| {
@@ -471,6 +549,23 @@ impl Renderer {
                     None
                 }
             });
+        let background_surface_pipeline_for = |pass: BackgroundPass| {
+            surface_info.as_ref().and_then(|(_, _, format)| {
+                if *format != RENDER_TARGET_FORMAT {
+                    Some(create_background_pipeline(
+                        &device,
+                        &background_pipeline_layout,
+                        *format,
+                        pass,
+                    ))
+                } else {
+                    None
+                }
+            })
+        };
+        let background_surface_pipeline = background_surface_pipeline_for(BackgroundPass::Image);
+        let background_panorama_surface_pipeline =
+            background_surface_pipeline_for(BackgroundPass::Panorama);
 
         let alignment = device.limits().min_uniform_buffer_offset_alignment;
         let uniform_size = std::mem::size_of::<uniforms::Uniforms>() as u32;
@@ -490,9 +585,14 @@ impl Renderer {
             pipeline,
             nametag_pipeline,
             nametag_see_through_pipeline,
+            background_pipeline,
+            background_panorama_pipeline,
             texture_bind_group_layout,
             uniform_bind_group_layout,
+            background_uniform_bind_group_layout,
             sampler,
+            background_image_sampler,
+            background_panorama_sampler,
             uniform_aligned_size: aligned_size,
             models,
             surface,
@@ -500,6 +600,8 @@ impl Renderer {
             surface_pipeline,
             nametag_surface_pipeline,
             nametag_see_through_surface_pipeline,
+            background_surface_pipeline,
+            background_panorama_surface_pipeline,
             cached_nametags: Mutex::new(std::collections::HashMap::new()),
             clear_color: [0.0, 0.0, 0.0, 0.0],
             offscreen_pool: Mutex::new(std::collections::HashMap::new()),
@@ -643,6 +745,61 @@ impl Renderer {
         self.upload_skin(&raw, skin_type)
     }
 
+    /// Decode and upload a 2D background image with the default [`BackgroundFit::Cover`] fit.
+    ///
+    /// Any format the `image` crate decodes is accepted (PNG/JPEG/WebP/…), bounded by the
+    /// background decode limits. Use [`Background::with_fit`] to change the fit mode.
+    pub fn load_background_image_from_memory(
+        &self,
+        bytes: &[u8],
+    ) -> Result<Background, EidolonError> {
+        let texture = self.upload_background_texture(bytes, &self.background_image_sampler)?;
+        Ok(Background::Image {
+            texture,
+            fit: BackgroundFit::default(),
+        })
+    }
+
+    /// Decode and upload an equirectangular panorama texture.
+    pub fn load_panorama_from_memory(&self, bytes: &[u8]) -> Result<Background, EidolonError> {
+        let texture = self.upload_background_texture(bytes, &self.background_panorama_sampler)?;
+        Ok(Background::Panorama(texture))
+    }
+
+    /// Decode an arbitrary image and upload it with the given sampler.
+    fn upload_background_texture(
+        &self,
+        bytes: &[u8],
+        sampler: &wgpu::Sampler,
+    ) -> Result<BackgroundTexture, EidolonError> {
+        let (rgba, width, height) = crate::assets::decode_background_image(bytes)?;
+        let texture = Texture::upload_raw(
+            &self.device,
+            &self.queue,
+            &self.texture_bind_group_layout,
+            sampler,
+            &rgba,
+            width,
+            height,
+        )?;
+        self.resource_upload_count.fetch_add(1, Ordering::Relaxed);
+        Ok(BackgroundTexture::new(texture, self.context_id))
+    }
+
+    /// Load a 2D background image from a file path with the default `Cover` fit.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_background_image(&self, path: &str) -> Result<Background, EidolonError> {
+        let bytes = crate::assets::read_texture_file(path, "background image")?;
+        self.load_background_image_from_memory(&bytes)
+    }
+
+    /// Load an equirectangular panorama from a file path.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_panorama(&self, path: &str) -> Result<Background, EidolonError> {
+        let bytes = crate::assets::read_texture_file(path, "panorama")?;
+        self.load_panorama_from_memory(&bytes)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn encode_render_pass(
         &self,
@@ -652,6 +809,8 @@ impl Renderer {
         pipeline: &wgpu::RenderPipeline,
         nametag_pipeline: &wgpu::RenderPipeline,
         nametag_see_through_pipeline: &wgpu::RenderPipeline,
+        background_pipeline: &wgpu::RenderPipeline,
+        background_panorama_pipeline: &wgpu::RenderPipeline,
         scene: &Scene,
         width: u32,
         height: u32,
@@ -773,6 +932,22 @@ impl Renderer {
             chunk_bind_groups.push(uniform_bind_group);
         }
 
+        // A scene-level `Background::Color` overrides the renderer-wide backdrop clear color.
+        let clear_color = match &scene.background {
+            Some(Background::Color(color)) => wgpu::Color {
+                r: color[0],
+                g: color[1],
+                b: color[2],
+                a: color[3],
+            },
+            _ => wgpu::Color {
+                r: self.clear_color[0],
+                g: self.clear_color[1],
+                b: self.clear_color[2],
+                a: self.clear_color[3],
+            },
+        };
+
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
@@ -780,12 +955,7 @@ impl Renderer {
                     view: target_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: self.clear_color[0],
-                            g: self.clear_color[1],
-                            b: self.clear_color[2],
-                            a: self.clear_color[3],
-                        }),
+                        load: wgpu::LoadOp::Clear(clear_color),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -802,6 +972,27 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+
+            // Phase 0: Background (drawn first, depth write off, characters composite over it).
+            if let Some(background) = &scene.background {
+                match background {
+                    Background::Color(_) => {}
+                    Background::Image { texture, fit } => self.encode_background_draw(
+                        &mut render_pass,
+                        background_pipeline,
+                        texture.bind_group(),
+                        background::image_uniforms(width, height, *fit),
+                        "Background Image",
+                    ),
+                    Background::Panorama(texture) => self.encode_background_draw(
+                        &mut render_pass,
+                        background_panorama_pipeline,
+                        texture.bind_group(),
+                        background::panorama_uniforms(&scene.camera, width, height),
+                        "Background Panorama",
+                    ),
+                }
+            }
 
             // Phase 1: Opaque & Masked Geometry
             render_pass.set_pipeline(pipeline);
@@ -927,6 +1118,36 @@ impl Renderer {
         }
     }
 
+    /// Record a fullscreen-triangle background draw with a fresh uniform buffer/bind group.
+    fn encode_background_draw(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+        texture_bind_group: &wgpu::BindGroup,
+        uniforms: background::BackgroundUniforms,
+        label: &str,
+    ) {
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{label} Uniform Buffer")),
+                contents: bytemuck::bytes_of(&uniforms),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!("{label} Uniform Bind Group")),
+            layout: &self.background_uniform_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        render_pass.set_pipeline(pipeline);
+        render_pass.set_bind_group(0, &bind_group, &[]);
+        render_pass.set_bind_group(1, texture_bind_group, &[]);
+        render_pass.draw(0..3, 0..1);
+    }
+
     fn validate_character_context(&self, character: &Character) -> Result<(), EidolonError> {
         let body_matches = character
             .body()
@@ -947,6 +1168,15 @@ impl Renderer {
         for (i, character) in scene.characters.iter().enumerate() {
             self.validate_character_context(character)
                 .map_err(|e| EidolonError::gpu(format!("character[{i}]: {e}")))?;
+        }
+        if let Some(background) = &scene.background {
+            if let Some(context_id) = background.context_id() {
+                if context_id != self.context_id {
+                    return Err(EidolonError::gpu(
+                        "background resources belong to a different renderer context",
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -985,6 +1215,8 @@ impl Renderer {
             &self.pipeline,
             &self.nametag_pipeline,
             &self.nametag_see_through_pipeline,
+            &self.background_pipeline,
+            &self.background_panorama_pipeline,
             scene,
             width,
             height,
@@ -1015,6 +1247,9 @@ impl Renderer {
     }
 
     /// Render a single character to an offscreen RGBA image.
+    ///
+    /// This single-character entry point cannot carry a [`Background`]; prefer
+    /// [`Renderer::render_scene`] with a [`Scene`] that sets `Scene::background`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn render(
         &self,
@@ -1023,10 +1258,7 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, EidolonError> {
-        let scene = Scene {
-            characters: vec![character.clone()],
-            camera: *camera,
-        };
+        let scene = Scene::with_characters(vec![character.clone()], *camera);
         self.render_scene(&scene, width, height)
     }
 
@@ -1057,6 +1289,8 @@ impl Renderer {
             &self.pipeline,
             &self.nametag_pipeline,
             &self.nametag_see_through_pipeline,
+            &self.background_pipeline,
+            &self.background_panorama_pipeline,
             scene,
             width,
             height,
@@ -1088,6 +1322,9 @@ impl Renderer {
     }
 
     /// Render a single character to an offscreen texture and return an RGBA [`image::ImageBuffer`] (async readback).
+    ///
+    /// This single-character entry point cannot carry a [`Background`]; prefer
+    /// [`Renderer::render_scene_async`] with a [`Scene`] that sets `Scene::background`.
     #[cfg(target_arch = "wasm32")]
     pub async fn render_async(
         &self,
@@ -1096,10 +1333,7 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, EidolonError> {
-        let scene = Scene {
-            characters: vec![character.clone()],
-            camera: *camera,
-        };
+        let scene = Scene::with_characters(vec![character.clone()], *camera);
         self.render_scene_async(&scene, width, height).await
     }
 
@@ -1144,6 +1378,14 @@ impl Renderer {
             .nametag_see_through_surface_pipeline
             .as_ref()
             .unwrap_or(&self.nametag_see_through_pipeline);
+        let background_pipeline = self
+            .background_surface_pipeline
+            .as_ref()
+            .unwrap_or(&self.background_pipeline);
+        let background_panorama_pipeline = self
+            .background_panorama_surface_pipeline
+            .as_ref()
+            .unwrap_or(&self.background_panorama_pipeline);
 
         let mut encoder = self
             .device
@@ -1158,6 +1400,8 @@ impl Renderer {
             pipeline,
             nametag_pipeline,
             nametag_see_through_pipeline,
+            background_pipeline,
+            background_panorama_pipeline,
             scene,
             config.width,
             config.height,
@@ -1170,11 +1414,12 @@ impl Renderer {
     }
 
     /// Present one frame to the window surface (expects `new_windowed`).
+    ///
+    /// This single-character entry point cannot carry a [`Background`]; prefer
+    /// [`Renderer::render_scene_frame`] with a [`Scene`] that sets `Scene::background`.
+    #[deprecated(note = "use render_scene_frame with a Scene that carries a background")]
     pub fn render_frame(&self, character: &Character, camera: &Camera) -> Result<(), EidolonError> {
-        let scene = Scene {
-            characters: vec![character.clone()],
-            camera: *camera,
-        };
+        let scene = Scene::with_characters(vec![character.clone()], *camera);
         self.render_scene_frame(&scene)
     }
 

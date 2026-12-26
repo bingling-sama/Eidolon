@@ -52,6 +52,13 @@ pub(crate) const MAX_TEXTURE_DIMENSION: u32 = 64 * MAX_HD_SCALE;
 // Decode-time allocation budget. 1024x1024 RGBA is 4 MiB; this headroom covers
 // intermediate decoder buffers without allowing amplification.
 pub(crate) const MAX_DECODE_ALLOC: u64 = 16 * 1024 * 1024;
+// Per-dimension ceiling for background images/panoramas. Much larger than the skin atlas
+// ceiling (backgrounds are arbitrary photos), but far below the 8192px ceiling that lets a
+// single image allocate ~256 MiB of RGBA in the embedding process: 4096x4096 is 64 MiB.
+pub(crate) const MAX_BACKGROUND_DIMENSION: u32 = 4096;
+// Decode-time allocation budget for backgrounds (2x the 4096x4096 RGBA worst case plus
+// decoder intermediates). Bounds the synchronous allocation on the WASM/CLI load paths.
+pub(crate) const MAX_BACKGROUND_ALLOC: u64 = 128 * 1024 * 1024;
 
 fn scale_rect(rect: (u32, u32, u32, u32), hd_ratio: f32) -> (u32, u32, u32, u32) {
     (
@@ -202,6 +209,68 @@ pub(crate) fn decode_texture_bounded(bytes: &[u8]) -> Result<DynamicImage, Eidol
     decode_png_limited(bytes, validate_bounded_dimensions)
 }
 
+/// Decode an arbitrary background image or panorama (PNG/JPEG/WebP/…) into raw RGBA.
+///
+/// No shape contract is imposed — backgrounds have no fixed aspect ratio. Decoding runs
+/// under per-dimension and allocation ceilings to bound decompression bombs.
+pub(crate) fn decode_background_image(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), EidolonError> {
+    // The ICO decoder does not honor the reader allocation limits for embedded payloads
+    // (the same reason the skin/cape paths reject ICO before decode).
+    if bytes.starts_with(&ICO_SIGNATURE) {
+        return Err(EidolonError::texture(
+            "ICO containers are not accepted as background images",
+        ));
+    }
+
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_BACKGROUND_DIMENSION);
+    limits.max_image_height = Some(MAX_BACKGROUND_DIMENSION);
+    limits.max_alloc = Some(MAX_BACKGROUND_ALLOC);
+
+    let mut reader = image::ImageReader::new(Cursor::new(bytes));
+    reader.limits(limits);
+    let decoded = reader
+        .with_guessed_format()
+        .map_err(|e| {
+            EidolonError::texture(format!("failed to detect background image format: {e}"))
+        })?
+        .decode()
+        .map_err(|e| EidolonError::texture(format!("failed to decode background image: {e}")))?;
+
+    let (width, height) = decoded.dimensions();
+    // Belt-and-braces: some container decoders (e.g. ICO) do not honor the reader limits for
+    // embedded payloads, so re-check the dimensions before allocating the RGBA buffer.
+    if width > MAX_BACKGROUND_DIMENSION || height > MAX_BACKGROUND_DIMENSION {
+        return Err(EidolonError::texture(format!(
+            "background image dimensions {width}x{height} exceed the maximum of {MAX_BACKGROUND_DIMENSION}px"
+        )));
+    }
+
+    Ok((decoded.to_rgba8().into_raw(), width, height))
+}
+
+/// Read a texture file with null-byte rejection and canonical path resolution.
+///
+/// Shared by every `from_file` loader (skin, cape atlas, background image): the null-byte
+/// check and canonicalization belong together so each loader only supplies its noun.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_texture_file(
+    path: impl AsRef<Path>,
+    kind: &str,
+) -> Result<Vec<u8>, EidolonError> {
+    let path = path.as_ref();
+    let path_str = path.to_str().unwrap_or_default();
+    if path_str.contains('\0') {
+        return Err(EidolonError::invalid_path(format!(
+            "{kind} path contains null bytes"
+        )));
+    }
+    let canonical = path.canonicalize().map_err(|e| {
+        EidolonError::invalid_path(format!("failed to resolve '{}': {}", path.display(), e))
+    })?;
+    std::fs::read(&canonical).map_err(EidolonError::from)
+}
+
 /// CPU-side validated skin image data ready for GPU upload.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RawSkin {
@@ -241,15 +310,7 @@ impl RawSkin {
     /// is applied to the file contents.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, EidolonError> {
-        let path = path.as_ref();
-        let path_str = path.to_str().unwrap_or_default();
-        if path_str.contains('\0') {
-            return Err(EidolonError::invalid_path("skin path contains null bytes"));
-        }
-        let canonical = path.canonicalize().map_err(|e| {
-            EidolonError::invalid_path(format!("failed to resolve '{}': {}", path.display(), e))
-        })?;
-        let bytes = std::fs::read(&canonical)?;
+        let bytes = read_texture_file(path, "skin")?;
         let img = decode_skin_image(&bytes)?;
         Self::from_image(&img)
     }
@@ -339,15 +400,7 @@ impl RawCapeAtlas {
     /// is applied to the file contents.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, EidolonError> {
-        let path = path.as_ref();
-        let path_str = path.to_str().unwrap_or_default();
-        if path_str.contains('\0') {
-            return Err(EidolonError::invalid_path("cape path contains null bytes"));
-        }
-        let canonical = path.canonicalize().map_err(|e| {
-            EidolonError::invalid_path(format!("failed to resolve '{}': {}", path.display(), e))
-        })?;
-        let bytes = std::fs::read(&canonical)?;
+        let bytes = read_texture_file(path, "cape")?;
         let img = decode_png_limited(&bytes, validate_cape_atlas_dimensions)?;
         Self::from_image(&img)
     }
@@ -400,6 +453,31 @@ pub(crate) fn validate_cape_atlas_dimensions(width: u32, height: u32) -> Result<
 mod tests {
     use super::*;
     use crate::test_support::{encode_png, wrap_ico};
+
+    #[test]
+    fn background_decode_rejects_oversized_dimension() {
+        // One pixel over the per-dimension ceiling must be rejected before any allocation.
+        let png = encode_png(&DynamicImage::new_luma8(MAX_BACKGROUND_DIMENSION + 1, 1));
+        let err = decode_background_image(&png).expect_err("4097px must be rejected");
+        assert!(
+            matches!(err, EidolonError::Texture(_)),
+            "unexpected error: {err}"
+        );
+
+        // The largest allowed dimension still decodes.
+        let max_png = encode_png(&DynamicImage::new_luma8(MAX_BACKGROUND_DIMENSION, 1));
+        assert!(decode_background_image(&max_png).is_ok());
+    }
+
+    #[test]
+    fn background_decode_rejects_ico_container() {
+        let ico = wrap_ico(&encode_png(&DynamicImage::new_rgba8(64, 64)));
+        let err = decode_background_image(&ico).expect_err("ICO must be rejected before decode");
+        assert!(
+            matches!(err, EidolonError::Texture(_)),
+            "unexpected error: {err}"
+        );
+    }
 
     #[test]
     fn validate_skin_dimensions_matrix() {

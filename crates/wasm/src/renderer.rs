@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use eidolon_core::animation::{AnimationPreset, AnimationTimeline, LoopMode};
 use eidolon_core::back_equipment::{BackEquipment, BackEquipmentKind};
+use eidolon_core::background::{Background, BackgroundFit};
 use eidolon_core::camera::{Camera, Projection, ViewPreset};
 use eidolon_core::character::{Character, DefaultPostures, Posture, SkinType};
 use eidolon_core::renderer::Renderer;
@@ -12,6 +13,21 @@ use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::ImageFormat;
 use wasm_bindgen::prelude::*;
+
+/// Maximum encoded byte size accepted by the background image/panorama bindings.
+///
+/// Rejects oversized browser-supplied slices before any decode allocation (the decode
+/// limits in core stay the backstop for smaller-but-amplifying inputs).
+const MAX_BACKGROUND_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reject a background byte slice over [`MAX_BACKGROUND_BYTES`] before any decode work.
+fn guard_background_bytes(bytes: &[u8], kind: &str) -> Result<(), JsValue> {
+    if bytes.len() > MAX_BACKGROUND_BYTES {
+        Err(JsValue::from_str(&format!("{kind} exceeds the size limit")))
+    } else {
+        Ok(())
+    }
+}
 
 /// Real-time canvas renderer — presents directly to a `<canvas>` element at 60fps.
 ///
@@ -30,6 +46,8 @@ pub struct CanvasRenderer {
     nametag: Option<String>,
     nametag_see_through: bool,
     pending_body_visibility: BodyVisibility,
+    background: Option<Background>,
+    background_fit: BackgroundFit,
 }
 
 #[wasm_bindgen]
@@ -54,6 +72,8 @@ impl CanvasRenderer {
             nametag: None,
             nametag_see_through: true,
             pending_body_visibility: BodyVisibility::default(),
+            background: None,
+            background_fit: BackgroundFit::default(),
         })
     }
 
@@ -416,8 +436,59 @@ impl CanvasRenderer {
 
     /// Set background clear color. `r`,`g`,`b`,`a` in 0.0-1.0 range.
     /// Default is transparent black `(0,0,0,0)`.
+    ///
+    /// This sets the backdrop only; a background image/panorama set via
+    /// [`CanvasRenderer::set_background_image`] / [`CanvasRenderer::set_panorama`] stays and
+    /// composites over the backdrop. The studio UI clears the image explicitly on color picks.
     pub fn set_background(&mut self, r: f64, g: f64, b: f64, a: f64) {
         self.inner.set_clear_color(r, g, b, a);
+    }
+
+    /// Load a 2D background image (PNG/JPEG/WebP/…) composited behind the scene.
+    ///
+    /// The byte slice is capped at [`MAX_BACKGROUND_BYTES`] before any decode work, matching
+    /// the threat model's binding-boundary limit for browser-supplied data.
+    pub fn set_background_image(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        guard_background_bytes(bytes, "background image")?;
+        let background = self
+            .inner
+            .load_background_image_from_memory(bytes)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        self.background = Some(background.with_fit(self.background_fit));
+        log::info!("Background image loaded");
+        Ok(())
+    }
+
+    /// Load an equirectangular panorama/skybox that follows the camera rotation.
+    ///
+    /// The byte slice is capped at [`MAX_BACKGROUND_BYTES`] before any decode work.
+    pub fn set_panorama(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        guard_background_bytes(bytes, "panorama")?;
+        self.background = Some(
+            self.inner
+                .load_panorama_from_memory(bytes)
+                .map_err(|e| JsValue::from_str(&e.to_string()))?,
+        );
+        log::info!("Panorama loaded");
+        Ok(())
+    }
+
+    /// Remove any background image/panorama, leaving the current backdrop color.
+    pub fn clear_background(&mut self) {
+        self.background = None;
+        log::info!("Background cleared");
+    }
+
+    /// Set how the background image fills the viewport: "cover", "contain", or "stretch".
+    pub fn set_background_fit(&mut self, fit: &str) -> Result<(), JsValue> {
+        let fit: BackgroundFit = fit
+            .parse()
+            .map_err(|_| JsValue::from_str("invalid background fit"))?;
+        self.background_fit = fit;
+        if let Some(background) = &self.background {
+            self.background = Some(background.clone().with_fit(fit));
+        }
+        Ok(())
     }
 
     /// Update surface size after canvas resize. Call from ResizeObserver.
@@ -440,10 +511,11 @@ impl CanvasRenderer {
                 .iter()
                 .filter_map(|c| c.clone())
                 .collect();
-            let scene = Scene {
-                characters: active_scene_chars,
-                camera: self.camera,
-            };
+            let scene = Scene::with_characters_and_background(
+                active_scene_chars,
+                self.camera,
+                self.background.clone(),
+            );
             self.inner
                 .render_scene_async(&scene, width, height)
                 .await
@@ -453,8 +525,13 @@ impl CanvasRenderer {
                 .character
                 .as_ref()
                 .ok_or_else(|| JsValue::from_str("no character resources loaded"))?;
+            let scene = Scene::with_characters_and_background(
+                vec![character.clone()],
+                self.camera,
+                self.background.clone(),
+            );
             self.inner
-                .render_async(character, &self.camera, width, height)
+                .render_scene_async(&scene, width, height)
                 .await
                 .map_err(|e| JsValue::from_str(&e.to_string()))?
         };
@@ -496,28 +573,22 @@ impl CanvasRenderer {
 
     /// Present one frame to the canvas. Call in a rAF loop at 60fps.
     pub fn render_frame(&self) -> Result<(), JsValue> {
-        if self.scene_mode || !self.scene_characters.is_empty() {
-            let active_scene_chars: Vec<Character> = self
-                .scene_characters
+        let characters: Vec<Character> = if self.scene_mode || !self.scene_characters.is_empty() {
+            self.scene_characters
                 .iter()
                 .filter_map(|c| c.clone())
-                .collect();
-            let scene = Scene {
-                characters: active_scene_chars,
-                camera: self.camera,
-            };
-            self.inner
-                .render_scene_frame(&scene)
-                .map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
-            return Ok(());
-        }
-
-        let character = self
-            .character
-            .as_ref()
-            .ok_or_else(|| JsValue::from_str("no character resources loaded"))?;
+                .collect()
+        } else {
+            let character = self
+                .character
+                .as_ref()
+                .ok_or_else(|| JsValue::from_str("no character resources loaded"))?;
+            vec![character.clone()]
+        };
+        let scene =
+            Scene::with_characters_and_background(characters, self.camera, self.background.clone());
         self.inner
-            .render_frame(character, &self.camera)
+            .render_scene_frame(&scene)
             .map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
         Ok(())
     }

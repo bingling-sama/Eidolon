@@ -13,6 +13,7 @@ Provides:
 pub mod animation;
 pub mod assets;
 pub mod back_equipment;
+pub mod background;
 pub mod body;
 pub mod camera;
 pub mod character;

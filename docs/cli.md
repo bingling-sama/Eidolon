@@ -43,6 +43,9 @@ eidolon render [OPTIONS] <SKIN> [OUTPUT]
 | `--cam-yaw <DEG>`               | Camera orbit yaw in degrees                                                                                 | `180`                         |
 | `--cam-pitch <DEG>`             | Camera orbit pitch in degrees                                                                               | `90`                          |
 | `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0                                | `1.0`                         |
+| `--background-image <PATH>`     | 2D background image (PNG/JPEG/WebP/…) rendered behind the scene                                             | _(backdrop color only)_       |
+| `--panorama <PATH>`             | Equirectangular panorama that follows camera yaw/pitch (translation ignored)                                | _(backdrop color only)_       |
+| `--background-fit <FIT>`        | `cover`, `contain`, or `stretch` for `--background-image` (requires it)                                     | `cover`                       |
 | `--posture <ACTION>`            | Action: `idle`, `walk`, `run`, `wave`, `fly`                                                                | `idle`                        |
 
 **Power-user options** (show in `--help` but not `-h`):
@@ -90,6 +93,12 @@ eidolon render skin.png big.webp --posture wave --cam-zoom 1.5 --width 1024 --he
 
 # Custom camera angle
 eidolon render skin.png --cam-yaw 210 --cam-pitch 80 --cam-zoom 1.2
+
+# 2D background image behind the character (mutually exclusive with --panorama)
+eidolon render skin.png --background-image bg.png --background-fit contain
+
+# Equirectangular panorama that rotates with the camera
+eidolon render skin.png --panorama sky.jpg --cam-yaw 90 --cam-pitch 60
 
 # Override individual joints on top of a posture preset
 eidolon render skin.png --posture walk --head-pitch 15 --left-arm-roll 30
@@ -142,6 +151,29 @@ Example `scene.json`:
 
 If the `camera` block is omitted, the camera automatically auto-frames to encompass all characters in the scene.
 
+An optional `background` block sets the scene background. Exactly one of `color`, `image`, or
+`panorama` may be present; image/panorama paths resolve relative to the config file. Explicit
+`--background-image` / `--panorama` CLI flags override the configured background.
+
+```json
+{
+  "background": { "image": { "path": "bg.png", "fit": "contain" } },
+  "characters": [{ "skin": "steve.png" }]
+}
+```
+
+```json
+{ "background": { "color": [0.09, 0.11, 0.13, 1.0] }, "characters": [] }
+```
+
+```json
+{ "background": { "panorama": "sky.jpg" }, "characters": [{ "skin": "steve.png" }] }
+```
+
+`fit` is `cover` (default), `contain`, or `stretch`; `contain` letterbox areas show the backdrop
+color, `color` values are RGBA floats in 0.0–1.0, and the panorama follows the camera
+yaw/pitch while ignoring pan (orbit target).
+
 `--view` works with both `render` and `preview`, including `--scene-config`. Previously,
 `--scene-config` ignored `--cam-*` flags. These flags now override the scene camera.
 The scene's configured or
@@ -193,6 +225,8 @@ eidolon preview skin.png --elytra cape.png
 eidolon preview skin.png --posture run --width 1024 --height 768
 eidolon preview skin.png --posture walk
 eidolon preview skin.png --transparent
+eidolon preview skin.png --background-image bg.png --background-fit cover
+eidolon preview skin.png --panorama sky.jpg
 ```
 
 ## Convert

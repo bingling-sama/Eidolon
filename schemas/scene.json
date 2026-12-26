@@ -59,10 +59,46 @@
           "body_visibility": { "$ref": "#/$defs/bodyVisibility" }
         }
       }
+    },
+    "background": {
+      "description": "Scene background. Exactly one of color, image, or panorama may be present.",
+      "$ref": "#/$defs/background"
     }
   },
   "required": ["characters"],
   "$defs": {
+    "background": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "image": { "$ref": "#/$defs/backgroundImage" },
+        "panorama": { "type": "string" }
+      },
+      "oneOf": [
+        { "required": ["color"] },
+        { "required": ["image"] },
+        { "required": ["panorama"] }
+      ]
+    },
+    "backgroundImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string" },
+        "fit": {
+          "type": "string",
+          "enum": ["cover", "contain", "stretch"],
+          "default": "cover"
+        }
+      }
+    },
     "partVisibility": {
       "type": "object",
       "additionalProperties": false,

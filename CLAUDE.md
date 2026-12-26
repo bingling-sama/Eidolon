@@ -77,6 +77,7 @@ crates/
 │       ├── animation.rs      # Preset sampling, playback timeline, and offline frame schedules
 │       ├── assets.rs         # Low-level asset loaders and single2double conversion
 │       ├── back_equipment.rs # Shared atlas + Cape/Elytra presentation selection
+│       ├── background.rs     # Scene Background: solid color, viewport-fit image, panorama
 │       ├── body.rs           # Body: Renderer-bound Skin + classic/slim geometry selection
 │       ├── camera.rs         # Camera: yaw/pitch/scale → view + projection matrices
 │       ├── character.rs      # Character: Body/Back equipment ownership, posture, position, rotation
@@ -94,6 +95,7 @@ crates/
 │       ├── texture.rs        # Private PNG upload and single→double conversion
 │       └── renderer/
 │           ├── mod.rs        # Renderer: headless + windowed, shared pipeline
+│           ├── background.rs # Background pass uniforms and CPU-side shader-math mirrors
 │           ├── nametag.rs    # Minecraft / Unifont text rasterization and billboard geometry
 │           ├── pipeline.rs   # Render pipeline creation from WGSL shader
 │           ├── readback.rs   # GPU → CPU buffer copy and RGBA mapping

@@ -59,6 +59,11 @@ const selectExportFormat = document.getElementById("select-export-format");
 const inputBgCustom = document.getElementById("input-bg-custom");
 const inputBgAlpha = document.getElementById("input-bg-alpha");
 const bgPresets = document.getElementById("bg-presets");
+const inputBgImage = document.getElementById("input-bg-image");
+const inputBgPanorama = document.getElementById("input-bg-panorama");
+const btnBgClear = document.getElementById("btn-bg-clear");
+const selectBgFit = document.getElementById("select-bg-fit");
+const bgStatus = document.getElementById("bg-status");
 const btnPlay = document.getElementById("btn-play");
 const inputTimeline = document.getElementById("input-timeline");
 const outputTimeline = document.getElementById("output-timeline");
@@ -413,9 +418,13 @@ if (selectExportFormat) {
 
 inputBgCustom.addEventListener("input", () => {
   setActivePreset(null);
+  clearBackgroundImage();
   syncBackground();
 });
-inputBgAlpha.addEventListener("input", syncBackground);
+inputBgAlpha.addEventListener("input", () => {
+  clearBackgroundImage();
+  syncBackground();
+});
 
 bgPresets.addEventListener("click", (e) => {
   const btn = /** @type {HTMLElement} */ (e.target).closest(".bg-swatch");
@@ -426,6 +435,7 @@ bgPresets.addEventListener("click", (e) => {
   setActivePreset(btn);
   inputBgCustom.value = hex;
   inputBgAlpha.value = alpha || "100";
+  clearBackgroundImage();
   syncBackground();
 });
 
@@ -461,6 +471,72 @@ function syncBackground() {
     renderer.set_background(r, g, b, 1.0);
   }
 }
+
+// ---- Background image / panorama ----
+
+/** Remove the background image/panorama and reset the related UI state. */
+function clearBackgroundImage() {
+  if (renderer) renderer.clear_background();
+  inputBgImage.value = "";
+  inputBgPanorama.value = "";
+  bgStatus.textContent = "";
+  btnBgClear.disabled = true;
+  selectBgFit.disabled = true;
+}
+
+async function readFileBytes(file) {
+  const buffer = await file.arrayBuffer();
+  return new Uint8Array(buffer);
+}
+
+function showBackgroundStatus(kind, name) {
+  const text = `${kind}: ${name}`;
+  bgStatus.textContent = text;
+  btnBgClear.disabled = false;
+}
+
+async function setBackgroundImageFromFile(file) {
+  if (!renderer) return;
+  try {
+    renderer.set_background_image(await readFileBytes(file));
+    selectBgFit.disabled = false;
+    showBackgroundStatus("Background image", file.name);
+  } catch (err) {
+    console.error("Failed to load background image:", err);
+    bgStatus.textContent = `Failed to load background image: ${file.name}`;
+  }
+}
+
+async function setPanoramaFromFile(file) {
+  if (!renderer) return;
+  try {
+    renderer.set_panorama(await readFileBytes(file));
+    selectBgFit.disabled = true;
+    showBackgroundStatus("Panorama", file.name);
+  } catch (err) {
+    console.error("Failed to load panorama:", err);
+    bgStatus.textContent = `Failed to load panorama: ${file.name}`;
+  }
+}
+
+inputBgImage.addEventListener("change", () => {
+  const file = inputBgImage.files?.[0];
+  if (file) setBackgroundImageFromFile(file);
+});
+
+inputBgPanorama.addEventListener("change", () => {
+  const file = inputBgPanorama.files?.[0];
+  if (file) setPanoramaFromFile(file);
+});
+
+btnBgClear.addEventListener("click", () => {
+  clearBackgroundImage();
+});
+
+selectBgFit.addEventListener("change", () => {
+  if (!renderer) return;
+  renderer.set_background_fit(selectBgFit.value);
+});
 
 // Build "<span>name</span> <span class=file-tag ...>tag</span>" without
 // innerHTML so user-controlled file names can never inject markup (DOM XSS).

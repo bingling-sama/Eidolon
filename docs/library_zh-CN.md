@@ -194,7 +194,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `scene.add_character(character)` 添加角色实体。角色通过 `character.position` 和 `character.rotation`（`cgmath::Vector3<f32>`）在世界空间中定位与旋转。
 - `scene.compute_bounding_box()` 计算所有角色在场景空间的合并 AABB 包围盒 `(Point3<f32>, Point3<f32>)`。
 - `scene.auto_frame_camera(fov_deg, aspect_ratio)` 自动调整相机目标注视点与缩放比例，使所有角色完整容纳在视口中。
-- `renderer.render_scene(&scene, width, height)` 在单个渲染 pass 中分 3 个阶段渲染所有角色（阶段 1：角色身体与分层；阶段 2：被遮挡的半透明名字标签；阶段 3：正面名字标签），并使用动态 uniform chunking 批量高效渲染。
+- `renderer.render_scene(&scene, width, height)` 在单个渲染 pass 中分 4 个阶段渲染所有角色（阶段 0：背景；阶段 1：角色身体与分层；阶段 2：被遮挡的半透明名字标签；阶段 3：正面名字标签），并使用动态 uniform chunking 批量高效渲染。
+
+## 场景背景
+
+场景可以携带 `Background`：纯色 `Color`、带填充模式的 2D `Image`，或跟随相机旋转的
+equirectangular `Panorama`。`Scene::background` 默认为 `None`，此时沿用渲染器全局底色
+（`Renderer::set_clear_color`，默认透明黑）。
+
+```rust
+use eidolon_core::background::{Background, BackgroundFit};
+
+// 纯色（覆盖该场景的底色）：
+scene.background = Some(Background::Color([0.09, 0.11, 0.13, 1.0]));
+
+// 叠加在底色之上的 2D 背景图，带填充模式：
+let image = renderer.load_background_image("bg.png")?; // PNG/JPEG/WebP/…
+scene.background = Some(image.with_fit(BackgroundFit::Contain));
+// 填充模式：Cover（默认）、Contain（信箱区域露出底色）、Stretch
+
+// 跟随相机 yaw/pitch 旋转的 equirectangular 全景（忽略平移）：
+scene.background = Some(renderer.load_panorama("sky.jpg")?);
+```
+
+- `Renderer::load_background_image` / `load_panorama` 从文件读取；对应的 `_from_memory`
+  变体解码字节（WASM 适配层使用，且入口先对输入做 64 MiB 上限）。解码上限为单边 4096px、128 MiB。
+- 背景纹理绑定于创建它的渲染器；`render_scene` 会拒绝背景来自其他渲染器上下文的 `Scene`。
+- 背景在同一渲染 pass 中先绘制（不写深度），角色在其上做 alpha 合成，因此半透明皮肤像素会透出背景。
 
 ## 自定义姿势构造
 
@@ -340,7 +366,8 @@ let body = renderer.load_body("skin.png", SkinType::Classic)?;
 let character = Character::from_body(body);
 
 // 在事件循环中：
-renderer.render_frame(&character, &camera)?;
+let scene = Scene::with_characters(vec![character.clone()], camera);
+renderer.render_scene_frame(&scene)?;
 ```
 
 用 `with_transparent(true)` 创建的窗口依然通过 HWND 交换链呈现，在 Windows 上会忽略逐像素 alpha。若要在 Windows 上得到透明背景，需要创建不带重定向表面的窗口，并让渲染器呈现到 DirectComposition visual：

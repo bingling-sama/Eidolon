@@ -36,6 +36,9 @@ cargo run -- render [选项] <皮肤 PNG> [输出]
 - `--cam-yaw <DEG>` 相机 yaw。默认：`180`
 - `--cam-pitch <DEG>` 相机 pitch。默认：`90`
 - `--cam-zoom <FLOAT>` 相机缩放（必须 > 0），改变画面放大率，不移动相机。默认：`1.0`
+- `--background-image <PATH>` 在角色之后的 2D 背景图（PNG/JPEG/WebP/…）；与 `--panorama` 互斥
+- `--panorama <PATH>` 随相机 yaw/pitch 旋转的 equirectangular 全景/天空盒（忽略平移）；与 `--background-image` 互斥
+- `--background-fit <cover|contain|stretch>` 背景图填充模式（需要 `--background-image`）。默认：`cover`
 - `--posture <idle|walk|run|wave|fly>` 动作类型。`fly` 会展开左右鞘翅。默认：`idle`
 - `--head-yaw <DEG>` 覆盖头部 yaw
 - `--head-pitch <DEG>` 覆盖头部 pitch
@@ -61,6 +64,12 @@ cargo run -- render resources/bingling_sama.png --nametag Steve --disable-nameta
 cargo run -- render resources/bingling_sama.png --hide-outer
 cargo run -- render resources/bingling_sama.png --hide-parts body,right-arm,left-arm,right-leg,left-leg
 cargo run -- render --scene-config scene.json output.png
+
+# 角色之后的 2D 背景图（与 --panorama 互斥）
+cargo run -- render resources/bingling_sama.png --background-image bg.png --background-fit contain
+
+# 随相机旋转的 equirectangular 全景
+cargo run -- render resources/bingling_sama.png --panorama sky.jpg --cam-yaw 90 --cam-pitch 60
 ```
 
 输出格式由扩展名推断。输出路径不能包含 `..` 路径片段。
@@ -114,6 +123,27 @@ eidolon render skin.png dance.avif --animate --posture dance
 
 如果配置文件中省略了 `camera` 块，渲染器会自动根据场景所有角色的合并包围盒进行自动取景构图（auto-frame）。
 
+可选 `background` 块设置场景背景。`color`、`image`、`panorama` 三键恰好取一；image/panorama
+路径相对配置文件所在目录解析。显式 `--background-image` / `--panorama` 标志会覆盖配置里的背景。
+
+```json
+{
+  "background": { "image": { "path": "bg.png", "fit": "contain" } },
+  "characters": [{ "skin": "steve.png" }]
+}
+```
+
+```json
+{ "background": { "color": [0.09, 0.11, 0.13, 1.0] }, "characters": [] }
+```
+
+```json
+{ "background": { "panorama": "sky.jpg" }, "characters": [{ "skin": "steve.png" }] }
+```
+
+`fit` 为 `cover`（默认）、`contain`、`stretch`；`contain` 的信箱区域露出底色；`color` 为 0.0–1.0 的
+RGBA 浮点数组；全景跟随相机 yaw/pitch 旋转，忽略平移（轨道目标点）。
+
 `render` 与 `preview` 都支持在 `--scene-config` 模式下使用 `--view`。此前该模式忽略 `--cam-*` 参数，现在这些参数会覆盖场景相机。
 先取配置相机或自动取景结果，
 然后套用预设（仅更新角度与投影，不改目标点和缩放），最后按轴应用显式的 `--cam-yaw`、`--cam-pitch`
@@ -151,6 +181,8 @@ cargo run -- preview resources/bingling_sama.png --elytra cape.png
 cargo run -- preview resources/bingling_sama.png --nametag Steve
 cargo run -- preview resources/bingling_sama.png --posture walk
 cargo run -- preview resources/bingling_sama.png --transparent
+cargo run -- preview resources/bingling_sama.png --background-image bg.png --background-fit cover
+cargo run -- preview resources/bingling_sama.png --panorama sky.jpg
 ```
 
 ## Convert
