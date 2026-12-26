@@ -28,22 +28,24 @@ Open the URL printed by Vite (usually `http://localhost:5173`), pick a Minecraft
 
 After building the WASM package, run `npm run test:e2e` to verify desktop and mobile layout, playback, reduced-motion behavior, canvas updates, nametag rendering, and Elytra override reset in Chromium.
 
-Body visibility is available through the generated `CanvasRenderer` API:
+The studio shows one character through the `CanvasRenderer` entity API, whose methods take the ID
+returned by `add_character`:
 
 ```js
-renderer.set_outer_layers_visible(false);
-renderer.set_part_visibility('head', true, true);
-renderer.set_all_parts_visible(true);
+const id = renderer.add_character(skinBytes, 'classic');
+renderer.set_character_animation(id, 'walk');
+renderer.set_character_outer_layers_visible(id, false);
+renderer.set_character_part_visibility(id, 'head', true, true);
 ```
 
-For multi-character scenes, use the corresponding
-`set_character_*_visibility` methods with the ID returned by `add_character`.
+See the [`@eidolonmc/wasm` README](../../crates/wasm/README.md) for the whole API, including
+multi-character scenes.
 
 ## How It Works
 
 1. `wasm-pack` compiles the WASM binding crate (`crates/wasm`) to a WASM module + JS glue in `pkg/`
 2. Vite serves the HTML/JS and bundles the WASM module via `vite-plugin-wasm`
-3. JS creates a `CanvasRenderer`, loads the selected skin PNG, and optionally loads cape or elytra; the core `AnimationTimeline` owns playback state while JS supplies requestAnimationFrame deltas
+3. JS creates a `CanvasRenderer`, adds a character with the selected skin PNG, and optionally gives it a cape or elytra (an accessory without a skin hangs on a blank, hidden body); the core `SceneAnimation` owns playback state while JS supplies requestAnimationFrame deltas
 4. `set_elytra_angles(pitch, spread)` fixes the wing angles until `reset_elytra_angles()` restores animation-driven values
 5. The browser renders the model directly to a canvas in a requestAnimationFrame loop via WebGPU or WebGL2; reduced-motion preferences start playback paused and page visibility changes reset the frame-time baseline
 6. Export captures an offscreen PNG at the selected resolution
@@ -55,6 +57,7 @@ For multi-character scenes, use the corresponding
 | `../../crates/wasm/Cargo.toml`        | WASM crate with `cdylib` output and npm configuration                                |
 | `../../crates/wasm/src/lib.rs`        | WASM entry point, logger and panic hook                                              |
 | `../../crates/wasm/src/renderer.rs`   | `CanvasRenderer` WebGPU presenter and frame capture                                  |
+| `../../crates/wasm/src/scene.rs`      | Characters, shared animation clock, and camera framing behind the renderer           |
 | `../../crates/wasm/src/classifier.rs` | `inspect_texture` JS binding returning `JsTextureReport`                             |
 | `index.html`                          | UI — skin/back-equipment pickers, animation playback, export controls, result canvas |
 | `main.js`                             | Vanilla JS — drives controls and handles DOM, camera orbit, and resource loading     |
