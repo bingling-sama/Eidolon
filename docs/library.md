@@ -58,7 +58,7 @@ Key points:
 - Cloning a `Character`, `Body`, or `BackEquipmentAtlas` shares immutable GPU resources. Resources can only be rendered by the `Renderer` that loaded them; load them again for another Renderer.
 - `Camera::new()` defaults: yaw 180° (front view), pitch 90° (level), scale 1.0, target `[0.0, 1.0, 0.0]`.
 - `StaticFormat` supports `Png` and `WebP`. `OutputIntent` makes the requested format explicit; the output module normalizes the filename extension and returns the final path.
-- `AnimationFormat` supports `Gif`, animated `WebP`, `Apng`, and `Avif`. `OutputIntent::Animation` accepts an `AnimationPreset`, FPS, speed multiplier, loop count, and frame producer, then returns the final path.
+- `AnimationFormat` supports `Gif`, animated `WebP`, `Apng`, and `Avif`. `OutputIntent::Animation` accepts a cycle duration (such as `AnimationPreset::cycle_duration()` or `SceneAnimation::clock().duration()`), FPS, speed multiplier, loop count, and frame producer, then returns the final path.
 
 ## Body Visibility
 
@@ -92,7 +92,7 @@ match renderer.load_body("skin.png", SkinType::Classic) {
 }
 ```
 
-Variants: `Io`, `Gpu`, `Model`, `Texture`, `Conversion`, `InvalidPath`, `Output`, and `Surface`. The `Io` variant wraps `std::io::Error`; `Output` covers output validation, encoding, and write failures; `Surface` preserves `wgpu::SurfaceError` so a window loop can recover from `Lost` and exit on `OutOfMemory`.
+Variants: `Io`, `Gpu`, `Model`, `Texture`, `Conversion`, `InvalidPath`, `Output`, `Surface`, `InvalidValue`, `NotFound`, and `InvalidState`. The `Io` variant wraps `std::io::Error`; `Output` covers output validation, encoding, and write failures; `Surface` preserves `wgpu::SurfaceError` so a window loop can recover from `Lost` and exit on `OutOfMemory`.
 
 ## Custom Pose Example
 
@@ -283,6 +283,33 @@ Available presets are `Idle` (4s), `Walk` (1s), `Run` (0.6s), `Wave` (1.2s), and
 Timeline callers provide frame deltas, so native `Instant` and browser animation timestamps remain
 in their adapters. The timeline owns speed, play/pause, seeking, loop/end behavior, and ignores
 frame gaps over 250ms. Update `Character::posture` from `timeline.sample()` before rendering.
+
+To animate several characters together, use `SceneAnimation`. Its `AnimationClock` offers the same
+playback controls as a timeline and is shared by all characters, each of which has its own preset:
+
+```rust
+use eidolon::animation::{AnimationPreset, SceneAnimation};
+use std::time::Duration;
+
+// One preset per character of `scene`, in the same order.
+let mut animation = SceneAnimation::new([AnimationPreset::Walk, AnimationPreset::Wave]);
+animation.clock_mut().play();
+
+// Each frame:
+animation.clock_mut().advance(frame_delta);
+for (character, posture) in scene.characters.iter_mut().zip(animation.postures()) {
+    character.posture = posture;
+}
+
+// Switch the second character to Fly from the start of its cycle.
+animation.switch(1, AnimationPreset::Fly, Duration::ZERO);
+```
+
+`new` and `push` start a character at `AnimationPreset::representative_time()`, the frame used for
+still images. The clock's `duration()` is the time after which all characters are back at their
+starting pose. `switch` returns the clock to zero, and the other characters keep their pose.
+
+Set `Character::highlighted` to tint a character gold, for example to mark a selection.
 
 ## Skin Conversion
 
