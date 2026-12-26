@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - 克隆 `Character`、`Body` 或 `BackEquipmentAtlas` 会共享不可变 GPU 资源。这些资源只能由创建它们的 `Renderer` 渲染；另一个 Renderer 必须重新加载资源。
 - `Camera::new()` 默认值：yaw 180°（正视图），pitch 90°（水平），scale 1.0，target `[0.0, 1.0, 0.0]`。
 - `StaticFormat` 支持 `Png` 与 `WebP`。`OutputIntent` 显式指定格式，输出模块会统一扩展名并返回最终路径。
-- `AnimationFormat` 支持 `Gif`、Animated `WebP`、`Apng` 与 `Avif`。`OutputIntent::Animation` 接受 `AnimationPreset`、FPS、速度倍率、循环次数和 frame producer，并返回最终路径。
+- `AnimationFormat` 支持 `Gif`、Animated `WebP`、`Apng` 与 `Avif`。`OutputIntent::Animation` 接受周期时长（例如 `AnimationPreset::cycle_duration()` 或 `SceneAnimation::clock().duration()`）、FPS、速度倍率、循环次数和 frame producer，并返回最终路径。
 
 ## 身体显隐
 
@@ -91,7 +91,7 @@ match renderer.load_body("skin.png", SkinType::Classic) {
 }
 ```
 
-枚举变体包括：`Io`、`Gpu`、`Model`、`Texture`、`Conversion`、`InvalidPath`、`Output` 和 `Surface`。`Io` 包装 `std::io::Error`；`Output` 覆盖输出校验、编码与写入失败；`Surface` 保留 `wgpu::SurfaceError`，便于窗口事件循环从 `Lost` 恢复并在 `OutOfMemory` 时退出。
+枚举变体包括：`Io`、`Gpu`、`Model`、`Texture`、`Conversion`、`InvalidPath`、`Output`、`Surface`、`InvalidValue`、`NotFound` 和 `InvalidState`。`Io` 包装 `std::io::Error`；`Output` 覆盖输出校验、编码与写入失败；`Surface` 保留 `wgpu::SurfaceError`，便于窗口事件循环从 `Lost` 恢复并在 `OutOfMemory` 时退出。
 
 ## 自定义姿势示例
 
@@ -275,6 +275,32 @@ assert_eq!(
 `Fly`（1.5 秒）。adapter 向 timeline 提供帧间隔，因此 native `Instant` 与浏览器动画时间戳
 仍留在各自 adapter。timeline 负责速度、播放/暂停、seek、循环/结束，并忽略超过 250ms 的帧间隔。
 每次 Renderer 调用前使用 `timeline.sample()` 更新 `Character::posture`。
+
+让多个角色一起运动时使用 `SceneAnimation`。它的 `AnimationClock` 提供与 timeline 相同的播放控制，由所有
+角色共用，每个角色有自己的动作：
+
+```rust
+use eidolon::animation::{AnimationPreset, SceneAnimation};
+use std::time::Duration;
+
+// 每个角色一个动作，顺序与 `scene` 中的角色一致。
+let mut animation = SceneAnimation::new([AnimationPreset::Walk, AnimationPreset::Wave]);
+animation.clock_mut().play();
+
+// 每帧：
+animation.clock_mut().advance(frame_delta);
+for (character, posture) in scene.characters.iter_mut().zip(animation.postures()) {
+    character.posture = posture;
+}
+
+// 把第二个角色切换为 Fly，从周期起点开始。
+animation.switch(1, AnimationPreset::Fly, Duration::ZERO);
+```
+
+`new` 与 `push` 让角色从 `AnimationPreset::representative_time()` 开始，也就是静态图使用的代表帧。时钟的
+`duration()` 是所有角色都回到起始姿势所需的时间。`switch` 会让时钟归零，其他角色姿势不变。
+
+把 `Character::highlighted` 设为 `true` 可以将角色染成金色，例如标记选中的角色。
 
 ## 皮肤转换
 

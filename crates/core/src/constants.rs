@@ -6,11 +6,11 @@
 /// the normal by `uniforms.offset` (small positive values push the overlay layer outward).
 ///
 /// Fragment stage: nearest-neighbor sampling via `s_skin`, discards near-transparent texels,
-/// then pure ambient lighting (1.0).
+/// then pure ambient lighting (1.0), blended with the highlight color by `uniforms.highlight`.
 ///
 /// # Bind groups
 ///
-/// - Group 0, binding 0: uniform buffer (`Uniforms`: projection, view, model, offset).
+/// - Group 0, binding 0: uniform buffer (`Uniforms`: projection, view, model, offset, highlight).
 /// - Group 1, binding 0: skin `texture_2d`.
 /// - Group 1, binding 1: sampler (configured as nearest in the render pipeline).
 pub const SHADER: &str = r#"
@@ -19,6 +19,7 @@ struct Uniforms {
     view: mat4x4<f32>,
     model: mat4x4<f32>,
     offset: f32,
+    highlight: f32,
 }
 
 @group(0) @binding(0)
@@ -66,7 +67,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let ambient = 1.0;
-    return vec4<f32>(tex_color.rgb * ambient, tex_color.a);
+    let highlight_color = vec3<f32>(1.0, 0.8, 0.2);
+    let color = mix(tex_color.rgb * ambient, highlight_color, uniforms.highlight);
+    return vec4<f32>(color, tex_color.a);
 }
 "#;
 

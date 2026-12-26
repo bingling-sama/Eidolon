@@ -68,7 +68,10 @@ eidolon preview skin.png --slim --cape cape.png --nametag "Alex"
 - **Left-click + Drag**: Pan camera
 - **Scroll Wheel**: Zoom in / out
 - **Space**: Pause / Resume animation playback
-- **Arrow Keys**: Scrub animation timeline
+- **Left / Right**: Step the animation by one frame
+- **- / +**: Adjust playback speed
+- **1 – 5**: Switch the selected character to Idle, Walk, Run, Wave, or Fly
+- **Tab / Shift + Tab**: Select the next or previous character of a scene
 
 ### 3. Skin Conversion (`convert`)
 

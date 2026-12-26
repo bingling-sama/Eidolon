@@ -60,7 +60,7 @@ cargo run -- render \
   --cam-zoom 1.2
 ```
 
-`--cam-zoom` 必须大于 `0`。数值越大画面越大，实现为镜头变焦：相机轨道半径固定，视场角随之变窄。
+`--cam-zoom` 必须大于 `0`。数值越大画面越大，实现为镜头变焦：相机轨道半径固定，视场角随之变窄。不指定时会自动框住整个角色。
 
 ## 窗口预览
 
@@ -68,7 +68,7 @@ cargo run -- render \
 cargo run -- preview resources/bingling_sama.png
 ```
 
-预览窗口支持与 `render` 相同的场景、相机、姿势和视口参数。
+预览窗口支持与 `render` 相同的场景、相机、姿势和视口参数。鼠标与键盘操作见 [CLI 参考](cli_zh-CN.md#preview)。
 
 ## 转换旧版皮肤
 

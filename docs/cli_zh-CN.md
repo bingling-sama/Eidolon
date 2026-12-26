@@ -17,7 +17,7 @@ cargo run -- render [选项] <皮肤 PNG> [输出]
 - `--scene-config <PATH>` 场景配置文件路径（JSON 或 TOML）。提供时 `<皮肤 PNG>` 可选
 - `--width <PX>` 输出宽度（像素）。默认：`800`
 - `--height <PX>` 输出高度（像素）。默认：`600`
-- `--animate` 输出一个完整动画周期，而不是单帧
+- `--animate` 输出所有角色的一个完整动画周期，而不是单帧
 - `--fps <1..60>` 动画帧率，默认 `30`；需要 `--animate`
 - `--speed <0.25..4.0>` 动画速度，默认 `1.0`；需要 `--animate`
 - `--loop-count <N>` 循环元数据，`0` 表示无限循环；需要 `--animate`
@@ -35,7 +35,7 @@ cargo run -- render [选项] <皮肤 PNG> [输出]
 - `--view <PRESET>` 正交预设视角：`front`、`back`、`left`、`right`、`top`、`isometric`；不选则为透视投影
 - `--cam-yaw <DEG>` 相机 yaw。默认：`180`
 - `--cam-pitch <DEG>` 相机 pitch。默认：`90`
-- `--cam-zoom <FLOAT>` 相机缩放（必须 > 0），改变画面放大率，不移动相机。默认：`1.0`
+- `--cam-zoom <FLOAT>` 相机缩放（必须 > 0），改变画面放大率，不移动相机。默认：自动取景，框住所有角色
 - `--background-image <PATH>` 在角色之后的 2D 背景图（PNG/JPEG/WebP/…）；与 `--panorama` 互斥
 - `--panorama <PATH>` 随相机 yaw/pitch 旋转的 equirectangular 全景/天空盒（忽略平移）；与 `--background-image` 互斥
 - `--background-fit <cover|contain|stretch>` 背景图填充模式（需要 `--background-image`）。默认：`cover`
@@ -78,6 +78,9 @@ cargo run -- render resources/bingling_sama.png --panorama sky.jpg --cam-yaw 90 
 静态渲染采用代表帧；Walk 和 Run 采用四分之一周期，其他动作采用相位 0。添加 `--animate`
 后，输出必须为 `.gif`、`.webp`、`.apng` 或 `.avif`，尺寸不超过 `2048×2048`。显式关节、披风或鞘翅覆盖会在
 每帧采样后应用。Animated WebP 与 APNG 使用无损 RGBA 编码；AVIF 编码带 alpha 的动画 AV1 序列；GIF 量化为 256 色调色板，超过 256 种唯一色的帧采用 Floyd-Steinberg 抖动。
+
+`--animate` 会让场景中每个角色按各自的 `posture` 运动，并从代表帧开始。输出持续到所有角色都回到该帧：
+单角色为该动作的一个周期，多角色为各周期的最小公倍数，速度为 1 时最长 12 秒。
 
 ```bash
 eidolon render skin.png walk.gif --animate --posture walk
@@ -122,6 +125,9 @@ eidolon render skin.png dance.avif --animate --posture dance
 ```
 
 如果配置文件中省略了 `camera` 块，渲染器会自动根据场景所有角色的合并包围盒进行自动取景构图（auto-frame）。
+直接传入 `<皮肤 PNG>` 时按只含该角色的场景处理，取景方式相同。
+
+`characters` 至少要有一个角色，空列表会在加载时报错。
 
 可选 `background` 块设置场景背景。`color`、`image`、`panorama` 三键恰好取一；image/panorama
 路径相对配置文件所在目录解析。显式 `--background-image` / `--panorama` 标志会覆盖配置里的背景。
@@ -134,7 +140,10 @@ eidolon render skin.png dance.avif --animate --posture dance
 ```
 
 ```json
-{ "background": { "color": [0.09, 0.11, 0.13, 1.0] }, "characters": [] }
+{
+  "background": { "color": [0.09, 0.11, 0.13, 1.0] },
+  "characters": [{ "skin": "steve.png" }]
+}
 ```
 
 ```json
@@ -144,10 +153,10 @@ eidolon render skin.png dance.avif --animate --posture dance
 `fit` 为 `cover`（默认）、`contain`、`stretch`；`contain` 的信箱区域露出底色；`color` 为 0.0–1.0 的
 RGBA 浮点数组；全景跟随相机 yaw/pitch 旋转，忽略平移（轨道目标点）。
 
-`render` 与 `preview` 都支持在 `--scene-config` 模式下使用 `--view`。此前该模式忽略 `--cam-*` 参数，现在这些参数会覆盖场景相机。
+无论使用 `<皮肤 PNG>` 还是 `--scene-config`，`render` 与 `preview` 都支持 `--view` 和 `--cam-*` 参数。
 先取配置相机或自动取景结果，
 然后套用预设（仅更新角度与投影，不改目标点和缩放），最后按轴应用显式的 `--cam-yaw`、`--cam-pitch`
-以及显式的 `--cam-zoom`。不指定预设时仍为透视投影。`top` 正对下方；`isometric` 从高于水平面
+以及显式的 `--cam-zoom`（绝对值，不是相对自动取景结果的倍数）。不指定预设时仍为透视投影。`top` 正对下方；`isometric` 从高于水平面
 35.264° 的斜上方俯视（yaw 为 225°，pitch 约 125.264°）。由于仰角为 pitch 减 90°，
 三轴等比缩短要求 pitch 为 `90° + asin(1/√3)`。若使用 60°，相机会从下方仰视。
 
@@ -163,10 +172,12 @@ cargo run -- preview --scene-config scene.json
 
 `preview` 支持与 `render` 相同的场景、相机、姿势和视口选项，但不包含输出路径与格式。
 窗口初始显示 `--posture` 对应动画的代表帧并保持暂停；按 `Space` 后会从同一帧开始播放该动作。
+场景中的每个角色播放各自 `posture` 配置的动作。
 
 在预览窗口中，按住鼠标左键拖拽可平移，按住右键拖拽可旋转，滚动滚轮可缩放。
-`Space` 播放/暂停，左右方向键按 30fps 单帧 seek，数字键 `1–5` 切换 Idle、Walk、Run、Wave、Fly，
-`-`/`+` 调整速度。切换动作后会回到相位 0。
+所有角色共用一条时钟：`Space` 播放/暂停，左右方向键按 30fps 单帧 seek，`-`/`+` 调整速度。
+数字键 `1–5` 把选中角色切换为 Idle、Walk、Run、Wave、Fly 并从相位 0 开始，其他角色不受影响。
+默认选中第一个角色，`Tab`/`Shift+Tab` 选择下一个或上一个；有多个角色时，选中的角色会染成金色。
 
 窗口默认使用不透明深色背景。加上 `--transparent` 会把背景改为逐像素透明：Windows 上走
 DirectComposition 交换链，macOS 与 Wayland 使用窗口自带的透明合成，X11 需要合成器（无合成器时

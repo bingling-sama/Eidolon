@@ -85,12 +85,65 @@ resultDiv.appendChild(canvas);
 
 /** @type {CanvasRenderer | null} */
 let renderer = null;
-let skinLoaded = false;
-let accessoryLoaded = false;
+/** The ID of the character on stage, or `null` while there is nothing to show. */
+let characterId = null;
+/** @type {Uint8Array | null} */
+let skinBytes = null;
+/** @type {Uint8Array | null} */
+let accessoryBytes = null;
 let elytraOverridden = false;
 
 function hasModel() {
-  return skinLoaded || accessoryLoaded;
+  return characterId !== null;
+}
+
+// Every character needs a skin, so an accessory without one hangs on a blank skin whose parts are
+// all hidden.
+function blankSkin() {
+  const blank = document.createElement("canvas");
+  blank.width = 64;
+  blank.height = 64;
+  const png = atob(blank.toDataURL("image/png").split(",")[1]);
+  return Uint8Array.from(png, (char) => char.charCodeAt(0));
+}
+
+/**
+ * Put `skin` and `accessory` (PNG bytes or `null`) on the character, creating or removing it as
+ * needed. The previous character stays when a texture is rejected.
+ */
+function dressCharacter(skin, accessory) {
+  if (!skin && !accessory) {
+    if (characterId !== null) renderer.remove_character(characterId);
+    characterId = null;
+  } else {
+    const body = skin ?? blankSkin();
+    const isNew = characterId === null;
+    const id = isNew ? renderer.add_character(body, skinTypeSelect.value) : characterId;
+    try {
+      if (!isNew) renderer.set_character_skin(id, body, skinTypeSelect.value);
+      if (!accessory) {
+        renderer.clear_character_cape(id);
+      } else if (selectAccessoryMode.value === "elytra") {
+        renderer.set_character_elytra(id, accessory);
+      } else {
+        renderer.set_character_cape(id, accessory);
+      }
+    } catch (e) {
+      if (isNew) renderer.remove_character(id);
+      throw e;
+    }
+    characterId = id;
+    if (isNew) {
+      renderer.set_character_animation(id, animationSelect.value);
+      renderer.seek_animation(playback.time);
+      syncPlayback();
+      syncNametag();
+    }
+  }
+  skinBytes = skin;
+  accessoryBytes = accessory;
+  syncBodyVisibility();
+  updateModelActiveState();
 }
 
 function updateModelActiveState() {
@@ -147,18 +200,12 @@ async function boot() {
     resizeCanvas();
     setActivePreset(bgPresets.querySelector(".bg-swatch.transparent"));
     syncBackground();
-    renderer.set_animation(animationSelect.value);
-    playback.duration = renderer.animation_duration();
+    // The studio drives its own orbit camera, so characters must not reframe it.
+    renderer.set_camera(camera.yaw, camera.pitch, camera.scale);
     renderer.set_animation_speed(playback.speed);
     renderer.set_animation_loop(playback.loop);
     renderer.set_animation_playing(playback.playing);
-    playback.time = renderer.animation_time();
-    updatePlaybackControls();
-    setElytraAngleControls(renderer.elytra_pitch(), renderer.elytra_spread());
-    if (inputNametag.value) {
-      renderer.set_nametag(inputNametag.value);
-    }
-    renderer.set_nametag_see_through(inputNametagSeeThrough.checked);
+    syncPlayback();
     cameraViewSelect.disabled = false;
     resultDiv.dataset.rendererReady = "true";
     console.log("Renderer ready");
@@ -225,17 +272,18 @@ document.addEventListener("visibilitychange", () => {
 // ---- Controls ----
 animationSelect.addEventListener("change", () => {
   if (!renderer) return;
-  renderer.set_animation(animationSelect.value);
-  playback.duration = renderer.animation_duration();
-  playback.time = renderer.animation_time();
+  if (hasModel()) {
+    renderer.set_character_animation(characterId, animationSelect.value);
+  } else {
+    renderer.seek_animation(0);
+  }
   playback.lastTimestamp = null;
-  setElytraAngleControls(renderer.elytra_pitch(), renderer.elytra_spread());
-  updatePlaybackControls();
+  syncPlayback();
 });
 
 btnPlay.addEventListener("click", () => {
   if (!renderer) return;
-  if (renderer.animation_finished()) renderer.sample_animation(0);
+  if (renderer.animation_finished()) renderer.seek_animation(0);
   renderer.set_animation_playing(!renderer.animation_playing());
   playback.playing = renderer.animation_playing();
   playback.lastTimestamp = null;
@@ -246,7 +294,7 @@ inputTimeline.addEventListener("input", () => {
   const time = Number(inputTimeline.value);
   playback.lastTimestamp = null;
   if (renderer) {
-    renderer.sample_animation(time);
+    renderer.seek_animation(time);
     playback.time = renderer.animation_time();
     playback.playing = renderer.animation_playing();
   }
@@ -264,6 +312,14 @@ inputLoop.addEventListener("change", () => {
   playback.loop = inputLoop.checked;
   if (renderer) renderer.set_animation_loop(playback.loop);
 });
+
+/** Show the renderer's playback state and elytra angles in the controls. */
+function syncPlayback() {
+  playback.duration = renderer.animation_duration();
+  playback.time = renderer.animation_time();
+  setElytraAngleControls(renderer.elytra_pitch(), renderer.elytra_spread());
+  updatePlaybackControls();
+}
 
 function updatePlaybackControls() {
   inputTimeline.max = playback.duration;
@@ -316,30 +372,26 @@ btnResetElytra.addEventListener("click", () => {
 });
 
 skinTypeSelect.addEventListener("change", () => {
-  if (!renderer) return;
-  renderer.set_skin_type(skinTypeSelect.value);
+  if (skinBytes) renderer.set_character_skin(characterId, skinBytes, skinTypeSelect.value);
 });
 
-inputNametag.addEventListener("input", () => {
-  if (!renderer) return;
-  renderer.set_nametag(inputNametag.value);
-});
+function syncNametag() {
+  if (!hasModel()) return;
+  renderer.set_character_nametag(characterId, inputNametag.value, inputNametagSeeThrough.checked);
+}
 
-inputNametagSeeThrough.addEventListener("change", () => {
-  if (!renderer) return;
-  renderer.set_nametag_see_through(inputNametagSeeThrough.checked);
-});
+inputNametag.addEventListener("input", syncNametag);
+inputNametagSeeThrough.addEventListener("change", syncNametag);
 
 function syncBodyVisibility() {
-  if (!renderer) return;
-  renderer.set_inner_layers_visible(!inputHideInner.checked);
-  renderer.set_outer_layers_visible(!inputHideOuter.checked);
+  if (!hasModel()) return;
   for (const input of bodyPartInputs) {
-    const part = input.dataset.bodyPart;
-    renderer.set_part_visibility(
-      part,
-      input.checked && !inputHideInner.checked,
-      input.checked && !inputHideOuter.checked,
+    const visible = skinBytes !== null && input.checked;
+    renderer.set_character_part_visibility(
+      characterId,
+      input.dataset.bodyPart,
+      visible && !inputHideInner.checked,
+      visible && !inputHideOuter.checked,
     );
   }
 }
@@ -599,9 +651,8 @@ fileInput.addEventListener("change", () => {
           rep.kind === "elytra" ? "Elytra" : "Cape",
           "badge-cape",
         );
-        accessoryBytes = bytes;
         selectAccessoryMode.value = rep.kind === "elytra" ? "elytra" : "cape";
-        applyAccessory();
+        applyAccessory(bytes);
         return;
       }
 
@@ -616,16 +667,14 @@ fileInput.addEventListener("change", () => {
       fileName.textContent = file.name;
     }
 
-    renderer.load_skin(bytes);
+    dressCharacter(bytes, accessoryBytes);
     renderer.set_perspective_view();
     cameraViewSelect.value = "perspective";
     customOrbit = null;
     camera.yaw = 180;
     camera.pitch = 90;
     camera.scale = 1.0;
-    skinLoaded = true;
     btnClearSkin?.classList.remove("hidden");
-    updateModelActiveState();
   };
   reader.onerror = () => {
     fileName.textContent = "";
@@ -636,42 +685,17 @@ fileInput.addEventListener("change", () => {
 
 btnClearSkin?.addEventListener("click", () => {
   if (!renderer) return;
-  renderer.clear_skin();
-  skinLoaded = false;
+  dressCharacter(null, accessoryBytes);
   fileInput.value = "";
   fileName.textContent = "";
   btnClearSkin.classList.add("hidden");
-  updateModelActiveState();
 });
 
-let accessoryBytes = null;
-
-function applyAccessory() {
+function applyAccessory(bytes) {
   if (!renderer) return;
-  if (!accessoryBytes) {
-    renderer.clear_cape();
-    renderer.clear_elytra();
-    accessoryLoaded = false;
-    btnUploadAccessory.classList.remove("hidden");
-    accessoryModeWrap.classList.add("hidden");
-    accessoryFileName.textContent = "";
-    updateModelActiveState();
-    return;
-  }
-
+  dressCharacter(skinBytes, bytes);
   btnUploadAccessory.classList.add("hidden");
   accessoryModeWrap.classList.remove("hidden");
-
-  const mode = selectAccessoryMode.value;
-  if (mode === "cape") {
-    renderer.clear_elytra();
-    renderer.load_cape(accessoryBytes);
-  } else if (mode === "elytra") {
-    renderer.clear_cape();
-    renderer.load_elytra(accessoryBytes);
-  }
-  accessoryLoaded = true;
-  updateModelActiveState();
 }
 
 accessoryInput.addEventListener("change", () => {
@@ -684,10 +708,10 @@ accessoryInput.addEventListener("change", () => {
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      accessoryBytes = new Uint8Array(/** @type {ArrayBuffer} */ (reader.result));
+      const bytes = new Uint8Array(/** @type {ArrayBuffer} */ (reader.result));
       // Try to auto-detect mode if inspector is available
       try {
-        const report = inspect_texture(accessoryBytes);
+        const report = inspect_texture(bytes);
         console.log("Accessory inspection report:", {
           kind: report.kind,
           dimensions: `${report.width}x${report.height}`,
@@ -708,7 +732,7 @@ accessoryInput.addEventListener("change", () => {
         console.debug("Texture inspection skipped:", err);
         accessoryFileName.textContent = file.name;
       }
-      applyAccessory();
+      applyAccessory(bytes);
     } catch (e) {
       console.error("Failed to apply accessory:", e);
       clearAccessory();
@@ -723,22 +747,16 @@ accessoryInput.addEventListener("change", () => {
 
 selectAccessoryMode.addEventListener("change", () => {
   if (accessoryBytes) {
-    applyAccessory();
+    applyAccessory(accessoryBytes);
   }
 });
 
 function clearAccessory() {
-  accessoryBytes = null;
   accessoryInput.value = "";
   accessoryFileName.textContent = "";
-  accessoryLoaded = false;
   btnUploadAccessory.classList.remove("hidden");
   accessoryModeWrap.classList.add("hidden");
-  if (renderer) {
-    renderer.clear_cape();
-    renderer.clear_elytra();
-  }
-  updateModelActiveState();
+  if (renderer) dressCharacter(skinBytes, null);
 }
 
 btnClearAccessory.addEventListener("click", clearAccessory);

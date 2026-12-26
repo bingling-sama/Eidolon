@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const skinPath = fileURLToPath(
@@ -25,21 +26,24 @@ async function renderAndShot(page) {
   });
 }
 
-test("single-character visibility setters change rendered output and preserve pending state", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.setViewportSize({ width: 1280, height: 900 });
+test("character visibility setters change rendered output", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#result")).toHaveAttribute("data-renderer-ready", "true");
 
-  await page.evaluate(() => window.__eidolon_renderer.set_outer_layers_visible(false));
-  await page.locator("#file-input").setInputFiles(skinPath);
-  await expect(page.locator("#btn-export")).toBeEnabled();
+  // The studio has no model yet, so this character is the only one and nothing else renders it.
+  const skinBytes = Array.from(fs.readFileSync(skinPath));
+  const id = await page.evaluate((bytes) => {
+    const renderer = window.__eidolon_renderer;
+    const id = renderer.add_character(new Uint8Array(bytes), "classic");
+    renderer.set_character_outer_layers_visible(id, false);
+    return id;
+  }, skinBytes);
   const baseOnly = await renderAndShot(page);
 
-  await page.evaluate(() => {
-    window.__eidolon_renderer.set_all_parts_visible(false);
-    window.__eidolon_renderer.set_part_visibility("head", true, true);
-  });
+  await page.evaluate((id) => {
+    window.__eidolon_renderer.set_character_all_parts_visible(id, false);
+    window.__eidolon_renderer.set_character_part_visibility(id, "head", true, true);
+  }, id);
   const headOnly = await renderAndShot(page);
   expect(headOnly).not.toBe(baseOnly);
   expect(
@@ -49,30 +53,41 @@ test("single-character visibility setters change rendered output and preserve pe
     }),
   ).toBeGreaterThan(100);
 
-  await page.locator("#btn-clear-skin").click();
+  const slimBytes = Array.from(fs.readFileSync(slimSkinPath));
+  const slimHeadOnly = await page.evaluate(({ id, bytes }) => {
+    window.__eidolon_renderer.set_character_skin(id, new Uint8Array(bytes), "slim");
+    window.__eidolon_renderer.set_character_animation(id, "walk");
+    window.__eidolon_renderer.advance_animation(0.1);
+  }, { id, bytes: slimBytes }).then(() => renderAndShot(page));
+  expect(slimHeadOnly).not.toBe(headOnly);
+
+  await expect(page.evaluate((id) => {
+    try {
+      window.__eidolon_renderer.set_character_part_visibility(id, "right_arm", true, true);
+      return null;
+    } catch (error) {
+      return String(error);
+    }
+  }, id)).resolves.toContain("Invalid value: unknown body part: 'right_arm'");
+});
+
+test("studio visibility applies to skins uploaded later", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.locator("#result")).toHaveAttribute("data-renderer-ready", "true");
+  await page.locator("#input-hide-outer").check();
   await page.locator("#file-input").setInputFiles(skinPath);
   await expect(page.locator("#btn-export")).toBeEnabled();
-  expect(await renderAndShot(page)).toBe(headOnly);
+  const innerOnly = await renderAndShot(page);
 
-  await page.locator("#file-input").setInputFiles(slimSkinPath);
+  await page.locator("#btn-clear-skin").click();
+  await expect(page.locator("#btn-export")).toBeDisabled();
+  await page.locator("#file-input").setInputFiles(skinPath);
   await expect(page.locator("#btn-export")).toBeEnabled();
-  await page.evaluate(() => window.__eidolon_renderer.set_skin_type("slim"));
-  await expect(page.evaluate(() => {
-    window.__eidolon_renderer.set_animation("walk");
-    window.__eidolon_renderer.set_all_parts_visible(false);
-    window.__eidolon_renderer.set_part_visibility("head", true, true);
-    window.__eidolon_renderer.advance_animation(0.1);
-    return true;
-  })).resolves.toBe(true);
+  expect(await renderAndShot(page)).toBe(innerOnly);
 
-  await expect(page.evaluate(() => {
-    try {
-      window.__eidolon_renderer.set_part_visibility("right_arm", true, true);
-      return false;
-    } catch {
-      return true;
-    }
-  })).resolves.toBe(true);
+  await page.locator("#input-hide-outer").uncheck();
+  expect(await renderAndShot(page)).not.toBe(innerOnly);
 });
 
 test("visibility setters are available for scene character IDs", async ({ page }) => {

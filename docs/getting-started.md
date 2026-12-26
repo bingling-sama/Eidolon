@@ -70,7 +70,7 @@ cargo run -- render resources/bingling_sama.png \
   --height 1024
 ```
 
-`--cam-zoom` must be > 0. Larger values magnify by narrowing the field of view; the orbit radius stays fixed.
+`--cam-zoom` must be > 0. Larger values magnify by narrowing the field of view; the orbit radius stays fixed. Without it, the camera frames the whole character.
 
 ## Preview in a Window
 
@@ -79,7 +79,7 @@ cargo run -- preview resources/bingling_sama.png
 cargo run -- preview resources/bingling_sama.png --slim --cam-zoom 2.0
 ```
 
-The preview uses the same scene, camera, posture, and viewport options as `render`.
+The preview uses the same scene, camera, posture, and viewport options as `render`. See the [CLI reference](cli.md#preview) for its mouse and keyboard controls.
 
 ## Convert a Legacy Skin
 

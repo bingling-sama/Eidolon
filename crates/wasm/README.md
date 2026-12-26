@@ -21,52 +21,125 @@ yarn add @eidolonmc/wasm
 
 - **In-Browser 3D Rendering**: Render directly onto an HTML `<canvas>` element using WebGPU or WebGL.
 - **Classic & Slim Player Models**: Accurate Steve and Alex geometry with dual-layer overlay support.
-- **Interactive Controls**: Camera orbit, zoom, and procedural animations (`idle`, `walk`, `run`, `wave`, `fly`).
+- **Multi-Character Scenes**: Any number of characters, each with its own skin, cape or elytra, nametag, position, and animation.
+- **Animation**: Procedural animations (`idle`, `walk`, `run`, `wave`, `fly`) on one shared clock.
+- **Camera**: Automatic framing, orbit and zoom, and orthographic view presets.
+- **Backgrounds**: Solid colors, images, and panoramas.
 - **Texture Analysis**: In-memory inspection and classification of Minecraft skin textures.
 - **Body Visibility**: Independently toggle the inner and outer mesh of each body part.
 
 ## Quick Start
 
 ```typescript
-import { CanvasRenderer, init_logger, inspect_texture } from '@eidolonmc/wasm';
+import { CanvasRenderer, inspect_texture } from '@eidolonmc/wasm';
 
 async function main() {
-  // Optional: Initialize logging to browser developer console
-  init_logger();
+  const response = await fetch('/skin.png');
+  const skin = new Uint8Array(await response.arrayBuffer());
 
-  // Inspect skin texture metadata
-  const skinBytes = await fetch('/skin.png').then((res) => res.arrayBuffer());
-  const report = inspect_texture(new Uint8Array(skinBytes));
-  console.log('Texture Type:', report.texture_type); // "SkinClassic" | "SkinSlim"
-  console.log('Is Single Layer:', report.is_single_layer);
+  // Optional: inspect the texture first
+  const report = inspect_texture(skin);
+  console.log(report.kind, `${report.width}x${report.height}`, report.description);
 
-  // Initialize CanvasRenderer onto an existing HTML canvas
+  // Attach to an existing canvas whose width and height are set
   const canvas = document.getElementById('skin-canvas') as HTMLCanvasElement;
-  const renderer = await new CanvasRenderer(canvas);
+  const renderer = await CanvasRenderer.new(canvas);
 
-  // Load character body
-  await renderer.load_body(new Uint8Array(skinBytes), report.skin_type === 'Slim');
+  // Add a character and animate it
+  const steve = renderer.add_character(skin, 'classic'); // or 'slim'
+  renderer.set_character_nametag(steve, 'Steve', true);
+  renderer.set_character_animation(steve, 'walk');
+  renderer.set_animation_playing(true);
 
-  // Set pose and camera
-  renderer.set_posture('wave');
-  renderer.set_camera(180, 85, 1.2); // yaw, pitch, zoom
-  renderer.set_view_preset('isometric'); // orthographic; keeps the current zoom and target
-  renderer.set_outer_layers_visible(false);
-  renderer.set_part_visibility('head', true, true);
-  renderer.set_all_parts_visible(true); // restore every body mesh
-
-  // Render a frame
-  renderer.render();
+  let last: number | undefined;
+  function frame(now: number) {
+    renderer.advance_animation(last === undefined ? 0 : (now - last) / 1000);
+    last = now;
+    renderer.render_frame();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
 }
 
 main();
 ```
 
-The accepted single-character part names are `head`, `body`, `rightArm`,
-`leftArm`, `rightLeg`, and `leftLeg`. The scene entity equivalents are
-`set_character_part_visibility`, `set_character_inner_layers_visible`,
-`set_character_outer_layers_visible`, and `set_character_all_parts_visible`;
-they take the entity ID returned by `add_character`.
+Log messages go to the browser console; the module sets this up when it loads.
+
+## Characters
+
+`add_character(skin, skin_type)` returns an ID that the other character methods take as their first
+argument. A scene needs at least one character: `render_frame` and `capture_frame` throw without any.
+
+| Method                                                                                               | Purpose                                                                 |
+| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `add_character(skin, skin_type)`                                                                     | Add a character from skin PNG bytes; `skin_type` is `classic` or `slim` |
+| `remove_character(id)`, `clear_characters()`                                                         | Remove one character or all of them; IDs start over after clearing      |
+| `get_character_count()`                                                                              | Number of characters                                                    |
+| `set_character_skin(id, skin, skin_type)`                                                            | Replace the skin and arm width                                          |
+| `set_character_cape(id, png)`, `set_character_elytra(id, png)`                                       | Put on a cape or elytra, replacing whichever is worn                    |
+| `clear_character_cape(id)`, `clear_character_elytra(id)`                                             | Take off the cape or elytra; both do the same                           |
+| `set_character_nametag(id, name, see_through)`                                                       | Set the nametag; `undefined` or a blank name removes it                 |
+| `set_character_position(id, x, y, z)`, `set_character_rotation(id, x, y, z)`                         | Place the character in the world; rotation is in degrees                |
+| `set_character_part_visibility(id, part, inner, outer)`                                              | Show or hide the two layers of one body part                            |
+| `set_character_inner_layers_visible(id, visible)`, `set_character_outer_layers_visible(id, visible)` | Show or hide one layer of every body part                               |
+| `set_character_all_parts_visible(id, visible)`                                                       | Show or hide every body mesh                                            |
+
+The body parts are `head`, `body`, `rightArm`, `leftArm`, `rightLeg`, and `leftLeg`.
+
+## Animation
+
+Every character plays its own animation on one shared clock. New characters are `idle`, and the clock
+starts paused.
+
+- `set_character_animation(id, name)` plays `idle`, `walk`, `run`, `wave`, or `fly` from the start of
+  its cycle.
+- `set_character_posture(id, name)` takes the same names but starts from the frame that represents the
+  action in a still image, such as the widest swing of `walk`. Use it to pose a character without
+  playing.
+
+Both return the clock to zero without changing the pose of the other characters.
+
+- `set_animation_playing(playing)`, `set_animation_speed(speed)`, and `set_animation_loop(looping)`
+  control the clock, and `seek_animation(seconds)` moves it.
+- `advance_animation(delta_seconds)` moves a playing clock. Call it once per frame.
+- `animation_time()`, `animation_duration()`, `animation_playing()`, and `animation_finished()` report
+  its state. The duration is the time after which all characters are back at their starting pose.
+
+These work without characters too. `set_elytra_angles(pitch, spread)` fixes the elytra of all
+characters until `reset_elytra_angles()`; `elytra_pitch()` and `elytra_spread()` return the current
+angles of the first character.
+
+## Camera
+
+`add_character` frames all characters for the current canvas size, until you choose a camera with
+`set_camera`, `set_view_preset`, `set_orthographic_view`, or `set_perspective_view`. After that the
+camera stays as you set it; `clear_characters()` turns automatic framing back on. Moving or removing a
+character and resizing the canvas never change the camera.
+
+`set_camera(yaw, pitch, scale)` sets the orbit and zoom, and preserves the current lens and target.
+
+`set_view_preset(name)` accepts `front`, `back`, `left`, `right`, `top`, or `isometric`. It changes the
+view angles and switches to an orthographic lens, preserving zoom and target. An unknown name
+throws without changing the camera. Use `camera_angles()` to seed an interactive orbit controller
+after choosing a preset. `set_perspective_view()` restores perspective without changing the framing
+controls, and `set_orthographic_view()` keeps the current orbit.
+
+## Canvas, Background, and Export
+
+- `resize(width, height)` updates the surface after the canvas size has changed.
+- `set_background(r, g, b, a)` sets the backdrop color, with components from 0 to 1.
+- `set_background_image(bytes)` and `set_panorama(bytes)` draw an image or an equirectangular panorama
+  over it, `set_background_fit(fit)` accepts `cover`, `contain`, or `stretch`, and
+  `clear_background()` removes the image.
+- `await capture_frame(width, height, format)` renders off-screen and returns the encoded bytes.
+  `format` is `png` (default), `webp`, or `jpeg`.
+
+## Errors
+
+Failing methods throw the message of a core `EidolonError` as a string. Its prefix tells the kind of
+error, for example `Invalid value: …` for an unknown name, `Not found: …` for an unknown character ID,
+and `Invalid state: …` for rendering a scene without characters.
 
 ## Related Packages
 
@@ -76,13 +149,3 @@ they take the entity ID returned by `add_character`.
 ## License
 
 Licensed under the [MIT License](https://github.com/bingling-sama/eidolon/blob/main/LICENSE).
-
-### Camera presets
-
-`set_view_preset(name)` accepts `front`, `back`, `left`, `right`, `top`, or `isometric`. It changes the
-view angles and switches to an orthographic lens, preserving zoom and target. An unknown name
-throws without changing the camera. Use `camera_angles()` to seed an interactive orbit controller
-after choosing a preset. `set_camera(yaw, pitch, scale)` preserves the current lens; call
-`set_perspective_view()` to restore perspective without changing the framing controls. The corresponding
-`set_orthographic_view()` keeps the current orbit. In the example, Custom orthographic restores the
-last orbit dragged in orthographic mode, or uses the current angles before the first drag.

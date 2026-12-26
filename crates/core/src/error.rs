@@ -23,6 +23,12 @@ pub enum EidolonError {
     Output(String),
     /// Window surface acquisition or presentation failure.
     Surface(SurfaceError),
+    /// An argument is outside the accepted set or range.
+    InvalidValue(String),
+    /// A referenced entity does not exist.
+    NotFound(String),
+    /// The operation is not possible in the current state.
+    InvalidState(String),
 }
 
 /// Window surface acquisition or presentation failure kind.
@@ -65,6 +71,9 @@ impl fmt::Display for EidolonError {
             Self::InvalidPath(msg) => write!(f, "Invalid path: {msg}"),
             Self::Output(msg) => write!(f, "Output error: {msg}"),
             Self::Surface(error) => write!(f, "Surface error: {error}"),
+            Self::InvalidValue(msg) => write!(f, "Invalid value: {msg}"),
+            Self::NotFound(msg) => write!(f, "Not found: {msg}"),
+            Self::InvalidState(msg) => write!(f, "Invalid state: {msg}"),
         }
     }
 }
@@ -121,6 +130,18 @@ impl EidolonError {
 
     pub fn output(msg: impl Into<String>) -> Self {
         Self::Output(msg.into())
+    }
+
+    pub fn invalid_value(msg: impl Into<String>) -> Self {
+        Self::InvalidValue(msg.into())
+    }
+
+    pub fn not_found(msg: impl Into<String>) -> Self {
+        Self::NotFound(msg.into())
+    }
+
+    pub fn invalid_state(msg: impl Into<String>) -> Self {
+        Self::InvalidState(msg.into())
     }
 }
 
@@ -260,6 +281,18 @@ mod tests {
         assert_eq!(
             EidolonError::Output("write failed".into()).to_string(),
             "Output error: write failed"
+        );
+        assert_eq!(
+            EidolonError::invalid_value("unknown skin type: 'wide'").to_string(),
+            "Invalid value: unknown skin type: 'wide'"
+        );
+        assert_eq!(
+            EidolonError::not_found("character 3").to_string(),
+            "Not found: character 3"
+        );
+        assert_eq!(
+            EidolonError::invalid_state("the scene has no characters").to_string(),
+            "Invalid state: the scene has no characters"
         );
     }
 

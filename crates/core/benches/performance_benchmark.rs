@@ -353,7 +353,7 @@ fn bench_animation_export(c: &mut Criterion) {
                     &path,
                     OutputIntent::Animation {
                         format,
-                        preset: AnimationPreset::Walk,
+                        cycle: AnimationPreset::Walk.cycle_duration(),
                         fps: 15,
                         speed: 1.0,
                         loop_count: 0,
@@ -446,7 +446,7 @@ fn bench_avif_export(c: &mut Criterion) {
                 &path_zerocopy,
                 OutputIntent::Animation {
                     format: AnimationFormat::Avif,
-                    preset: AnimationPreset::Walk,
+                    cycle: AnimationPreset::Walk.cycle_duration(),
                     fps: 15,
                     speed: 1.0,
                     loop_count: 0,
@@ -536,7 +536,7 @@ fn bench_gif_export(c: &mut Criterion) {
                 &path,
                 OutputIntent::Animation {
                     format: AnimationFormat::Gif,
-                    preset: AnimationPreset::Walk,
+                    cycle: AnimationPreset::Walk.cycle_duration(),
                     fps: 30,
                     speed: 1.0,
                     loop_count: 0,

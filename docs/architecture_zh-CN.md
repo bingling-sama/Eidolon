@@ -9,7 +9,7 @@ Eidolon 采用 Cargo + pnpm Monorepo 架构：
 
 - `crates/core` (`eidolon-core`)：纯渲染引擎核心库。
   - `src/lib.rs` 暴露核心模块：`animation`、`assets`、`back_equipment`、`background`、`body`、`camera`、`character`、`classifier`、`constants`、`converter`、`error`、`model`、`output`、`renderer`、`scene`。
-  - `src/animation.rs` 提供无状态 `AnimationPreset` 采样、有状态 `AnimationTimeline` 播放，以及确定性的 `AnimationSchedule` 帧时刻。
+  - `src/animation.rs` 提供无状态 `AnimationPreset` 采样、有状态播放（单个动作用 `AnimationTimeline`，共用 `AnimationClock` 的多个角色用 `SceneAnimation`），以及确定性的 `AnimationSchedule` 帧时刻。
   - `src/classifier.rs` 提供纹理检测、高清倍率推导与自动分类（`inspect_texture`、`classify_texture`）。
   - `src/output.rs` 负责输出意图、路径、格式校验、动画 timing、编码和文件写入（PNG、WebP、GIF、APNG、AVIF）。
   - `src/error.rs` 定义公共 API 统一返回的类型化错误枚举 `EidolonError`。
@@ -34,12 +34,14 @@ Eidolon 采用 Cargo + pnpm Monorepo 架构：
   - `src/main.rs`：31 行精简入口，初始化日志并分发子命令。
   - `src/args.rs`：使用 Clap 定义参数结构体与枚举（`Cli`、`Command`、`SceneArgs`、`ViewportArgs`、`RenderAnimationArgs`）。
   - `src/commands.rs`：处理 `render`、`convert` 和 `identify` 子命令的执行逻辑，支持 `--scene-config`。
-  - `src/preview.rs`：基于 `winit` 和 `wgpu` surface 实现桌面端交互式预览窗口循环（支持单角色与多角色场景）。
+  - `src/preview.rs`：基于 `winit` 和 `wgpu` surface 实现桌面端交互式预览窗口循环、公共播放时钟与角色选择。
   - `src/scene.rs`：解析场景通用状态、JSON/TOML 场景配置解析、关节/装备姿态覆盖和相机参数。
 - `crates/wasm` (`eidolon-wasm`)：WebAssembly 绑定与 `@eidolonmc/wasm` npm 包。
   - `src/lib.rs`：WASM 模块入口、日志与 panic hook 初始化、重导出。
   - `src/classifier.rs`：`inspect_texture` JS 绑定，返回 `JsTextureReport`。
-  - `src/renderer.rs`：`CanvasRenderer` 实时 WebGPU 画布呈现、动画时间轴控制、多角色实体管理 API 与离屏截图。
+  - `src/renderer.rs`：`CanvasRenderer` 的 JS 绑定：实时 WebGPU 画布呈现，角色、动画与相机方法，以及离屏截图。
+  - `src/scene.rs`：画布背后的场景（角色 ID、公共动画时钟、自动取景），不依赖浏览器类型，可在本机测试。
+  - `src/error.rs`：把 `EidolonError` 转换为 JavaScript 收到的消息。
 - `examples/rust`：依赖 `eidolon-core` 的 Rust 调用示例。
 - `examples/wasm`：基于 Vite 的 Web 端交互演示与自动化评测套件。
 - `examples/server`：常驻高性能 HTTP 离屏皮肤渲染微服务，具备工作线程池、LRU 内存图片缓存，并提供与 SkinRenderMC 1:1 即插即用兼容的 HTTP API。
@@ -68,11 +70,16 @@ RGBA 像素。native 为 `Renderer::render` 同步等待 map，wasm 为 `Rendere
 `nametag_see_through = false` 会跳过第一层。
 
 `preview` 使用同一套场景数据和渲染管线，但 `Renderer::new_windowed` 会创建窗口 surface，
-`render_frame` 每帧提交到 swapchain。
+`render_scene_frame` 每帧提交到 swapchain。
 
-CLI 使用 `--posture` 作为统一动作选择器。静态渲染采用对应 `AnimationPreset` 的代表帧；
-preview 初始暂停在同一帧，开始播放后通过 `AnimationTimeline` 继续该 preset。
-`render --animate` 使用 `AnimationSchedule` 在自然周期内均匀采样，在 frame producer 中应用
+`render` 与 `preview` 把 `<皮肤 PNG>` 和 `--scene-config` 都加载为同一个 `LoadedScene`：`Scene`、
+`SceneAnimation` 与关节覆盖。单个皮肤就是只含一个角色的场景。配置里没有 `camera` 块时先自动取景，
+再依次应用 `--view` 和显式的 `--cam-*`。平移只移动 `Camera::target`，不移动角色。
+
+`SceneAnimation` 持有一条 `AnimationClock`，并为每个角色保存 `AnimationPreset` 与相位偏移，角色姿势为
+`preset.sample(clock + offset)`；CLI 与 WASM 绑定共用这一模型。角色从各自姿势的代表帧开始，静态渲染
+显示的就是这一帧，preview 也初始暂停在这一帧。`render --animate` 使用 `AnimationSchedule` 在所有角色的
+公共周期内均匀采样，在 frame producer 中应用
 显式 Posture 覆盖，逐帧渲染并交给 `output::write_output`。GIF 延迟和 WebP 时间戳仍属于
 output adapter，并使用累计取整避免漂移；Renderer 仍然只负责单帧渲染。
 

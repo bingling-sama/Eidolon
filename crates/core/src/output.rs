@@ -1,6 +1,6 @@
 //! Rendered-output policy and file encoders.
 
-use crate::animation::{AnimationPreset, AnimationSchedule};
+use crate::animation::AnimationSchedule;
 use crate::error::EidolonError;
 use crate::output_avif::validate_frame;
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,7 +91,8 @@ pub enum OutputIntent {
     },
     Animation {
         format: AnimationFormat,
-        preset: AnimationPreset,
+        /// Duration of the animated cycle at normal speed.
+        cycle: Duration,
         fps: u32,
         speed: f32,
         loop_count: u16,
@@ -109,7 +110,7 @@ impl OutputIntent {
 
     pub fn animation_from_path(
         path: &Path,
-        preset: AnimationPreset,
+        cycle: Duration,
         fps: u32,
         speed: f32,
         loop_count: u16,
@@ -117,7 +118,7 @@ impl OutputIntent {
     ) -> Result<Self, EidolonError> {
         Ok(Self::Animation {
             format: AnimationFormat::from_path(path)?,
-            preset,
+            cycle,
             fps,
             speed,
             loop_count,
@@ -151,14 +152,14 @@ pub fn write_output(
         }
         OutputIntent::Animation {
             format,
-            preset,
+            cycle,
             fps,
             speed,
             loop_count,
             size,
         } => {
             validate_animation(size, fps, speed)?;
-            let schedule = AnimationSchedule::new(preset, fps, speed)
+            let schedule = AnimationSchedule::for_cycle(cycle, fps, speed)
                 .ok_or_else(|| EidolonError::output("invalid animation schedule"))?;
             #[cfg(not(target_arch = "wasm32"))]
             write_animation(
@@ -557,6 +558,7 @@ fn write_animation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animation::AnimationPreset;
     use std::fs;
     use std::path::Path;
 
@@ -1224,7 +1226,7 @@ mod tests {
             &path,
             OutputIntent::Animation {
                 format: AnimationFormat::Avif,
-                preset: AnimationPreset::Walk,
+                cycle: AnimationPreset::Walk.cycle_duration(),
                 fps: 15,
                 speed: 1.0,
                 loop_count: 0,
@@ -1330,7 +1332,7 @@ mod tests {
             &opaque_path,
             OutputIntent::Animation {
                 format: AnimationFormat::Avif,
-                preset: AnimationPreset::Walk,
+                cycle: AnimationPreset::Walk.cycle_duration(),
                 fps: 4,
                 speed: 1.0,
                 loop_count: 0,
@@ -1366,7 +1368,7 @@ mod tests {
             "mismatch.avif",
             OutputIntent::Animation {
                 format: AnimationFormat::Avif,
-                preset: AnimationPreset::Walk,
+                cycle: AnimationPreset::Walk.cycle_duration(),
                 fps: 15,
                 speed: 1.0,
                 loop_count: 0,

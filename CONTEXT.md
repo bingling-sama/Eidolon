@@ -38,10 +38,18 @@ _Avoid_: wings, glider
 
 **Animation timeline**:
 The temporal state of an Animation preset, including its current position, playback rate, play state, and loop mode, used to sample a Character's Posture.
-_Avoid_: animation clock, playback timer
+_Avoid_: playback timer
+
+**Animation clock**:
+The position, playback rate, play state, and loop mode shared by all Characters of a Scene. Each Character samples its own Animation preset at the clock position plus its own phase offset.
+_Avoid_: scene timeline, global timer
+
+**Representative frame**:
+The moment of an Animation preset that stands for its action in a still image: the widest swing of Walk and Run, and the start of the others.
+_Avoid_: default frame, static pose
 
 **Animation schedule**:
-The ordered sample times for one offline cycle of an Animation preset at a chosen frame rate and playback rate.
+The ordered sample times for one offline cycle of an Animation preset, or of all Characters of a Scene, at a chosen frame rate and playback rate.
 _Avoid_: encoder timing, frame loop
 
 **Texture target**:

@@ -24,7 +24,7 @@ eidolon render [OPTIONS] <SKIN> [OUTPUT]
 | `--scene-config <PATH>`         | Path to scene configuration file (JSON or TOML)                                                             | _(none)_                      |
 | `--width <PX>`                  | Output width in pixels                                                                                      | `800`                         |
 | `--height <PX>`                 | Output height in pixels                                                                                     | `600`                         |
-| `--animate`                     | Render a complete animation cycle instead of one frame                                                      | _(disabled)_                  |
+| `--animate`                     | Render a complete animation cycle of every character instead of one frame                                   | _(disabled)_                  |
 | `--fps <1..60>`                 | Animation frame rate; requires `--animate`                                                                  | `30`                          |
 | `--speed <0.25..4.0>`           | Animation playback speed; requires `--animate`                                                              | `1.0`                         |
 | `--loop-count <N>`              | Animation loop metadata; `0` means infinite; requires `--animate`                                           | `0`                           |
@@ -42,7 +42,7 @@ eidolon render [OPTIONS] <SKIN> [OUTPUT]
 | `--view <PRESET>`               | Orthographic view: `front`, `back`, `left`, `right`, `top`, `isometric`                                     | _(perspective)_               |
 | `--cam-yaw <DEG>`               | Camera orbit yaw in degrees                                                                                 | `180`                         |
 | `--cam-pitch <DEG>`             | Camera orbit pitch in degrees                                                                               | `90`                          |
-| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0                                | `1.0`                         |
+| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0                                | _(frame all characters)_      |
 | `--background-image <PATH>`     | 2D background image (PNG/JPEG/WebP/…) rendered behind the scene                                             | _(backdrop color only)_       |
 | `--panorama <PATH>`             | Equirectangular panorama that follows camera yaw/pitch (translation ignored)                                | _(backdrop color only)_       |
 | `--background-fit <FIT>`        | `cover`, `contain`, or `stretch` for `--background-image` (requires it)                                     | `cover`                       |
@@ -149,7 +149,9 @@ Example `scene.json`:
 }
 ```
 
-If the `camera` block is omitted, the camera automatically auto-frames to encompass all characters in the scene.
+`characters` must contain at least one character; a configuration without any is rejected.
+
+If the `camera` block is omitted, the camera automatically auto-frames to encompass all characters in the scene. `<SKIN>` is rendered as a scene with that one character, so it is framed the same way.
 
 An optional `background` block sets the scene background. Exactly one of `color`, `image`, or
 `panorama` may be present; image/panorama paths resolve relative to the config file. Explicit
@@ -163,7 +165,10 @@ An optional `background` block sets the scene background. Exactly one of `color`
 ```
 
 ```json
-{ "background": { "color": [0.09, 0.11, 0.13, 1.0] }, "characters": [] }
+{
+  "background": { "color": [0.09, 0.11, 0.13, 1.0] },
+  "characters": [{ "skin": "steve.png" }]
+}
 ```
 
 ```json
@@ -174,12 +179,11 @@ An optional `background` block sets the scene background. Exactly one of `color`
 color, `color` values are RGBA floats in 0.0–1.0, and the panorama follows the camera
 yaw/pitch while ignoring pan (orbit target).
 
-`--view` works with both `render` and `preview`, including `--scene-config`. Previously,
-`--scene-config` ignored `--cam-*` flags. These flags now override the scene camera.
-The scene's configured or
-auto-framed camera is the starting point. A preset replaces the angles and switches to orthographic
+`--view` and the `--cam-*` flags work with both `render` and `preview`, for `<SKIN>` and
+`--scene-config` alike. The configured or auto-framed camera is the starting point. A preset replaces the angles and switches to orthographic
 projection, preserving the target and zoom. Explicit `--cam-yaw` and `--cam-pitch` then override only
-their respective axes, and `--cam-zoom` overrides magnification when supplied. Without `--view`,
+their respective axes, and `--cam-zoom` overrides magnification when supplied; it is absolute, not relative to the
+auto-framed magnification. Without `--view`,
 the camera remains perspective. `top` looks straight down; `isometric` looks diagonally downward from
 35.264° above the horizon (yaw 225°, pitch ≈ 125.264°). Elevation is pitch minus 90°, so equal
 foreshortening requires a pitch of `90° + asin(1/√3)`. A pitch of 60° would look up from below.
@@ -190,7 +194,13 @@ The output path must not contain `..` components (directory traversal is rejecte
 `--posture` uses exactly the `AnimationPreset` names and is shared by static rendering, animated
 rendering, and preview. Static rendering samples a representative frame; Walk and Run use the
 quarter-cycle frame, while the other actions use phase zero. With `--animate`, explicit joint,
-Cape, and Elytra overrides are applied after every sample. Animated WebP preserves full alpha and
+Cape, and Elytra overrides are applied after every sample.
+
+`--animate` animates every character of a scene with its own `posture`, starting from the
+representative frame. The output lasts until all characters are back at that frame: one cycle of the
+action for a single character, and the least common multiple of the cycles for several, which is at
+most 12 seconds at speed 1.
+Animated WebP preserves full alpha and
 uses lossless encoding; APNG preserves 8-bit RGBA frames losslessly; AVIF encodes animated AV1 frames with alpha; GIF quantizes to a 256-color palette, with Floyd-Steinberg dithering for frames exceeding 256 unique colors. Animated output dimensions
 must not exceed 2048×2048.
 
@@ -202,11 +212,14 @@ Open a live preview window.
 eidolon preview [OPTIONS] <SKIN>
 ```
 
-Accepts the same scene, camera, posture, and viewport options as `render`, plus all power-user overrides. No output path or format argument. The selected posture is shown at its representative frame with playback paused; `Space` starts the matching animation from that same frame.
+Accepts the same scene, camera, posture, and viewport options as `render`, plus all power-user overrides. No output path or format argument. The selected posture is shown at its representative frame with playback paused; `Space` starts the matching animation from that same frame. In a scene, every character plays the action configured as its `posture`.
 
 In the preview window, drag with the left mouse button to pan, drag with the right mouse button to rotate, and use the mouse wheel to zoom.
-Use `Space` to play or pause, Left/Right to seek by one nominal 30fps frame, `1`–`5` to select
-Idle/Walk/Run/Wave/Fly, and `-`/`+` to adjust playback speed. Switching presets resets phase to zero.
+All characters share one clock: `Space` plays or pauses it, Left/Right seek by one nominal 30fps
+frame, and `-`/`+` adjust its speed. `1`–`5` switch the selected character to Idle/Walk/Run/Wave/Fly
+from phase zero; the others keep their action. The first character is selected initially, and
+`Tab`/`Shift+Tab` select the next or previous one. With several characters, the selected one is
+tinted gold.
 
 The window uses an opaque dark backdrop by default. `--transparent` switches to a per-pixel
 transparent background: Windows renders through a DirectComposition swap chain, macOS and Wayland

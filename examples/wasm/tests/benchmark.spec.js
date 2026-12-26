@@ -38,12 +38,12 @@ test.describe("Eidolon WASM Performance Benchmarks", () => {
 
       // 2. Measure Skin upload & mesh pipeline setup
       const t1 = performance.now();
-      benchRenderer.load_skin(new Uint8Array(skinBytes));
+      const id = benchRenderer.add_character(new Uint8Array(skinBytes), "classic");
       const skinLoadDuration = performance.now() - t1;
 
       // 3. Measure Accessory upload & configuration
       const t2 = performance.now();
-      benchRenderer.load_cape(new Uint8Array(capeBytes));
+      benchRenderer.set_character_cape(id, new Uint8Array(capeBytes));
       const accessoryLoadDuration = performance.now() - t2;
 
       // 4. Measure initial frame presentation

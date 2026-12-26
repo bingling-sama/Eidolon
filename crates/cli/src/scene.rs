@@ -1,6 +1,8 @@
 use std::path::Path;
+use std::time::Duration;
 
 use eidolon_core::{
+    animation::{AnimationPreset, SceneAnimation},
     back_equipment::{BackEquipment, BackEquipmentKind},
     background::{Background, BackgroundFit},
     camera::{Camera, ViewPreset},
@@ -182,6 +184,7 @@ pub enum SceneConfigError {
     InvalidPosture(String),
     InvalidPath(String),
     InvalidBackground(String),
+    NoCharacters,
     Core(EidolonError),
 }
 
@@ -195,6 +198,7 @@ impl std::fmt::Display for SceneConfigError {
             Self::InvalidPosture(s) => write!(f, "invalid posture: {s}"),
             Self::InvalidPath(s) => write!(f, "invalid path in scene config: {s}"),
             Self::InvalidBackground(s) => write!(f, "invalid background in scene config: {s}"),
+            Self::NoCharacters => write!(f, "scene config must contain at least one character"),
             Self::Core(e) => write!(f, "core renderer error in scene config: {e}"),
         }
     }
@@ -245,15 +249,10 @@ impl CharacterConfig {
         }
     }
 
-    pub fn parse_posture(&self) -> Result<Posture, SceneConfigError> {
-        match self.posture.to_lowercase().as_str() {
-            "idle" => Ok(crate::args::PostureCli::Idle.into()),
-            "walk" => Ok(crate::args::PostureCli::Walk.into()),
-            "run" => Ok(crate::args::PostureCli::Run.into()),
-            "wave" => Ok(crate::args::PostureCli::Wave.into()),
-            "fly" => Ok(crate::args::PostureCli::Fly.into()),
-            other => Err(SceneConfigError::InvalidPosture(other.to_string())),
-        }
+    pub fn parse_posture(&self) -> Result<AnimationPreset, SceneConfigError> {
+        self.posture
+            .parse()
+            .map_err(|_| SceneConfigError::InvalidPosture(self.posture.clone()))
     }
 }
 
@@ -268,22 +267,111 @@ pub fn parse_scene_config_str(
     }
 }
 
-pub fn load_scene_from_config<P: AsRef<Path>>(
+/// A scene ready for `render` and `preview`, with the animation that poses its characters.
+pub struct LoadedScene {
+    pub scene: Scene,
+    pub animation: SceneAnimation,
+    /// Joint angles that stay fixed while the characters are animated.
+    pub posture_overrides: PostureOverrides,
+}
+
+impl LoadedScene {
+    /// Pose every character as animated at the clock's current position.
+    pub fn pose(&mut self) {
+        for (character, posture) in self
+            .scene
+            .characters
+            .iter_mut()
+            .zip(self.animation.postures())
+        {
+            character.posture = self.posture_overrides.apply(posture);
+        }
+    }
+
+    /// Pose every character as animated at an explicit clock position.
+    pub fn pose_at(&mut self, time: Duration) {
+        self.animation.clock_mut().seek_to(time);
+        self.pose();
+    }
+}
+
+/// Load the scene that `render` and `preview` show: a scene config, or a single skin.
+///
+/// `output_size` is only used for the aspect ratio of the initial framing.
+pub fn load_scene(
     renderer: &Renderer,
-    config_path: P,
+    skin: Option<&str>,
+    scene_config: Option<&Path>,
+    args: &SceneArgs,
+    output_size: (u32, u32),
+) -> Result<LoadedScene, Box<dyn std::error::Error>> {
+    let mut loaded = if let Some(config_path) = scene_config {
+        load_scene_from_config(renderer, config_path, args.into(), output_size)?
+    } else if let Some(skin) = skin {
+        load_scene_from_skin(renderer, skin, args, output_size)?
+    } else {
+        return Err("skin path or --scene-config must be provided".into());
+    };
+    // Explicit background flags override the config's background.
+    if let Some(background) = background_from_scene_args(renderer, args)? {
+        loaded.scene.background = Some(background);
+    }
+    loaded.pose();
+    Ok(loaded)
+}
+
+fn load_scene_from_skin(
+    renderer: &Renderer,
+    skin: &str,
+    args: &SceneArgs,
+    output_size: (u32, u32),
+) -> Result<LoadedScene, EidolonError> {
+    let state = SceneState::from(args);
+    let mut character = Character::from_body(renderer.load_body(skin, state.skin_type)?);
+    state.apply_to(&mut character);
+    let atlas_path = args.cape.as_deref().or(args.elytra.as_deref());
+    if let (Some(path), Some(kind)) = (atlas_path, state.back_equipment_kind) {
+        let atlas = renderer.load_back_equipment_atlas(path)?;
+        character.equip(BackEquipment::new(atlas, kind));
+    }
+
+    let mut scene = Scene::with_characters(vec![character], Camera::default());
+    auto_frame(&mut scene, output_size);
+    CameraOverrides::from(args).apply(&mut scene.camera);
+    Ok(LoadedScene {
+        scene,
+        animation: SceneAnimation::new([args.posture.animation_preset()]),
+        posture_overrides: args.into(),
+    })
+}
+
+fn auto_frame(scene: &mut Scene, (width, height): (u32, u32)) {
+    let aspect = if width > 0 && height > 0 {
+        width as f32 / height as f32
+    } else {
+        16.0 / 9.0
+    };
+    scene.auto_frame_camera(60.0, aspect);
+}
+
+fn load_scene_from_config(
+    renderer: &Renderer,
+    config_path: &Path,
     camera_overrides: CameraOverrides,
     output_size: (u32, u32),
-) -> Result<Scene, SceneConfigError> {
-    let path = config_path.as_ref();
-    let content = std::fs::read_to_string(path)?;
-    let is_toml = path
+) -> Result<LoadedScene, SceneConfigError> {
+    let content = std::fs::read_to_string(config_path)?;
+    let is_toml = config_path
         .extension()
         .and_then(|s| s.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"));
     let config = parse_scene_config_str(&content, is_toml)?;
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    if config.characters.is_empty() {
+        return Err(SceneConfigError::NoCharacters);
+    }
+    let base_dir = config_path.parent().unwrap_or_else(|| Path::new("."));
 
-    let (camera, auto_frame) = if let Some(cam) = config.camera {
+    let (camera, explicit_camera) = if let Some(cam) = config.camera {
         (
             Camera {
                 yaw: cam.yaw,
@@ -292,13 +380,14 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
                 target: cam.target.unwrap_or([0.0, 1.0, 0.0]),
                 projection: Default::default(),
             },
-            false,
+            true,
         )
     } else {
-        (Camera::default(), true)
+        (Camera::default(), false)
     };
 
     let mut scene = Scene::new(camera);
+    let mut animation = SceneAnimation::new([]);
 
     for char_cfg in config.characters {
         let skin_type = char_cfg.parse_skin_type()?;
@@ -322,7 +411,7 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
             char_cfg.rotation[1],
             char_cfg.rotation[2],
         );
-        character.posture = char_cfg.parse_posture()?;
+        animation.push(char_cfg.parse_posture()?);
         character.nametag = char_cfg.nametag;
         character.nametag_see_through = char_cfg.nametag_see_through;
         character.body_visibility = (&char_cfg.body_visibility).into();
@@ -352,14 +441,8 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
         scene.add_character(character);
     }
 
-    if auto_frame && !scene.characters.is_empty() {
-        let (width, height) = output_size;
-        let aspect = if width > 0 && height > 0 {
-            width as f32 / height as f32
-        } else {
-            16.0 / 9.0
-        };
-        scene.auto_frame_camera(60.0, aspect);
+    if !explicit_camera {
+        auto_frame(&mut scene, output_size);
     }
 
     if let Some(bg_config) = &config.background {
@@ -367,7 +450,11 @@ pub fn load_scene_from_config<P: AsRef<Path>>(
     }
 
     camera_overrides.apply(&mut scene.camera);
-    Ok(scene)
+    Ok(LoadedScene {
+        scene,
+        animation,
+        posture_overrides: PostureOverrides::default(),
+    })
 }
 
 /// Resolved selection from a background config section (pure, renderer-free).
@@ -438,42 +525,25 @@ fn load_background_from_config(
     }
 }
 
-/// Load the CLI background from explicit paths (`--background-image` / `--panorama`).
-///
-/// Returns `None` when neither path is given. Shared by `render`, `preview`, and the
-/// scene-config CLI-flag override path.
-pub fn load_background_paths(
+/// Load the background from CLI flags (`--background-image` / `--panorama`).
+/// Returns `None` when neither flag is given.
+fn background_from_scene_args(
     renderer: &Renderer,
-    image_path: Option<&str>,
-    fit: BackgroundFit,
-    panorama_path: Option<&str>,
+    args: &SceneArgs,
 ) -> Result<Option<Background>, EidolonError> {
-    if let Some(path) = image_path {
-        Ok(Some(renderer.load_background_image(path)?.with_fit(fit)))
-    } else if let Some(path) = panorama_path {
+    if let Some(path) = &args.background_image {
+        let background = renderer.load_background_image(path)?;
+        Ok(Some(background.with_fit(args.background_fit.into())))
+    } else if let Some(path) = &args.panorama {
         Ok(Some(renderer.load_panorama(path)?))
     } else {
         Ok(None)
     }
 }
 
-/// Build the scene background from CLI flags (`--background-image` / `--panorama`).
-/// Returns `None` when neither flag is given.
-pub fn background_from_scene_args(
-    renderer: &Renderer,
-    scene: &SceneArgs,
-) -> Result<Option<Background>, EidolonError> {
-    load_background_paths(
-        renderer,
-        scene.background_image.as_deref(),
-        scene.background_fit.into(),
-        scene.panorama.as_deref(),
-    )
-}
-
 /// The same flag precedence applies to single skins, configured scenes and preview.
 #[derive(Clone, Copy, Debug)]
-pub struct CameraOverrides {
+struct CameraOverrides {
     preset: Option<ViewPreset>,
     yaw: Option<f32>,
     pitch: Option<f32>,
@@ -492,7 +562,7 @@ impl From<&SceneArgs> for CameraOverrides {
 }
 
 impl CameraOverrides {
-    pub fn apply(self, camera: &mut Camera) {
+    fn apply(self, camera: &mut Camera) {
         if let Some(preset) = self.preset {
             camera.set_view_preset(preset);
         }
@@ -508,16 +578,16 @@ impl CameraOverrides {
     }
 }
 
+/// The single character described by CLI flags, apart from its textures and animation.
 #[derive(Debug)]
-pub struct SceneState {
-    pub skin_type: SkinType,
-    pub nametag: Option<String>,
-    pub nametag_see_through: bool,
-    pub back_equipment_kind: Option<BackEquipmentKind>,
-    pub posture: Posture,
-    pub position: cgmath::Vector3<f32>,
-    pub rotation: cgmath::Vector3<f32>,
-    pub body_visibility: BodyVisibility,
+struct SceneState {
+    skin_type: SkinType,
+    nametag: Option<String>,
+    nametag_see_through: bool,
+    back_equipment_kind: Option<BackEquipmentKind>,
+    position: cgmath::Vector3<f32>,
+    rotation: cgmath::Vector3<f32>,
+    body_visibility: BodyVisibility,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -573,46 +643,36 @@ impl PostureOverrides {
     }
 }
 
+impl From<&SceneArgs> for SceneState {
+    fn from(scene: &SceneArgs) -> Self {
+        Self {
+            skin_type: if scene.slim {
+                SkinType::Slim
+            } else {
+                SkinType::Classic
+            },
+            nametag: scene.nametag.clone(),
+            nametag_see_through: !scene.disable_nametag_see_through,
+            back_equipment_kind: scene
+                .cape
+                .as_ref()
+                .map(|_| BackEquipmentKind::Cape)
+                .or_else(|| scene.elytra.as_ref().map(|_| BackEquipmentKind::Elytra)),
+            position: cgmath::Vector3::new(scene.pos_x, scene.pos_y, scene.pos_z),
+            rotation: cgmath::Vector3::new(scene.rot_x, scene.rot_y, scene.rot_z),
+            body_visibility: body_visibility_from_args(scene),
+        }
+    }
+}
+
 impl SceneState {
-    pub fn apply_to(&self, character: &mut Character) {
+    fn apply_to(&self, character: &mut Character) {
         character.nametag = self.nametag.clone();
         character.nametag_see_through = self.nametag_see_through;
-        character.posture = self.posture;
         character.position = self.position;
         character.rotation = self.rotation;
         character.body_visibility = self.body_visibility;
     }
-}
-
-pub fn apply_posture_overrides(base: Posture, scene: &SceneArgs) -> Posture {
-    PostureOverrides::from(scene).apply(base)
-}
-
-pub fn scene_state_and_camera_from_scene(scene: &SceneArgs) -> (SceneState, Camera) {
-    let base: Posture = scene.posture.into();
-    let posture = apply_posture_overrides(base, scene);
-    let state = SceneState {
-        skin_type: if scene.slim {
-            SkinType::Slim
-        } else {
-            SkinType::Classic
-        },
-        nametag: scene.nametag.clone(),
-        nametag_see_through: !scene.disable_nametag_see_through,
-        back_equipment_kind: scene
-            .cape
-            .as_ref()
-            .map(|_| BackEquipmentKind::Cape)
-            .or_else(|| scene.elytra.as_ref().map(|_| BackEquipmentKind::Elytra)),
-        posture,
-        position: cgmath::Vector3::new(scene.pos_x, scene.pos_y, scene.pos_z),
-        rotation: cgmath::Vector3::new(scene.rot_x, scene.rot_y, scene.rot_z),
-        body_visibility: body_visibility_from_args(scene),
-    };
-
-    let mut camera = Camera::default();
-    CameraOverrides::from(scene).apply(&mut camera);
-    (state, camera)
 }
 
 fn body_visibility_from_args(scene: &SceneArgs) -> BodyVisibility {
@@ -629,30 +689,10 @@ fn body_visibility_from_args(scene: &SceneArgs) -> BodyVisibility {
     visibility
 }
 
-pub fn load_character(
-    renderer: &Renderer,
-    skin_path: &str,
-    scene: &SceneArgs,
-) -> Result<(Character, Camera), EidolonError> {
-    let (state, camera) = scene_state_and_camera_from_scene(scene);
-    let body = renderer.load_body(skin_path, state.skin_type)?;
-    let mut character = Character::from_body(body);
-    state.apply_to(&mut character);
-
-    let atlas_path = scene.cape.as_deref().or(scene.elytra.as_deref());
-    if let (Some(path), Some(kind)) = (atlas_path, state.back_equipment_kind) {
-        let atlas = renderer.load_back_equipment_atlas(path)?;
-        character.equip(BackEquipment::new(atlas, kind));
-    }
-
-    Ok((character, camera))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::args::PostureCli;
-    use eidolon_core::animation::AnimationPreset;
 
     fn default_scene() -> SceneArgs {
         SceneArgs {
@@ -690,6 +730,27 @@ mod tests {
             rot_y: 0.0,
             rot_z: 0.0,
         }
+    }
+
+    /// The posture that the CLI flags give a character before playback starts.
+    fn initial_posture(args: &SceneArgs) -> Posture {
+        let preset = args.posture.animation_preset();
+        PostureOverrides::from(args).apply(preset.sample(preset.representative_time()))
+    }
+
+    fn resource(name: &str) -> String {
+        format!("{}/../../resources/{name}", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("eidolon-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn load_skin(renderer: &Renderer, args: &SceneArgs) -> LoadedScene {
+        let skin = resource("bingling_sama.png");
+        load_scene(renderer, Some(&skin), None, args, (300, 200)).expect("load skin scene")
     }
 
     #[test]
@@ -742,12 +803,7 @@ mod tests {
     #[test]
     fn scene_auto_frame_uses_output_size_and_keeps_explicit_camera() {
         let renderer = Renderer::new().expect("create headless renderer");
-        let skin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("resources")
-            .join("bingling_sama.png");
-        let skin = skin.to_str().expect("skin path is utf-8");
+        let skin = resource("bingling_sama.png");
 
         let dir = std::env::temp_dir().join(format!("eidolon-scene-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
@@ -772,9 +828,11 @@ mod tests {
             .expect("write auto config");
 
         let landscape = load_scene_from_config(&renderer, &auto_path, overrides, (1920, 1080))
-            .expect("load landscape scene");
+            .expect("load landscape scene")
+            .scene;
         let portrait = load_scene_from_config(&renderer, &auto_path, overrides, (600, 1200))
-            .expect("load portrait scene");
+            .expect("load portrait scene")
+            .scene;
 
         assert!(
             portrait.camera.scale < landscape.camera.scale,
@@ -803,7 +861,8 @@ mod tests {
 
         for size in [(1920, 1080), (600, 1200)] {
             let scene = load_scene_from_config(&renderer, &explicit_path, overrides, size)
-                .expect("load explicit-camera scene");
+                .expect("load explicit-camera scene")
+                .scene;
             assert_eq!(scene.camera.yaw, 45.0);
             assert_eq!(scene.camera.pitch, 30.0);
             assert_eq!(scene.camera.scale, 2.5);
@@ -870,21 +929,16 @@ mod tests {
     }
 
     #[test]
-    fn scene_defaults_to_classic_idle() {
-        let (state, cam) = scene_state_and_camera_from_scene(&default_scene());
+    fn scene_defaults_to_classic() {
+        let state = SceneState::from(&default_scene());
         assert_eq!(state.skin_type, SkinType::Classic);
-        assert_eq!(state.posture.head_yaw, 0.0);
-        assert_eq!(state.posture.head_pitch, 0.0);
-        assert_eq!(cam.yaw, 180.0);
-        assert_eq!(cam.pitch, 90.0);
-        assert_eq!(cam.scale, 1.0);
     }
 
     #[test]
     fn scene_slim_skin_type() {
         let mut scene = default_scene();
         scene.slim = true;
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
+        let state = SceneState::from(&scene);
         assert_eq!(state.skin_type, SkinType::Slim);
     }
 
@@ -892,19 +946,19 @@ mod tests {
     fn scene_nametag_is_passed_to_character() {
         let mut scene = default_scene();
         scene.nametag = Some("Steve".to_owned());
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
+        let state = SceneState::from(&scene);
 
         assert_eq!(state.nametag.as_deref(), Some("Steve"));
     }
 
     #[test]
     fn scene_can_disable_nametag_see_through() {
-        let default_state = scene_state_and_camera_from_scene(&default_scene()).0;
+        let default_state = SceneState::from(&default_scene());
         assert!(default_state.nametag_see_through);
 
         let mut scene = default_scene();
         scene.disable_nametag_see_through = true;
-        let state = scene_state_and_camera_from_scene(&scene).0;
+        let state = SceneState::from(&scene);
         assert!(!state.nametag_see_through);
     }
 
@@ -912,7 +966,7 @@ mod tests {
     fn scene_cape_path_enables_cape_rendering() {
         let mut scene = default_scene();
         scene.cape = Some("cape.png".to_owned());
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
+        let state = SceneState::from(&scene);
         assert_eq!(state.back_equipment_kind, Some(BackEquipmentKind::Cape));
     }
 
@@ -920,25 +974,13 @@ mod tests {
     fn scene_elytra_path_enables_elytra_rendering() {
         let mut scene = default_scene();
         scene.elytra = Some("elytra.png".to_owned());
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
+        let state = SceneState::from(&scene);
         assert_eq!(state.back_equipment_kind, Some(BackEquipmentKind::Elytra));
     }
 
     #[test]
-    fn scene_camera_values_passed_through() {
-        let mut scene = default_scene();
-        scene.cam_yaw = Some(45.0);
-        scene.cam_pitch = Some(30.0);
-        scene.cam_zoom = Some(2.5);
-        let (_, cam) = scene_state_and_camera_from_scene(&scene);
-        assert_eq!(cam.yaw, 45.0);
-        assert_eq!(cam.pitch, 30.0);
-        assert_eq!(cam.scale, 2.5);
-    }
-
-    #[test]
     fn scene_visibility_defaults_to_all_visible() {
-        let (state, _) = scene_state_and_camera_from_scene(&default_scene());
+        let state = SceneState::from(&default_scene());
         assert_eq!(state.body_visibility, BodyVisibility::default());
     }
 
@@ -947,7 +989,7 @@ mod tests {
         let mut scene = default_scene();
         scene.hide_outer = true;
         scene.hide_parts = vec![crate::args::BodyPartCli::Head];
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
+        let state = SceneState::from(&scene);
 
         assert!(!state.body_visibility.head.inner);
         assert!(!state.body_visibility.head.outer);
@@ -1032,53 +1074,11 @@ mod tests {
     }
 
     #[test]
-    fn scene_state_applies_visibility_to_preview_and_animation_characters() {
-        let mut args = default_scene();
-        args.hide_outer = true;
-        args.posture = PostureCli::Walk;
-        let (state, _) = scene_state_and_camera_from_scene(&args);
-        let sampled = apply_posture_overrides(
-            args.posture
-                .animation_preset()
-                .sample(args.posture.sample_time()),
-            &args,
-        );
-        assert_eq!(state.posture, sampled);
-        assert!(state.body_visibility.head.inner);
-        assert!(!state.body_visibility.head.outer);
-    }
-
-    #[test]
-    fn scene_posture_wave_overrides_base() {
-        let mut scene = default_scene();
-        scene.posture = PostureCli::Wave;
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
-        assert!(
-            state.posture.left_arm_pitch > 0.0,
-            "Wave posture: left arm raised"
-        );
-        assert_eq!(
-            state.posture.right_arm_pitch, 0.0,
-            "Wave posture: right arm still"
-        );
-        assert_eq!(state.posture, PostureCli::Wave.into());
-    }
-
-    #[test]
-    fn scene_run_uses_representative_frame() {
-        let mut scene = default_scene();
-        scene.posture = PostureCli::Run;
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
-        assert_eq!(state.posture, PostureCli::Run.into());
-    }
-
-    #[test]
     fn scene_cape_pitch_overrides_posture() {
         let mut scene = default_scene();
         scene.posture = PostureCli::Run;
         scene.cape_pitch = Some(25.0);
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
-        assert_eq!(state.posture.cape_pitch, 25.0);
+        assert_eq!(initial_posture(&scene).cape_pitch, 25.0);
     }
 
     #[test]
@@ -1087,10 +1087,10 @@ mod tests {
         scene.posture = PostureCli::Idle;
         scene.head_yaw = Some(42.0);
         scene.left_leg_pitch = Some(-15.0);
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
-        assert_eq!(state.posture.head_yaw, 42.0);
-        assert_eq!(state.posture.left_leg_pitch, -15.0);
-        assert_eq!(state.posture.head_pitch, 0.0); // not overridden
+        let posture = initial_posture(&scene);
+        assert_eq!(posture.head_yaw, 42.0);
+        assert_eq!(posture.left_leg_pitch, -15.0);
+        assert_eq!(posture.head_pitch, 0.0); // not overridden
     }
 
     #[test]
@@ -1100,7 +1100,7 @@ mod tests {
         scene.elytra_spread = Some(33.0);
         let sampled = AnimationPreset::Walk.sample(AnimationPreset::Walk.cycle_duration() / 4);
 
-        let posture = apply_posture_overrides(sampled, &scene);
+        let posture = PostureOverrides::from(&scene).apply(sampled);
 
         assert_eq!(posture.head_yaw, 42.0);
         assert_eq!(posture.elytra_roll, 33.0);
@@ -1117,7 +1117,7 @@ mod tests {
         scene.rot_x = 10.0;
         scene.rot_y = 20.0;
         scene.rot_z = 30.0;
-        let (state, _) = scene_state_and_camera_from_scene(&scene);
+        let state = SceneState::from(&scene);
         assert_eq!(state.position.x, 1.0);
         assert_eq!(state.position.y, 2.0);
         assert_eq!(state.position.z, 3.0);
@@ -1178,5 +1178,154 @@ mod tests {
         let parsed_toml = parse_scene_config_str(toml_data, true).unwrap();
         assert_eq!(parsed_toml.characters.len(), 1);
         assert_eq!(parsed_toml.camera.unwrap().yaw, 200.0);
+    }
+
+    #[test]
+    fn skin_scene_is_framed_like_a_scene_config_with_the_same_character() {
+        let renderer = Renderer::new().expect("create headless renderer");
+        let dir = temp_dir("skin-scene");
+        let config = serde_json::json!({
+            "characters": [{
+                "skin": resource("bingling_sama.png"),
+                "position": [8.0, 3.0, -5.0],
+                "posture": "walk",
+            }],
+        });
+        let config_path = dir.join("scene.json");
+        std::fs::write(&config_path, config.to_string()).expect("write config");
+        let mut args = default_scene();
+        (args.pos_x, args.pos_y, args.pos_z) = (8.0, 3.0, -5.0);
+        args.posture = PostureCli::Walk;
+
+        let from_skin = load_skin(&renderer, &args);
+        let from_config = load_scene(
+            &renderer,
+            None,
+            Some(&config_path),
+            &default_scene(),
+            (300, 200),
+        )
+        .expect("load configured scene");
+
+        assert_eq!(from_skin.scene.camera, from_config.scene.camera);
+        assert_eq!(from_skin.animation, from_config.animation);
+        assert_eq!(
+            from_skin.scene.characters[0].posture,
+            from_config.scene.characters[0].posture
+        );
+        std::fs::remove_dir_all(&dir).expect("clean temp dir");
+    }
+
+    #[test]
+    fn distant_skin_is_visible_unless_the_camera_is_overridden() {
+        let renderer = Renderer::new().expect("create headless renderer");
+        let mut args = default_scene();
+        args.pos_x = 100.0;
+        let framed = load_skin(&renderer, &args).scene;
+        assert_eq!(framed.camera.target[0], 100.0);
+        let image = renderer
+            .render_scene(&framed, 120, 80)
+            .expect("render distant skin");
+        assert!(image.pixels().any(|pixel| pixel[3] > 0));
+
+        args.cam_yaw = Some(45.0);
+        args.cam_pitch = Some(30.0);
+        args.cam_zoom = Some(2.5);
+        let camera = load_skin(&renderer, &args).scene.camera;
+        assert_eq!((camera.yaw, camera.pitch, camera.scale), (45.0, 30.0, 2.5));
+    }
+
+    #[test]
+    fn configured_characters_are_seeded_and_animated_independently() {
+        let renderer = Renderer::new().expect("create headless renderer");
+        let dir = temp_dir("animated-scene");
+        let skin = resource("bingling_sama.png");
+        let config = serde_json::json!({
+            "characters": [
+                { "skin": skin, "posture": "walk" },
+                { "skin": skin, "posture": "wave", "position": [2.0, 0.0, 0.0] },
+            ],
+        });
+        let config_path = dir.join("scene.json");
+        std::fs::write(&config_path, config.to_string()).expect("write config");
+
+        let mut loaded = load_scene(
+            &renderer,
+            None,
+            Some(&config_path),
+            &default_scene(),
+            (300, 200),
+        )
+        .expect("load configured scene");
+        let postures = |loaded: &LoadedScene| {
+            loaded
+                .scene
+                .characters
+                .iter()
+                .map(|character| character.posture)
+                .collect::<Vec<_>>()
+        };
+        let (walk, wave) = (AnimationPreset::Walk, AnimationPreset::Wave);
+        assert_eq!(
+            postures(&loaded),
+            [
+                walk.sample(walk.representative_time()),
+                wave.sample(wave.representative_time()),
+            ]
+        );
+
+        loaded.pose_at(Duration::from_millis(300));
+        assert_eq!(
+            postures(&loaded),
+            [
+                walk.sample(Duration::from_millis(550)),
+                wave.sample(Duration::from_millis(300)),
+            ]
+        );
+        std::fs::remove_dir_all(&dir).expect("clean temp dir");
+    }
+
+    #[test]
+    fn scene_config_without_characters_is_rejected() {
+        let renderer = Renderer::new().expect("create headless renderer");
+        let dir = temp_dir("empty-scene");
+        for (name, content) in [
+            ("scene.json", r#"{"characters": []}"#),
+            ("scene.toml", "characters = []"),
+        ] {
+            let config_path = dir.join(name);
+            std::fs::write(&config_path, content).expect("write config");
+            let error = load_scene(
+                &renderer,
+                None,
+                Some(&config_path),
+                &default_scene(),
+                (300, 200),
+            )
+            .err()
+            .expect("empty scene must be rejected");
+            assert!(error.to_string().contains("at least one character"));
+        }
+        std::fs::remove_dir_all(&dir).expect("clean temp dir");
+    }
+
+    #[test]
+    fn posture_overrides_and_visibility_hold_on_every_animated_frame() {
+        let renderer = Renderer::new().expect("create headless renderer");
+        let mut args = default_scene();
+        args.posture = PostureCli::Walk;
+        args.head_yaw = Some(42.0);
+        args.hide_outer = true;
+        let mut loaded = load_skin(&renderer, &args);
+
+        for millis in [0, 200, 700] {
+            loaded.pose_at(Duration::from_millis(millis));
+            let character = &loaded.scene.characters[0];
+            let sampled = AnimationPreset::Walk.sample(Duration::from_millis(250 + millis));
+            assert_eq!(character.posture.head_yaw, 42.0);
+            assert_eq!(character.posture.left_leg_pitch, sampled.left_leg_pitch);
+            assert!(character.body_visibility.head.inner);
+            assert!(!character.body_visibility.head.outer);
+        }
     }
 }

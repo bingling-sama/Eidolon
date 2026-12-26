@@ -10,7 +10,7 @@ Eidolon is structured as a Cargo + pnpm monorepo:
 
 - `crates/core` (`eidolon-core`): Pure rendering engine library.
   - `src/lib.rs` exposes core modules: `animation`, `assets`, `back_equipment`, `background`, `body`, `camera`, `character`, `classifier`, `constants`, `converter`, `error`, `model`, `output`, `renderer`, `scene`.
-  - `src/animation.rs` provides stateless `AnimationPreset` sampling, stateful `AnimationTimeline` playback, and deterministic `AnimationSchedule` frame times.
+  - `src/animation.rs` provides stateless `AnimationPreset` sampling, stateful playback (`AnimationTimeline` for one preset, `SceneAnimation` for characters sharing an `AnimationClock`), and deterministic `AnimationSchedule` frame times.
   - `src/classifier.rs` provides texture inspection, HD scale detection, and auto-classification (`inspect_texture`, `classify_texture`).
   - `src/output.rs` owns output intent, path resolution, format validation, timing, encoding, and file writing (PNG, WebP, GIF, APNG, AVIF).
   - `src/error.rs` defines `EidolonError` — the typed error enum returned by all public APIs.
@@ -35,12 +35,14 @@ Eidolon is structured as a Cargo + pnpm monorepo:
   - `src/main.rs`: Lightweight 31-line entry point initializing logger and dispatching parsed CLI subcommands.
   - `src/args.rs`: Clap argument structs and enums (`Cli`, `Command`, `SceneArgs`, `ViewportArgs`, `RenderAnimationArgs`).
   - `src/commands.rs`: Execution handlers for `render`, `convert`, and `identify` subcommands, including `--scene-config` support.
-  - `src/preview.rs`: Desktop interactive window loop with `winit` and `wgpu` surface presentation (supports single character and multi-character scenes).
+  - `src/preview.rs`: Desktop interactive window loop with `winit` and `wgpu` surface presentation, shared playback clock, and character selection.
   - `src/scene.rs`: Shared scene state resolution, JSON/TOML scene config parsing, posture overrides, and camera computation.
 - `crates/wasm` (`eidolon-wasm`): WebAssembly bindings and `@eidolonmc/wasm` npm package.
   - `src/lib.rs`: WASM entry point, logger and panic hook initialization, public re-exports.
   - `src/classifier.rs`: `inspect_texture` JS binding returning `JsTextureReport`.
-  - `src/renderer.rs`: `CanvasRenderer` real-time WebGPU canvas presenter, animation controls, multi-character scene entity management APIs, and offscreen frame capture.
+  - `src/renderer.rs`: `CanvasRenderer` JS bindings: real-time WebGPU canvas presenter, character, animation, and camera methods, and offscreen frame capture.
+  - `src/scene.rs`: The scene behind the canvas — character IDs, shared animation clock, and automatic framing — without browser types, so that it is tested natively.
+  - `src/error.rs`: Conversion of `EidolonError` to the message that JavaScript receives.
 - `examples/rust`: Standalone Rust usage examples depending on `eidolon-core`.
 - `examples/wasm`: Web studio application consuming `@eidolonmc/wasm`.
 - `examples/server`: Resident high-performance HTTP microservice for offscreen skin rendering with worker thread pool, LRU image caching, and 1:1 SkinRenderMC API drop-in compatibility.
@@ -75,13 +77,19 @@ normal depth-tested pass; the collision box is 1.8 world units tall and the defa
 0.5 units; `nametag_see_through = false` skips the first pass.
 
 For `preview`, the same scene data and pipeline are used, but `Renderer::new_windowed` creates a
-window surface and `render_frame` presents each frame to the swapchain.
+window surface and `render_scene_frame` presents each frame to the swapchain.
 
-The CLI uses `--posture` as a shared action selector. Static rendering samples a representative
-frame from its matching `AnimationPreset`; preview starts paused on the same frame and continues
-that preset through `AnimationTimeline` when playback begins. For `render --animate`, an
-`AnimationSchedule` samples the selected preset's natural cycle uniformly, applies explicit Posture
-overrides in its frame producer, and passes each RGBA frame to `output::write_output`. GIF delays and
+`render` and `preview` load both `<SKIN>` and `--scene-config` into one `LoadedScene`: a `Scene`, a
+`SceneAnimation`, and the joint overrides. A skin becomes a scene with one character. The camera is
+auto-framed unless the configuration has a `camera` block, then `--view` and the explicit `--cam-*`
+flags are applied. Panning moves `Camera::target`, never a character.
+
+A `SceneAnimation` holds one `AnimationClock` and, per character, an `AnimationPreset` with a phase
+offset; each character shows `preset.sample(clock + offset)`. The CLI and the WASM bindings share
+this model. Characters start at the representative frame of their posture, which is also what static
+rendering shows; preview starts paused on it. For `render --animate`, an `AnimationSchedule` samples
+the common cycle of all characters uniformly, applies explicit Posture overrides in its frame
+producer, and passes each RGBA frame to `output::write_output`. GIF delays and
 WebP timestamps remain output-adapter concerns and use cumulative rounding so fractional frame
 durations do not drift. The Renderer remains responsible only for individual frames.
 
@@ -101,7 +109,7 @@ Textures are sampled with nearest filtering so Minecraft skin pixels stay crisp.
 
 ## Coordinate And Angle Conventions
 
-- **Camera**: yaw and pitch are degrees. `yaw` orbits around the Y axis (0° = front-right, 180° = front). `pitch` is measured from horizontal (90° = level). The eye orbits a fixed look-at point `(0, 1, 0)` at a constant radius.
+- **Camera**: yaw and pitch are degrees. `yaw` orbits around the Y axis (0° = front-right, 180° = front). `pitch` is measured from horizontal (90° = level). The eye orbits `Camera::target` (`(0, 1, 0)` by default) at a constant radius.
 - **Camera scale** (CLI: `--cam-zoom`): positive. Larger = closer, implemented as a lens zoom:
   the orbit radius stays fixed and the field of view narrows (clamped to 1-120 degrees).
 - **Posture**: all joint angles are degrees. 0° = neutral (no rotation from the model's bind pose). Positive yaw turns the head right. Positive pitch tilts the head up / swings limbs forward.
@@ -127,8 +135,12 @@ The public API returns `EidolonError` (not `Box<dyn Error>`). Variants:
 | `InvalidPath(String)`         | Null bytes or unresolvable paths                    |
 | `Output(String)`              | Output validation, encoding, or write failures      |
 | `Surface(wgpu::SurfaceError)` | Window surface acquisition or presentation failures |
+| `InvalidValue(String)`        | An argument outside the accepted set or range       |
+| `NotFound(String)`            | A referenced entity, such as a character ID         |
+| `InvalidState(String)`        | An operation not possible in the current state      |
 
-Internal `pub(crate)` functions in `readback.rs` and `uniforms.rs` also use `EidolonError`.
+Internal `pub(crate)` functions in `readback.rs` and `uniforms.rs` also use `EidolonError`. The WASM
+bindings return it as well; JavaScript receives its message.
 
 ## Current Limits
 
