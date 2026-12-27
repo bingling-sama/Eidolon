@@ -95,8 +95,9 @@ starts paused.
 - `set_character_animation(id, name)` plays `idle`, `walk`, `run`, `wave`, or `fly` from the start of
   its cycle.
 - `set_character_posture(id, name)` takes the same names but starts from the frame that represents the
-  action in a still image, such as the widest swing of `walk`. Use it to pose a character without
-  playing.
+  action in a still image, such as the widest swing of `walk`. This does not pause playback: if the
+  clock is running, the animation continues from that frame. To keep a still pose, pause the shared
+  clock with `set_animation_playing(false)`.
 
 Both return the clock to zero without changing the pose of the other characters.
 
