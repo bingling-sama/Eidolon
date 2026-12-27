@@ -82,6 +82,8 @@ cargo run -- render resources/bingling_sama.png --panorama sky.jpg --cam-yaw 90 
 `--animate` 会让场景中每个角色按各自的 `posture` 运动，并从代表帧开始。输出持续到所有角色都回到该帧：
 单角色为该动作的一个周期，多角色为各周期的最小公倍数，速度为 1 时最长 12 秒。
 
+在场景配置里给角色写 `"loop": false`，它的动作只播放一次，之后停在最后的姿势，动画输出时也停到输出结束。默认为 `true`。
+
 ```bash
 eidolon render skin.png walk.gif --animate --posture walk
 eidolon render skin.png fly.webp --animate --posture fly --elytra cape.png --fps 60 --speed 1.5
@@ -176,7 +178,8 @@ cargo run -- preview --scene-config scene.json
 
 在预览窗口中，按住鼠标左键拖拽可平移，按住右键拖拽可旋转，滚动滚轮可缩放。
 所有角色共用一条时钟：`Space` 播放/暂停，左右方向键按 30fps 单帧 seek，`-`/`+` 调整速度。
-数字键 `1–5` 把选中角色切换为 Idle、Walk、Run、Wave、Fly 并从相位 0 开始，其他角色不受影响。
+所有角色都播放完后自动停止，再按 `Space` 从头播放。
+数字键 `1–5` 把选中角色切换为 Idle、Walk、Run、Wave、Fly 并从相位 0 开始，时钟和其他角色不受影响。
 默认选中第一个角色，`Tab`/`Shift+Tab` 选择下一个或上一个；有多个角色时，选中的角色会染成金色。
 
 窗口默认使用不透明深色背景。加上 `--transparent` 会把背景改为逐像素透明：Windows 上走

@@ -200,6 +200,9 @@ Cape, and Elytra overrides are applied after every sample.
 representative frame. The output lasts until all characters are back at that frame: one cycle of the
 action for a single character, and the least common multiple of the cycles for several, which is at
 most 12 seconds at speed 1.
+
+In a scene configuration, `"loop": false` makes a character play its action once. It then holds its
+last pose, also until the end of an animated output. The default is `true`.
 Animated WebP preserves full alpha and
 uses lossless encoding; APNG preserves 8-bit RGBA frames losslessly; AVIF encodes animated AV1 frames with alpha; GIF quantizes to a 256-color palette, with Floyd-Steinberg dithering for frames exceeding 256 unique colors. Animated output dimensions
 must not exceed 2048×2048.
@@ -216,8 +219,9 @@ Accepts the same scene, camera, posture, and viewport options as `render`, plus 
 
 In the preview window, drag with the left mouse button to pan, drag with the right mouse button to rotate, and use the mouse wheel to zoom.
 All characters share one clock: `Space` plays or pauses it, Left/Right seek by one nominal 30fps
-frame, and `-`/`+` adjust its speed. `1`–`5` switch the selected character to Idle/Walk/Run/Wave/Fly
-from phase zero; the others keep their action. The first character is selected initially, and
+frame, and `-`/`+` adjust its speed. Playback stops when no character has anything left to play, and
+`Space` then starts it over. `1`–`5` switch the selected character to Idle/Walk/Run/Wave/Fly from
+phase zero, without affecting the clock or the other characters. The first character is selected initially, and
 `Tab`/`Shift+Tab` select the next or previous one. With several characters, the selected one is
 tinted gold.
 

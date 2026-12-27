@@ -9,7 +9,7 @@ Eidolon 采用 Cargo + pnpm Monorepo 架构：
 
 - `crates/core` (`eidolon-core`)：纯渲染引擎核心库。
   - `src/lib.rs` 暴露核心模块：`animation`、`assets`、`back_equipment`、`background`、`body`、`camera`、`character`、`classifier`、`constants`、`converter`、`error`、`model`、`output`、`renderer`、`scene`。
-  - `src/animation.rs` 提供无状态 `AnimationPreset` 采样、有状态播放（单个动作用 `AnimationTimeline`，共用 `AnimationClock` 的多个角色用 `SceneAnimation`），以及确定性的 `AnimationSchedule` 帧时刻。
+  - `src/animation.rs` 提供无状态 `AnimationPreset` 采样、有状态播放（`SceneAnimation`，所有角色共用一条 `AnimationClock`），以及确定性的 `AnimationSchedule` 帧时刻。
   - `src/classifier.rs` 提供纹理检测、高清倍率推导与自动分类（`inspect_texture`、`classify_texture`）。
   - `src/output.rs` 负责输出意图、路径、格式校验、动画 timing、编码和文件写入（PNG、WebP、GIF、APNG、AVIF）。
   - `src/error.rs` 定义公共 API 统一返回的类型化错误枚举 `EidolonError`。
@@ -76,8 +76,9 @@ RGBA 像素。native 为 `Renderer::render` 同步等待 map，wasm 为 `Rendere
 `SceneAnimation` 与关节覆盖。单个皮肤就是只含一个角色的场景。配置里没有 `camera` 块时先自动取景，
 再依次应用 `--view` 和显式的 `--cam-*`。平移只移动 `Camera::target`，不移动角色。
 
-`SceneAnimation` 持有一条 `AnimationClock`，并为每个角色保存 `AnimationPreset` 与相位偏移，角色姿势为
-`preset.sample(clock + offset)`；CLI 与 WASM 绑定共用这一模型。角色从各自姿势的代表帧开始，静态渲染
+`SceneAnimation` 持有一条 `AnimationClock`，并为每个角色保存 `AnimationPreset`、起始时的时钟位置和
+`LoopMode`。时钟只推进位置；每个角色自己决定循环还是停在最后的姿势，改变一个角色不影响时钟和其他角色。
+CLI 与 WASM 绑定共用这一模型。角色从各自姿势的代表帧开始，静态渲染
 显示的就是这一帧，preview 也初始暂停在这一帧。`render --animate` 使用 `AnimationSchedule` 在所有角色的
 公共周期内均匀采样，在 frame producer 中应用
 显式 Posture 覆盖，逐帧渲染并交给 `output::write_output`。GIF 延迟和 WebP 时间戳仍属于

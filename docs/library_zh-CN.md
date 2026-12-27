@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - 克隆 `Character`、`Body` 或 `BackEquipmentAtlas` 会共享不可变 GPU 资源。这些资源只能由创建它们的 `Renderer` 渲染；另一个 Renderer 必须重新加载资源。
 - `Camera::new()` 默认值：yaw 180°（正视图），pitch 90°（水平），scale 1.0，target `[0.0, 1.0, 0.0]`。
 - `StaticFormat` 支持 `Png` 与 `WebP`。`OutputIntent` 显式指定格式，输出模块会统一扩展名并返回最终路径。
-- `AnimationFormat` 支持 `Gif`、Animated `WebP`、`Apng` 与 `Avif`。`OutputIntent::Animation` 接受周期时长（例如 `AnimationPreset::cycle_duration()` 或 `SceneAnimation::clock().duration()`）、FPS、速度倍率、循环次数和 frame producer，并返回最终路径。
+- `AnimationFormat` 支持 `Gif`、Animated `WebP`、`Apng` 与 `Avif`。`OutputIntent::Animation` 接受周期时长（例如 `AnimationPreset::cycle_duration()` 或 `SceneAnimation::cycle_duration()`）、FPS、速度倍率、循环次数和 frame producer，并返回最终路径。
 
 ## 身体显隐
 
@@ -257,7 +257,7 @@ let posture = Posture {
 ## 程序化动画
 
 `AnimationPreset` 保持为无状态采样基础：调用方传入时间，得到完整 `Posture`。
-`AnimationTimeline` 提供跨平台播放状态，`AnimationSchedule` 为离线输出提供确定性采样时刻。
+`SceneAnimation` 提供跨平台播放状态，`AnimationSchedule` 为离线输出提供确定性采样时刻。
 
 ```rust
 use eidolon::animation::AnimationPreset;
@@ -272,15 +272,12 @@ assert_eq!(
 ```
 
 内置动作包括 `Idle`（4 秒）、`Walk`（1 秒）、`Run`（0.6 秒）、`Wave`（1.2 秒）和
-`Fly`（1.5 秒）。adapter 向 timeline 提供帧间隔，因此 native `Instant` 与浏览器动画时间戳
-仍留在各自 adapter。timeline 负责速度、播放/暂停、seek、循环/结束，并忽略超过 250ms 的帧间隔。
-每次 Renderer 调用前使用 `timeline.sample()` 更新 `Character::posture`。
+`Fly`（1.5 秒）。
 
-让多个角色一起运动时使用 `SceneAnimation`。它的 `AnimationClock` 提供与 timeline 相同的播放控制，由所有
-角色共用，每个角色有自己的动作：
+`SceneAnimation` 为每个角色播放一个动作，所有角色共用一条 `AnimationClock`，单角色和多角色用法相同：
 
 ```rust
-use eidolon::animation::{AnimationPreset, SceneAnimation};
+use eidolon::animation::{AnimationPreset, LoopMode, SceneAnimation};
 use std::time::Duration;
 
 // 每个角色一个动作，顺序与 `scene` 中的角色一致。
@@ -293,12 +290,18 @@ for (character, posture) in scene.characters.iter_mut().zip(animation.postures()
     character.posture = posture;
 }
 
-// 把第二个角色切换为 Fly，从周期起点开始。
+// 把第二个角色切换为 Fly，从周期起点开始，只播放一次。
 animation.switch(1, AnimationPreset::Fly, Duration::ZERO);
+animation.set_loop_mode(1, LoopMode::Once);
 ```
 
-`new` 与 `push` 让角色从 `AnimationPreset::representative_time()` 开始，也就是静态图使用的代表帧。时钟的
-`duration()` 是所有角色都回到起始姿势所需的时间。`switch` 会让时钟归零，其他角色姿势不变。
+adapter 提供帧间隔，因此 native `Instant` 与浏览器动画时间戳仍留在各自 adapter。时钟负责速度、播放/暂停和
+seek，并忽略超过 250ms 的帧间隔。时钟位置不会回绕：每个角色重复自己的周期，或用 `LoopMode::Once` 播放一次后
+停在最后的姿势，直到时钟往回移动。切换一个角色的动作不影响时钟和其他角色。
+
+`new` 与 `push` 让角色从 `AnimationPreset::representative_time()` 开始，也就是静态图使用的代表帧。
+`cycle_duration()` 是所有循环角色都回到起始姿势所需的时间。所有角色都播放完后 `is_finished()` 为真，
+时钟会继续走，需要由调用方暂停。
 
 把 `Character::highlighted` 设为 `true` 可以将角色染成金色，例如标记选中的角色。
 

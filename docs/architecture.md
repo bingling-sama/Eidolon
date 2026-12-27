@@ -10,7 +10,7 @@ Eidolon is structured as a Cargo + pnpm monorepo:
 
 - `crates/core` (`eidolon-core`): Pure rendering engine library.
   - `src/lib.rs` exposes core modules: `animation`, `assets`, `back_equipment`, `background`, `body`, `camera`, `character`, `classifier`, `constants`, `converter`, `error`, `model`, `output`, `renderer`, `scene`.
-  - `src/animation.rs` provides stateless `AnimationPreset` sampling, stateful playback (`AnimationTimeline` for one preset, `SceneAnimation` for characters sharing an `AnimationClock`), and deterministic `AnimationSchedule` frame times.
+  - `src/animation.rs` provides stateless `AnimationPreset` sampling, stateful playback (`SceneAnimation`, whose characters share an `AnimationClock`), and deterministic `AnimationSchedule` frame times.
   - `src/classifier.rs` provides texture inspection, HD scale detection, and auto-classification (`inspect_texture`, `classify_texture`).
   - `src/output.rs` owns output intent, path resolution, format validation, timing, encoding, and file writing (PNG, WebP, GIF, APNG, AVIF).
   - `src/error.rs` defines `EidolonError` — the typed error enum returned by all public APIs.
@@ -84,9 +84,10 @@ window surface and `render_scene_frame` presents each frame to the swapchain.
 auto-framed unless the configuration has a `camera` block, then `--view` and the explicit `--cam-*`
 flags are applied. Panning moves `Camera::target`, never a character.
 
-A `SceneAnimation` holds one `AnimationClock` and, per character, an `AnimationPreset` with a phase
-offset; each character shows `preset.sample(clock + offset)`. The CLI and the WASM bindings share
-this model. Characters start at the representative frame of their posture, which is also what static
+A `SceneAnimation` holds one `AnimationClock` and, per character, an `AnimationPreset`, the clock
+position at which it started, and a `LoopMode`. The clock only counts; each character repeats its
+cycle or holds its last pose, and changing one affects neither the clock nor the others. The CLI and
+the WASM bindings share this model. Characters start at the representative frame of their posture, which is also what static
 rendering shows; preview starts paused on it. For `render --animate`, an `AnimationSchedule` samples
 the common cycle of all characters uniformly, applies explicit Posture overrides in its frame
 producer, and passes each RGBA frame to `output::write_output`. GIF delays and

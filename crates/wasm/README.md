@@ -99,17 +99,27 @@ starts paused.
   clock is running, the animation continues from that frame. To keep a still pose, pause the shared
   clock with `set_animation_playing(false)`.
 
-Both return the clock to zero without changing the pose of the other characters.
+- `set_character_animation_loop(id, looping)` chooses whether the animation repeats, which is the
+  default, or plays once and holds its last pose. A repeating animation then ends with its current
+  repetition.
 
-- `set_animation_playing(playing)`, `set_animation_speed(speed)`, and `set_animation_loop(looping)`
-  control the clock, and `seek_animation(seconds)` moves it.
+None of these affects the clock or the other characters.
+
+- `set_animation_playing(playing)` and `set_animation_speed(speed)` control the clock, and
+  `seek_animation(seconds)` moves it.
 - `advance_animation(delta_seconds)` moves a playing clock. Call it once per frame.
-- `animation_time()`, `animation_duration()`, `animation_playing()`, and `animation_finished()` report
-  its state. The duration is the time after which all characters are back at their starting pose.
+- `animation_time()` is the position of the clock, which grows without wrapping, and
+  `animation_playing()` tells whether it runs.
+- `animation_duration()` is the time after which every looping character is back at its starting pose:
+  with one character, the length of its animation.
+- `animation_finished()` is true once every character has played its animation and none repeats. The
+  clock keeps running until you pause it.
 
-These work without characters too. `set_elytra_angles(pitch, spread)` fixes the elytra of all
-characters until `reset_elytra_angles()`; `elytra_pitch()` and `elytra_spread()` return the current
-angles of the first character.
+These work without characters too.
+
+`set_character_elytra_angles(id, pitch, spread)` fixes a character's elytra until
+`reset_character_elytra_angles(id)`. `elytra_pitch(id)` and `elytra_spread(id)` return its current
+angles.
 
 ## Camera
 
@@ -119,6 +129,7 @@ camera stays as you set it; `clear_characters()` turns automatic framing back on
 character and resizing the canvas never change the camera.
 
 `set_camera(yaw, pitch, scale)` sets the orbit and zoom, and preserves the current lens and target.
+`camera_scale()` returns the current zoom, so that interactive controls can start from the framed one.
 
 `set_view_preset(name)` accepts `front`, `back`, `left`, `right`, `top`, or `isometric`. It changes the
 view angles and switches to an orthographic lens, preserving zoom and target. An unknown name

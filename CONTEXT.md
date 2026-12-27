@@ -36,13 +36,13 @@ _Avoid_: cloak
 A winged presentation of Back equipment: a mirrored pair sharing an upper-back attachment that can open into a flight pose.
 _Avoid_: wings, glider
 
-**Animation timeline**:
-The temporal state of an Animation preset, including its current position, playback rate, play state, and loop mode, used to sample a Character's Posture.
-_Avoid_: playback timer
-
 **Animation clock**:
-The position, playback rate, play state, and loop mode shared by all Characters of a Scene. Each Character samples its own Animation preset at the clock position plus its own phase offset.
-_Avoid_: scene timeline, global timer
+The position, playback rate, and play state shared by all Characters of a Scene. Its position only counts and never wraps. Each Character plays its own Animation preset from its own start on this clock, and either repeats it or holds its last pose.
+_Avoid_: animation timeline, playback timer, global timer
+
+**Common cycle**:
+The shortest time after which every repeating Character of a Scene is back at its starting pose: the least common multiple of their Animation presets' cycles.
+_Avoid_: scene duration, loop length
 
 **Representative frame**:
 The moment of an Animation preset that stands for its action in a still image: the widest swing of Walk and Run, and the start of the others.

@@ -58,7 +58,7 @@ Key points:
 - Cloning a `Character`, `Body`, or `BackEquipmentAtlas` shares immutable GPU resources. Resources can only be rendered by the `Renderer` that loaded them; load them again for another Renderer.
 - `Camera::new()` defaults: yaw 180° (front view), pitch 90° (level), scale 1.0, target `[0.0, 1.0, 0.0]`.
 - `StaticFormat` supports `Png` and `WebP`. `OutputIntent` makes the requested format explicit; the output module normalizes the filename extension and returns the final path.
-- `AnimationFormat` supports `Gif`, animated `WebP`, `Apng`, and `Avif`. `OutputIntent::Animation` accepts a cycle duration (such as `AnimationPreset::cycle_duration()` or `SceneAnimation::clock().duration()`), FPS, speed multiplier, loop count, and frame producer, then returns the final path.
+- `AnimationFormat` supports `Gif`, animated `WebP`, `Apng`, and `Avif`. `OutputIntent::Animation` accepts a cycle duration (such as `AnimationPreset::cycle_duration()` or `SceneAnimation::cycle_duration()`), FPS, speed multiplier, loop count, and frame producer, then returns the final path.
 
 ## Body Visibility
 
@@ -261,9 +261,9 @@ Presets are available via `DefaultPostures`:
 
 ## Procedural Animation
 
-`AnimationPreset` remains the stateless sampling primitive: callers provide a time and receive a
-complete `Posture`. `AnimationTimeline` adds portable playback state, while `AnimationSchedule`
-provides deterministic sample times for offline output.
+`AnimationPreset` is the stateless sampling primitive: callers provide a time and receive a complete
+`Posture`. `SceneAnimation` adds portable playback state, while `AnimationSchedule` provides
+deterministic sample times for offline output.
 
 ```rust
 use eidolon::animation::AnimationPreset;
@@ -280,15 +280,12 @@ assert_eq!(
 ```
 
 Available presets are `Idle` (4s), `Walk` (1s), `Run` (0.6s), `Wave` (1.2s), and `Fly` (1.5s).
-Timeline callers provide frame deltas, so native `Instant` and browser animation timestamps remain
-in their adapters. The timeline owns speed, play/pause, seeking, loop/end behavior, and ignores
-frame gaps over 250ms. Update `Character::posture` from `timeline.sample()` before rendering.
 
-To animate several characters together, use `SceneAnimation`. Its `AnimationClock` offers the same
-playback controls as a timeline and is shared by all characters, each of which has its own preset:
+`SceneAnimation` plays one preset per character, for one character or many, on a shared
+`AnimationClock`:
 
 ```rust
-use eidolon::animation::{AnimationPreset, SceneAnimation};
+use eidolon::animation::{AnimationPreset, LoopMode, SceneAnimation};
 use std::time::Duration;
 
 // One preset per character of `scene`, in the same order.
@@ -301,13 +298,21 @@ for (character, posture) in scene.characters.iter_mut().zip(animation.postures()
     character.posture = posture;
 }
 
-// Switch the second character to Fly from the start of its cycle.
+// Switch the second character to Fly from the start of its cycle, and play it only once.
 animation.switch(1, AnimationPreset::Fly, Duration::ZERO);
+animation.set_loop_mode(1, LoopMode::Once);
 ```
 
+Callers provide frame deltas, so native `Instant` and browser animation timestamps remain in their
+adapters. The clock owns speed, play/pause, and seeking, and ignores frame gaps over 250ms. Its
+position never wraps: each character repeats its own cycle, or with `LoopMode::Once` plays it once
+and holds the last pose until the clock is moved back. Switching a character affects neither the
+clock nor the other characters.
+
 `new` and `push` start a character at `AnimationPreset::representative_time()`, the frame used for
-still images. The clock's `duration()` is the time after which all characters are back at their
-starting pose. `switch` returns the clock to zero, and the other characters keep their pose.
+still images. `cycle_duration()` is the time after which every looping character is back at its
+starting pose. `is_finished()` is true once every character has finished; the clock keeps running
+until you pause it.
 
 Set `Character::highlighted` to tint a character gold, for example to mark a selection.
 

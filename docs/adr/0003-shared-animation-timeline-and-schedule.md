@@ -1,6 +1,6 @@
 # Shared animation timeline and schedule
 
-Status: accepted
+Status: accepted. `AnimationTimeline` is superseded by the scene-wide clock of [ADR 0005](0005-shared-animation-clock-for-scenes.md); the schedule still applies.
 
 Eidolon will keep `AnimationPreset` as the stateless Posture-sampling primitive and add two public animation abstractions. `AnimationTimeline` owns mutable playback position, speed, play/pause, seeking, loop/end behavior, and long-frame-gap policy while accepting platform-provided `Duration` deltas. `AnimationSchedule` is an immutable sequence of sample times for one offline preset cycle at a selected FPS and speed. Native preview, the wasm adapter, and rendered output will use these shared semantics instead of maintaining separate timing state machines.
 
