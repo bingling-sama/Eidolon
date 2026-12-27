@@ -113,7 +113,7 @@ function blankSkin() {
  */
 function dressCharacter(skin, accessory) {
   if (!skin && !accessory) {
-    if (characterId !== null) renderer.remove_character(characterId);
+    renderer.clear_characters();
     characterId = null;
   } else {
     const body = skin ?? blankSkin();
@@ -134,9 +134,11 @@ function dressCharacter(skin, accessory) {
     }
     characterId = id;
     if (isNew) {
-      renderer.set_character_animation(id, animationSelect.value);
-      renderer.seek_animation(playback.time);
-      syncPlayback();
+      framedScale = renderer.camera_scale();
+      camera.scale = framedScale;
+      applyCameraView();
+      startAnimation(playback.time);
+      if (elytraOverridden) syncElytraAngles();
       syncNametag();
     }
   }
@@ -167,6 +169,8 @@ function updateModelActiveState() {
 
 // Camera state
 const camera = { yaw: 180, pitch: 90, scale: 1.0 };
+/** The zoom at which the renderer framed the character when it was added. */
+let framedScale = 1.0;
 let customOrbit = null;
 const bg = { r: 0, g: 0, b: 0, a: 0 };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -177,6 +181,8 @@ const playback = {
   duration: 4,
   loop: true,
   lastTimestamp: null,
+  /** The position of the renderer's clock, which never wraps, at which the animation started. */
+  start: 0,
 };
 
 // ---- Init ----
@@ -200,12 +206,10 @@ async function boot() {
     resizeCanvas();
     setActivePreset(bgPresets.querySelector(".bg-swatch.transparent"));
     syncBackground();
-    // The studio drives its own orbit camera, so characters must not reframe it.
-    renderer.set_camera(camera.yaw, camera.pitch, camera.scale);
     renderer.set_animation_speed(playback.speed);
-    renderer.set_animation_loop(playback.loop);
     renderer.set_animation_playing(playback.playing);
-    syncPlayback();
+    updatePlaybackControls();
+    updateElytraAngleOutputs();
     cameraViewSelect.disabled = false;
     resultDiv.dataset.rendererReady = "true";
     console.log("Renderer ready");
@@ -244,15 +248,13 @@ function frame(timestamp) {
         }
       }
       playback.lastTimestamp = timestamp;
-      playback.time = renderer.animation_time();
+      if (renderer.animation_finished()) renderer.set_animation_playing(false);
+      playback.time = animationTime();
       playback.playing = renderer.animation_playing();
       if (playback.playing !== wasPlaying) updatePlayButton();
-      if (!elytraOverridden) {
-        setElytraAngleControls(renderer.elytra_pitch(), renderer.elytra_spread());
-      }
+      showElytraAngles();
       updateTimeline();
 
-      renderer.set_camera(camera.yaw, camera.pitch, camera.scale);
       try {
         renderer.render_frame();
       } catch (e) {
@@ -271,19 +273,14 @@ document.addEventListener("visibilitychange", () => {
 
 // ---- Controls ----
 animationSelect.addEventListener("change", () => {
-  if (!renderer) return;
-  if (hasModel()) {
-    renderer.set_character_animation(characterId, animationSelect.value);
-  } else {
-    renderer.seek_animation(0);
-  }
+  playback.time = 0;
   playback.lastTimestamp = null;
-  syncPlayback();
+  if (hasModel()) startAnimation(0);
 });
 
 btnPlay.addEventListener("click", () => {
   if (!renderer) return;
-  if (renderer.animation_finished()) renderer.seek_animation(0);
+  if (renderer.animation_finished()) renderer.seek_animation(playback.start);
   renderer.set_animation_playing(!renderer.animation_playing());
   playback.playing = renderer.animation_playing();
   playback.lastTimestamp = null;
@@ -291,14 +288,12 @@ btnPlay.addEventListener("click", () => {
 });
 
 inputTimeline.addEventListener("input", () => {
-  const time = Number(inputTimeline.value);
+  playback.time = Number(inputTimeline.value);
   playback.lastTimestamp = null;
-  if (renderer) {
-    renderer.seek_animation(time);
-    playback.time = renderer.animation_time();
-    playback.playing = renderer.animation_playing();
+  if (hasModel()) {
+    renderer.seek_animation(playback.start + playback.time);
+    showElytraAngles();
   }
-  updatePlayButton();
   updateTimeline();
 });
 
@@ -310,15 +305,29 @@ selectSpeed.addEventListener("change", () => {
 
 inputLoop.addEventListener("change", () => {
   playback.loop = inputLoop.checked;
-  if (renderer) renderer.set_animation_loop(playback.loop);
+  if (!hasModel()) return;
+  // Changing this keeps the pose, or starts over if the animation had finished.
+  const time = renderer.animation_finished() ? 0 : animationTime();
+  renderer.set_character_animation_loop(characterId, playback.loop);
+  playback.start = renderer.animation_time() - time;
 });
 
-/** Show the renderer's playback state and elytra angles in the controls. */
-function syncPlayback() {
+/** Play the selected animation from `time` seconds into its cycle. */
+function startAnimation(time) {
+  renderer.set_character_animation(characterId, animationSelect.value);
+  renderer.set_character_animation_loop(characterId, playback.loop);
+  playback.start = renderer.animation_time();
   playback.duration = renderer.animation_duration();
-  playback.time = renderer.animation_time();
-  setElytraAngleControls(renderer.elytra_pitch(), renderer.elytra_spread());
+  renderer.seek_animation(playback.start + time);
+  playback.time = animationTime();
+  showElytraAngles();
   updatePlaybackControls();
+}
+
+/** The position within the animation's cycle, in seconds. */
+function animationTime() {
+  const elapsed = renderer.animation_time() - playback.start;
+  return playback.loop ? elapsed % playback.duration : Math.min(elapsed, playback.duration);
 }
 
 function updatePlaybackControls() {
@@ -340,9 +349,11 @@ function updateTimeline() {
   outputTimeline.value = `${playback.time.toFixed(2)} / ${playback.duration.toFixed(2)}`;
 }
 
-function setElytraAngleControls(pitch, spread) {
-  inputElytraPitch.value = pitch;
-  inputElytraSpread.value = spread;
+/** Let the elytra controls follow the animation unless they override it. */
+function showElytraAngles() {
+  if (elytraOverridden || !hasModel()) return;
+  inputElytraPitch.value = renderer.elytra_pitch(characterId);
+  inputElytraSpread.value = renderer.elytra_spread(characterId);
   updateElytraAngleOutputs();
 }
 
@@ -358,17 +369,17 @@ function syncElytraAngles() {
   updateElytraAngleOutputs();
   const pitch = Number(inputElytraPitch.value);
   const spread = Number(inputElytraSpread.value);
-  if (renderer) renderer.set_elytra_angles(pitch, spread);
+  if (hasModel()) renderer.set_character_elytra_angles(characterId, pitch, spread);
 }
 
 inputElytraPitch.addEventListener("input", syncElytraAngles);
 inputElytraSpread.addEventListener("input", syncElytraAngles);
 
 btnResetElytra.addEventListener("click", () => {
-  if (!renderer) return;
-  renderer.reset_elytra_angles();
   elytraOverridden = false;
-  setElytraAngleControls(renderer.elytra_pitch(), renderer.elytra_spread());
+  if (!hasModel()) return;
+  renderer.reset_character_elytra_angles(characterId);
+  showElytraAngles();
 });
 
 skinTypeSelect.addEventListener("change", () => {
@@ -668,12 +679,12 @@ fileInput.addEventListener("change", () => {
     }
 
     dressCharacter(bytes, accessoryBytes);
-    renderer.set_perspective_view();
     cameraViewSelect.value = "perspective";
     customOrbit = null;
     camera.yaw = 180;
     camera.pitch = 90;
-    camera.scale = 1.0;
+    camera.scale = framedScale;
+    applyCameraView();
     btnClearSkin?.classList.remove("hidden");
   };
   reader.onerror = () => {
@@ -761,19 +772,29 @@ function clearAccessory() {
 
 btnClearAccessory.addEventListener("click", clearAccessory);
 
-cameraViewSelect.addEventListener("change", () => {
-  if (!renderer) return;
+function syncCamera() {
+  renderer.set_camera(camera.yaw, camera.pitch, camera.scale);
+}
+
+/**
+ * Apply the selected view to the current orbit and zoom. Without a character this waits until one
+ * is added, because the renderer stops framing new characters once a camera has been chosen.
+ */
+function applyCameraView() {
+  if (!hasModel()) return;
   if (cameraViewSelect.value === "perspective") {
     renderer.set_perspective_view();
   } else if (cameraViewSelect.value === "custom") {
     if (customOrbit) [camera.yaw, camera.pitch] = customOrbit;
     renderer.set_orthographic_view();
-    renderer.set_camera(camera.yaw, camera.pitch, camera.scale);
   } else {
     renderer.set_view_preset(cameraViewSelect.value);
     [camera.yaw, camera.pitch] = renderer.camera_angles();
   }
-});
+  syncCamera();
+}
+
+cameraViewSelect.addEventListener("change", applyCameraView);
 
 // ---- Orbit interaction (drag to rotate, scroll to zoom) ----
 let dragging = false;
@@ -787,7 +808,7 @@ canvas.addEventListener("mousedown", (e) => {
 });
 
 window.addEventListener("mousemove", (e) => {
-  if (!dragging) return;
+  if (!dragging || !hasModel()) return;
   const dx = e.clientX - dragLast.x;
   const dy = e.clientY - dragLast.y;
   dragLast = { x: e.clientX, y: e.clientY };
@@ -798,6 +819,7 @@ window.addEventListener("mousemove", (e) => {
     customOrbit = [camera.yaw, camera.pitch];
     cameraViewSelect.value = "custom";
   }
+  syncCamera();
 });
 
 window.addEventListener("mouseup", () => {
@@ -809,6 +831,7 @@ canvas.addEventListener("wheel", (e) => {
   if (!hasModel()) return;
   e.preventDefault();
   camera.scale = Math.min(4.0, Math.max(0.25, camera.scale - e.deltaY * 0.005));
+  syncCamera();
 }, { passive: false });
 
 // ---- Copy to Clipboard ----

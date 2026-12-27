@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::time::Duration;
 
 use eidolon_core::animation::LoopMode;
 use eidolon_core::back_equipment::{BackEquipment, BackEquipmentKind};
@@ -213,10 +214,10 @@ impl CanvasRenderer {
 
     // ── Animation ──
 
-    /// Give a character the posture `"idle"`, `"walk"`, `"run"`, `"wave"` or `"fly"`: the frame
-    /// that represents this action in a still image. Playback continues from there.
+    /// Give a character the posture `"idle"`, `"walk"`, `"run"`, `"wave"` or `"fly"`: its
+    /// animation continues from the frame that represents this action in a still image.
     ///
-    /// This returns the shared clock to zero. The other characters keep their pose.
+    /// This does not pause playback. The shared clock and the other characters are unaffected.
     pub fn set_character_posture(&mut self, id: u32, posture: &str) -> Result<(), WasmError> {
         let preset = parse_preset(posture)?;
         Ok(self
@@ -227,18 +228,32 @@ impl CanvasRenderer {
     /// Give a character the animation `"idle"`, `"walk"`, `"run"`, `"wave"` or `"fly"` from the
     /// start of its cycle.
     ///
-    /// This returns the shared clock to zero. The other characters keep their pose.
+    /// The shared clock and the other characters are unaffected.
     pub fn set_character_animation(&mut self, id: u32, animation: &str) -> Result<(), WasmError> {
         let preset = parse_preset(animation)?;
-        Ok(self.scene.animate(id, preset, std::time::Duration::ZERO)?)
+        Ok(self.scene.animate(id, preset, Duration::ZERO)?)
+    }
+
+    /// Repeat a character's animation (`true`, the default), or play it once and hold its last
+    /// pose (`false`). A repeating animation then ends with its current repetition, and a
+    /// finished one that repeats again starts over.
+    pub fn set_character_animation_loop(
+        &mut self,
+        id: u32,
+        looping: bool,
+    ) -> Result<(), WasmError> {
+        let loop_mode = if looping {
+            LoopMode::Loop
+        } else {
+            LoopMode::Once
+        };
+        Ok(self.scene.set_loop_mode(id, loop_mode)?)
     }
 
     /// Advance the shared clock by a browser-provided frame delta in seconds.
     pub fn advance_animation(&mut self, delta_seconds: f64) -> Result<(), WasmError> {
         let delta = parse_seconds(delta_seconds)?;
-        self.scene.update_clock(|clock| {
-            clock.advance(delta);
-        });
+        self.scene.update_clock(|clock| clock.advance(delta));
         Ok(())
     }
 
@@ -265,26 +280,15 @@ impl CanvasRenderer {
         self.scene.update_clock(|clock| clock.set_speed(speed));
     }
 
-    /// Select looping (`true`) or one-shot (`false`) playback.
-    pub fn set_animation_loop(&mut self, looping: bool) {
-        self.scene.update_clock(|clock| {
-            clock.set_loop_mode(if looping {
-                LoopMode::Loop
-            } else {
-                LoopMode::Once
-            });
-        });
-    }
-
-    /// Current position of the shared clock in seconds.
+    /// Current position of the shared clock in seconds. It grows without wrapping.
     pub fn animation_time(&self) -> f64 {
         self.scene.clock().position().as_secs_f64()
     }
 
-    /// Seconds after which every character is back at its starting pose. With one character, this
-    /// is the length of its animation.
+    /// Seconds after which every looping character is back at its starting pose. With one
+    /// character, this is the length of its animation.
     pub fn animation_duration(&self) -> f64 {
-        self.scene.clock().duration().as_secs_f64()
+        self.scene.cycle_duration().as_secs_f64()
     }
 
     /// Whether the shared clock is running.
@@ -292,29 +296,35 @@ impl CanvasRenderer {
         self.scene.clock().is_playing()
     }
 
-    /// Whether one-shot playback has reached its final pose.
+    /// Whether every character has played its animation once and holds its last pose. Never true
+    /// while a character repeats its animation. The clock keeps running until it is paused.
     pub fn animation_finished(&self) -> bool {
-        self.scene.clock().is_finished()
+        self.scene.is_finished()
     }
 
-    /// Override every character's elytra pitch and opening angle in degrees.
-    pub fn set_elytra_angles(&mut self, pitch: f32, spread: f32) {
-        self.scene.set_elytra_override(Some((pitch, spread)));
+    /// Override a character's elytra pitch and opening angle in degrees.
+    pub fn set_character_elytra_angles(
+        &mut self,
+        id: u32,
+        pitch: f32,
+        spread: f32,
+    ) -> Result<(), WasmError> {
+        Ok(self.scene.set_elytra_override(id, Some((pitch, spread)))?)
     }
 
-    /// Remove the manual elytra override and return control to the animations.
-    pub fn reset_elytra_angles(&mut self) {
-        self.scene.set_elytra_override(None);
+    /// Remove a character's elytra override and return control to its animation.
+    pub fn reset_character_elytra_angles(&mut self, id: u32) -> Result<(), WasmError> {
+        Ok(self.scene.set_elytra_override(id, None)?)
     }
 
-    /// Current elytra pitch of the first character in degrees.
-    pub fn elytra_pitch(&self) -> f32 {
-        self.scene.elytra_angles().0
+    /// Current elytra pitch of a character in degrees.
+    pub fn elytra_pitch(&self, id: u32) -> Result<f32, WasmError> {
+        Ok(self.scene.elytra_angles(id)?.0)
     }
 
-    /// Current elytra opening angle of the first character in degrees.
-    pub fn elytra_spread(&self) -> f32 {
-        self.scene.elytra_angles().1
+    /// Current elytra opening angle of a character in degrees.
+    pub fn elytra_spread(&self, id: u32) -> Result<f32, WasmError> {
+        Ok(self.scene.elytra_angles(id)?.1)
     }
 
     // ── Camera ──
@@ -342,6 +352,11 @@ impl CanvasRenderer {
     pub fn camera_angles(&self) -> Vec<f32> {
         let camera = self.scene.camera();
         vec![camera.yaw, camera.pitch]
+    }
+
+    /// Current camera zoom. After automatic framing, this is the zoom that fits all characters.
+    pub fn camera_scale(&self) -> f32 {
+        self.scene.camera().scale
     }
 
     /// Set camera orbit without changing its projection or target. `yaw`/`pitch` in degrees, `scale` > 0 (higher = closer).

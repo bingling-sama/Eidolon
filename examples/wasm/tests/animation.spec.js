@@ -64,6 +64,37 @@ test("desktop playback updates the canvas and elytra reset restores animation co
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("playback without looping stops at the end and play starts it over", async ({ page }) => {
+  await loadSkin(page);
+  await page.locator("#select-animation").selectOption("run");
+  await page.locator("#input-loop").uncheck();
+  const timeline = page.locator("#input-timeline");
+
+  await expect(page.locator("#btn-play")).toHaveAttribute("title", "Play Animation");
+  expect(Number(await timeline.inputValue())).toBeCloseTo(0.6, 2);
+
+  await page.locator("#btn-play").click();
+  await expect(page.locator("#btn-play")).toHaveAttribute("title", "Pause Animation");
+  await expect(page.locator("#btn-play")).toHaveAttribute("title", "Play Animation");
+  expect(Number(await timeline.inputValue())).toBeCloseTo(0.6, 2);
+});
+
+test("the studio frames the character until the view is changed", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await loadSkin(page);
+  const scale = () => page.evaluate(() => window.__eidolon_renderer.camera_scale());
+  const framed = await scale();
+  expect(framed).toBeGreaterThan(1);
+
+  await page.locator("#result canvas").hover();
+  await page.mouse.wheel(0, 100);
+  await expect.poll(scale).toBeLessThan(framed);
+
+  await page.locator("#file-input").setInputFiles([]);
+  await page.locator("#file-input").setInputFiles(skinPath);
+  await expect.poll(scale).toBeCloseTo(framed, 5);
+});
+
 test("reduced motion starts paused and leaves the canvas unchanged", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 900 });

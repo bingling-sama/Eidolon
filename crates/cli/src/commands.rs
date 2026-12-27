@@ -80,7 +80,7 @@ pub fn run_render(
     let output_intent = if animation.animate {
         OutputIntent::animation_from_path(
             &output_path,
-            loaded.animation.clock().duration(),
+            loaded.animation.cycle_duration(),
             animation.fps,
             animation.speed,
             animation.loop_count,

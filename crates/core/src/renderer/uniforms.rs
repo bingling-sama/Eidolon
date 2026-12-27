@@ -12,6 +12,7 @@ use cgmath::{Matrix4, Rad, Vector3};
 
 use crate::camera::Camera;
 use crate::character::Character;
+use crate::constants::HIGHLIGHT;
 use crate::model::{BodyPart, Model};
 pub use crate::visibility::BodyPartId;
 
@@ -35,9 +36,10 @@ pub(crate) struct Uniforms {
     pub view: [[f32; 4]; 4],
     pub model: [[f32; 4]; 4],
     pub offset: f32,
-    /// Share of the highlight color in the fragment color, from 0 to 1.
-    pub highlight: f32,
-    pub _padding: [f32; 2],
+    /// WGSL aligns the following `vec4` to 16 bytes.
+    pub _padding: [f32; 3],
+    /// Tint color in RGB, and its share of the fragment color in the last component.
+    pub highlight: [f32; 4],
 }
 
 /// Canonical body part order — defines pivot, layer offset, and which model
@@ -77,14 +79,11 @@ pub(crate) fn body_part_ref(i: usize, model: &Model) -> &BodyPart {
     }
 }
 
-/// How strongly a [highlighted](Character::highlighted) character is tinted.
-const HIGHLIGHT_STRENGTH: f32 = 0.35;
-
-fn highlight(character: &Character) -> f32 {
+fn highlight(character: &Character) -> [f32; 4] {
     if character.highlighted {
-        HIGHLIGHT_STRENGTH
+        HIGHLIGHT
     } else {
-        0.0
+        [0.0; 4]
     }
 }
 
@@ -119,8 +118,8 @@ pub(crate) fn compute_body_part_uniforms(
             view,
             model: model_matrix.into(),
             offset,
+            _padding: [0.0; 3],
             highlight: highlight(character),
-            _padding: [0.0; 2],
         }
     };
 
@@ -196,8 +195,8 @@ pub(crate) fn compute_cape_uniform(
         view: camera.get_view_matrix(),
         model: model.into(),
         offset: 0.0,
+        _padding: [0.0; 3],
         highlight: highlight(character),
-        _padding: [0.0; 2],
     }
 }
 
@@ -224,8 +223,8 @@ pub(crate) fn compute_elytra_uniforms(
             view,
             model: model.into(),
             offset: 0.0,
+            _padding: [0.0; 3],
             highlight: highlight(character),
-            _padding: [0.0; 2],
         }
     };
 

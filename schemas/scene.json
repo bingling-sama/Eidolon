@@ -53,6 +53,11 @@
             "enum": ["idle", "walk", "run", "wave", "fly"],
             "default": "idle"
           },
+          "loop": {
+            "description": "Whether the animation of the posture repeats, instead of holding its last pose.",
+            "type": "boolean",
+            "default": true
+          },
           "nametag": { "type": ["string", "null"] },
           "nametag_see_through": { "type": "boolean", "default": true },
           "cape": { "type": ["string", "null"] },

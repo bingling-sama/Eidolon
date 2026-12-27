@@ -29,7 +29,6 @@ test("a scene without characters reports an error but keeps its clock", async ({
   const result = await withRenderer(page, async () => {
     const { renderer } = window.__scene_test;
     renderer.set_animation_speed(2);
-    renderer.set_animation_loop(false);
     renderer.set_animation_playing(true);
     renderer.advance_animation(0.1);
     const errors = [];
@@ -64,6 +63,67 @@ test("a posture starts at its representative frame and an animation at phase zer
 
   expect(frames.start === frames.posture).toBe(false);
   expect(frames.quarter === frames.posture).toBe(true);
+});
+
+test("switching one character leaves the clock and the other character alone", async ({ page }) => {
+  const result = await withRenderer(page, async () => {
+    const { renderer, skin, capture } = window.__scene_test;
+    const first = renderer.add_character(skin, "classic");
+    const second = renderer.add_character(skin, "classic");
+    renderer.set_character_animation(second, "walk");
+    renderer.seek_animation(0.3);
+    renderer.set_character_all_parts_visible(first, false);
+    const before = await capture();
+    renderer.set_character_animation(first, "run");
+    const after = await capture();
+    return { before, after, time: renderer.animation_time() };
+  });
+
+  expect(result.time).toBeCloseTo(0.3, 5);
+  expect(result.after === result.before).toBe(true);
+});
+
+test("a character that does not loop holds its last pose until the clock moves back", async ({ page }) => {
+  const result = await withRenderer(page, async () => {
+    const { renderer, skin, capture } = window.__scene_test;
+    const id = renderer.add_character(skin, "classic");
+    renderer.set_character_animation(id, "walk");
+    renderer.set_character_animation_loop(id, false);
+    const at = async (time) => {
+      renderer.seek_animation(time);
+      return [renderer.animation_finished(), await capture()];
+    };
+    const [middle, end, later, back] = [await at(0.3), await at(1), await at(5.3), await at(0.3)];
+    const looping = renderer.add_character(skin, "classic");
+    renderer.seek_animation(5.3);
+    const withLooping = renderer.animation_finished();
+    renderer.remove_character(looping);
+    return { middle, end, later, back, withLooping, afterRemoval: renderer.animation_finished() };
+  });
+
+  expect([result.middle, result.end, result.later, result.back].map(([finished]) => finished))
+    .toEqual([false, true, true, false]);
+  expect(result.later[1] === result.end[1]).toBe(true);
+  expect(result.end[1] === result.middle[1]).toBe(false);
+  expect(result.back[1] === result.middle[1]).toBe(true);
+  expect(result.withLooping).toBe(false);
+  expect(result.afterRemoval).toBe(true);
+});
+
+test("elytra angles belong to one character", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    const [first, second] = ["classic", "slim"].map((type) => renderer.add_character(skin, type));
+    const angles = (id) => [renderer.elytra_pitch(id), renderer.elytra_spread(id)];
+    const animated = angles(second);
+    renderer.set_character_elytra_angles(first, 12, 34);
+    const overridden = [angles(first), angles(second)];
+    renderer.reset_character_elytra_angles(first);
+    return { animated, overridden, reset: angles(first) };
+  });
+
+  expect(result.overridden).toEqual([[12, 34], result.animated]);
+  expect(result.reset).toEqual(result.animated);
 });
 
 test("new characters are framed until a camera is chosen", async ({ page }) => {

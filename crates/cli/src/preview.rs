@@ -114,6 +114,9 @@ impl PreviewScene {
             let delta = now.saturating_duration_since(previous);
             self.loaded.animation.clock_mut().advance(delta);
         }
+        if self.loaded.animation.is_finished() {
+            self.loaded.animation.clock_mut().pause();
+        }
         self.last_tick = Some(now);
         self.loaded.pose();
     }
@@ -125,12 +128,17 @@ impl PreviewScene {
 
     fn toggle_playback(&mut self, now: Instant) {
         self.tick(now);
+        let finished = self.loaded.animation.is_finished();
         let clock = self.loaded.animation.clock_mut();
         if clock.is_playing() {
             clock.pause();
-        } else {
-            clock.play();
+            return;
         }
+        if finished {
+            // Nothing is left to play: start over.
+            clock.seek_to(Duration::ZERO);
+        }
+        clock.play();
     }
 
     fn animate_selected(&mut self, preset: AnimationPreset, now: Instant) {
@@ -149,7 +157,7 @@ impl PreviewScene {
         const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 30);
         match key.as_ref() {
             Key::Named(NamedKey::Space) => self.toggle_playback(now),
-            Key::Named(NamedKey::ArrowLeft) => self.loaded.animation.clock_mut().seek_back(FRAME),
+            Key::Named(NamedKey::ArrowLeft) => self.loaded.animation.seek_back(FRAME),
             Key::Named(NamedKey::ArrowRight) => self.loaded.animation.clock_mut().seek_by(FRAME),
             Key::Named(NamedKey::Tab) if modifiers.shift_key() => self.select_previous(),
             Key::Named(NamedKey::Tab) => self.select_next(),
@@ -594,8 +602,14 @@ mod tests {
 
     /// A preview of three characters that walk, wave, and fly.
     fn trio_preview() -> PreviewScene {
-        let characters = ["walk", "wave", "fly"]
-            .map(|posture| serde_json::json!({ "skin": skin_path(), "posture": posture }));
+        configured_preview(serde_json::json!([
+            { "skin": skin_path(), "posture": "walk" },
+            { "skin": skin_path(), "posture": "wave" },
+            { "skin": skin_path(), "posture": "fly" },
+        ]))
+    }
+
+    fn configured_preview(characters: serde_json::Value) -> PreviewScene {
         let config = serde_json::json!({ "characters": characters });
         let path = std::env::temp_dir().join(format!(
             "eidolon-preview-{}-{:?}.json",
@@ -698,6 +712,31 @@ mod tests {
             assert_eq!(postures(&scene), [still], "{name}");
             assert!(scene.loaded.animation.clock().is_playing());
         }
+    }
+
+    #[test]
+    fn preview_stops_when_every_character_has_finished_and_space_starts_over() {
+        let start = Instant::now();
+        let mut scene = configured_preview(serde_json::json!([
+            { "skin": skin_path(), "posture": "walk", "loop": false },
+            { "skin": skin_path(), "posture": "run", "loop": false },
+        ]));
+        let first = postures(&scene);
+        press(&mut scene, Key::Named(NamedKey::Space), start);
+        for frame in 1..=11 {
+            scene.tick(start + Duration::from_millis(100) * frame);
+        }
+        assert!(!scene.loaded.animation.clock().is_playing());
+        assert_ne!(postures(&scene), first);
+
+        press(
+            &mut scene,
+            Key::Named(NamedKey::Space),
+            start + Duration::from_secs(3),
+        );
+        assert!(scene.loaded.animation.clock().is_playing());
+        scene.tick(start + Duration::from_secs(3));
+        assert_eq!(postures(&scene), first);
     }
 
     #[test]

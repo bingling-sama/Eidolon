@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use eidolon_core::{
-    animation::{AnimationPreset, SceneAnimation},
+    animation::{AnimationPreset, LoopMode, SceneAnimation},
     back_equipment::{BackEquipment, BackEquipmentKind},
     background::{Background, BackgroundFit},
     camera::{Camera, ViewPreset},
@@ -101,6 +101,9 @@ pub struct CharacterConfig {
     pub rotation: [f32; 3],
     #[serde(default = "default_posture")]
     pub posture: String,
+    /// Whether the animation of `posture` repeats, instead of holding its last pose.
+    #[serde(default = "default_true", rename = "loop")]
+    pub looping: bool,
     #[serde(default)]
     pub nametag: Option<String>,
     #[serde(default = "default_true")]
@@ -412,6 +415,9 @@ fn load_scene_from_config(
             char_cfg.rotation[2],
         );
         animation.push(char_cfg.parse_posture()?);
+        if !char_cfg.looping {
+            animation.set_loop_mode(scene.characters.len(), LoopMode::Once);
+        }
         character.nametag = char_cfg.nametag;
         character.nametag_see_through = char_cfg.nametag_see_through;
         character.body_visibility = (&char_cfg.body_visibility).into();
@@ -1282,6 +1288,42 @@ mod tests {
                 wave.sample(Duration::from_millis(300)),
             ]
         );
+        std::fs::remove_dir_all(&dir).expect("clean temp dir");
+    }
+
+    #[test]
+    fn configured_character_without_loop_holds_its_last_pose() {
+        let renderer = Renderer::new().expect("create headless renderer");
+        let dir = temp_dir("once-scene");
+        let skin = resource("bingling_sama.png");
+        let config = serde_json::json!({
+            "characters": [
+                { "skin": skin, "posture": "wave", "loop": false },
+                { "skin": skin, "posture": "walk" },
+            ],
+        });
+        let config_path = dir.join("scene.json");
+        std::fs::write(&config_path, config.to_string()).expect("write config");
+        let mut loaded = load_scene(
+            &renderer,
+            None,
+            Some(&config_path),
+            &default_scene(),
+            (300, 200),
+        )
+        .expect("load configured scene");
+
+        // An animated render still lasts for the common cycle.
+        assert_eq!(loaded.animation.cycle_duration(), Duration::from_secs(6));
+        let last = AnimationPreset::Wave.sample(Duration::from_millis(1_199));
+        for millis in [1_200, 1_700, 5_900] {
+            loaded.pose_at(Duration::from_millis(millis));
+            assert_eq!(loaded.scene.characters[0].posture, last);
+            assert_eq!(
+                loaded.scene.characters[1].posture,
+                AnimationPreset::Walk.sample(Duration::from_millis(250 + millis))
+            );
+        }
         std::fs::remove_dir_all(&dir).expect("clean temp dir");
     }
 
