@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "release": "bash scripts/release.sh",
+    "check:release-gate": "bash scripts/check-release-gate.sh",
     "format": "dprint fmt",
     "format:check": "dprint check",
     "build:wasm": "pnpm --filter @eidolonmc/wasm run build",
