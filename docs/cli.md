@@ -217,7 +217,7 @@ eidolon preview [OPTIONS] <SKIN>
 
 Accepts the same scene, camera, posture, and viewport options as `render`, plus all power-user overrides. No output path or format argument. The selected posture is shown at its representative frame with playback paused; `Space` starts the matching animation from that same frame. In a scene, every character plays the action configured as its `posture`.
 
-In the preview window, drag with the left mouse button to pan, drag with the right mouse button to rotate, and use the mouse wheel to zoom.
+In the preview window, drag with the left mouse button to rotate, drag with the right mouse button (or Shift + left drag) to pan, and use the mouse wheel to zoom.
 All characters share one clock: `Space` plays or pauses it, Left/Right seek by one nominal 30fps
 frame, and `-`/`+` adjust its speed. Playback stops when no character has anything left to play, and
 `Space` then starts it over. `1`–`5` switch the selected character to Idle/Walk/Run/Wave/Fly from

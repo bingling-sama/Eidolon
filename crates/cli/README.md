@@ -64,8 +64,8 @@ eidolon preview skin.png --slim --cape cape.png --nametag "Alex"
 
 **Controls in Preview Mode:**
 
-- **Right-click + Drag**: Orbit camera (yaw / pitch)
-- **Left-click + Drag**: Pan camera
+- **Left-click + Drag**: Orbit camera (yaw / pitch)
+- **Right-click + Drag** or **Shift + Left-click + Drag**: Pan camera
 - **Scroll Wheel**: Zoom in / out
 - **Space**: Pause / Resume animation playback
 - **Left / Right**: Step the animation by one frame
