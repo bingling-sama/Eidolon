@@ -21,6 +21,7 @@ A scene has one `AnimationClock` for play, pause, seeking, and speed. The clock 
 ## Consequences
 
 - Characters start at the representative frame of their preset, so the first animated frame equals the still image.
+- A character that switches its action starts it at a phase that the caller chooses. The number keys of native preview and `set_character_animation` choose zero, the beginning of the action; `set_character_posture` chooses the representative frame.
 - Switching a character's action, or changing its loop mode, affects neither the clock nor the other characters.
 - The common cycle is the least common multiple of the presets' cycles, at most 12 seconds for the built-in presets and 4 seconds, the cycle of Idle, without characters. Offline output lasts for one common cycle and is seamless when every character loops; a character that plays once stays in its last pose until the output ends.
 - A caller that shows the progress of one character has to remember the clock position at which it started.
