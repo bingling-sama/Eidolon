@@ -74,7 +74,8 @@ RGBA 像素。native 为 `Renderer::render` 同步等待 map，wasm 为 `Rendere
 
 `render` 与 `preview` 把 `<皮肤 PNG>` 和 `--scene-config` 都加载为同一个 `LoadedScene`：`Scene`、
 `SceneAnimation` 与关节覆盖。单个皮肤就是只含一个角色的场景。配置里没有 `camera` 块时先自动取景，
-再依次应用 `--view` 和显式的 `--cam-*`。平移只移动 `Camera::target`，不移动角色。
+再依次应用 `--view` 和显式的 `--cam-*`。预览中的平移只移动 `Camera::target`，不移动角色；
+WASM 的 `pan_character` 绑定则移动角色的世界坐标 `position`。
 
 `SceneAnimation` 持有一条 `AnimationClock`，并为每个角色保存 `AnimationPreset`、起始时的时钟位置和
 `LoopMode`。时钟只推进位置；每个角色自己决定循环还是停在最后的姿势，改变一个角色不影响时钟和其他角色。

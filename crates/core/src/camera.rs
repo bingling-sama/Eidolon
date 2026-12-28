@@ -534,7 +534,7 @@ mod tests {
         // Dragging right follows the screen-right axis…
         let offset = camera.pan_offset(20.0, 0.0, 600, point);
         assert!((offset - right * 20.0 * wupp).magnitude() < 1.0e-6);
-        // …and dragging down opposes the screen-up axis so the model follows the cursor.
+        // …and dragging down opposes the screen-up axis so the character follows the cursor.
         let offset = camera.pan_offset(0.0, 10.0, 600, point);
         assert!((offset + up * 10.0 * wupp).magnitude() < 1.0e-6);
 
