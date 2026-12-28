@@ -224,7 +224,12 @@ jobs:
       - name: Publish to NPM
         id: publish
         run: |
-          pnpm --filter @eidolonmc/wasm publish --access public --no-git-checks --tag "${{ steps.derive-tag.outputs.tag }}"
+          pnpm --filter @eidolonmc/wasm publish --access public --no-git-checks --tag "${{ steps.derive-tag.outputs.tag }}" --report-summary
+          # pnpm skips a version that the registry already has and still succeeds
+          if ! jq -e 'any(.publishedPackages[]; .name == "@eidolonmc/wasm")' pnpm-publish-summary.json; then
+            echo "Error: nothing was uploaded: npm already has this version. To release the other packages, re-run with release_npm=false"
+            exit 1
+          fi
           echo "published=true" >> "$GITHUB_OUTPUT"
 
   publish-crates:
@@ -270,16 +275,20 @@ jobs:
   github-release:
     name: Tag & Create GitHub Release
     needs: [validate, build-cli, publish-npm, publish-crates]
-    # The tag is a product of a successful publish, not its trigger: only run
-    # when every enabled publish succeeded (or was disabled), and never in dry-run.
-    # A job can succeed without publishing if a step was skipped, so each publish job
-    # also has to report published=true. `pnpm check:release-gate` guards this.
-    if: ${{ always() && needs.validate.result == 'success' && needs.build-cli.result == 'success' && (inputs.release_npm == false || (needs.publish-npm.result == 'success' && needs.publish-npm.outputs.published == 'true')) && (inputs.release_crates == false || (needs.publish-crates.result == 'success' && needs.publish-crates.outputs.published == 'true')) && !inputs.dry_run }}
+    # The tag is a product of a successful publish, not its trigger: the first step after the
+    # checkout fails unless every enabled publish is confirmed. Never run in dry-run.
+    if: ${{ always() && needs.validate.result == 'success' && needs.build-cli.result == 'success' && !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Require confirmed publishes
+        env:
+          INPUTS: ${{ toJSON(inputs) }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: bash scripts/require-published.sh
 
       - name: Download all built CLI artifacts
         uses: actions/download-artifact@v8
