@@ -10,6 +10,10 @@ use eidolon_core::error::EidolonError;
 use eidolon_core::scene::Scene;
 use eidolon_core::visibility::BodyPartId;
 
+/// Vertical offset from `Character::position` (the feet origin) to the middle of the
+/// rendered silhouette. Matches the 2.2-unit framing box in core's auto-frame.
+const CHARACTER_CENTER_Y: f32 = 1.1;
+
 /// Characters addressed by ID, with their shared animation clock, camera and background.
 pub struct CanvasScene {
     scene: Scene,
@@ -97,6 +101,84 @@ impl CanvasScene {
     pub fn character_mut(&mut self, id: u32) -> Result<&mut Character, EidolonError> {
         let index = self.index(id)?;
         Ok(&mut self.scene.characters[index])
+    }
+
+    /// Set a character's world position, rejecting non-finite coordinates.
+    pub fn set_character_position(
+        &mut self,
+        id: u32,
+        position: cgmath::Vector3<f32>,
+    ) -> Result<(), EidolonError> {
+        if !position.x.is_finite() || !position.y.is_finite() || !position.z.is_finite() {
+            return Err(EidolonError::invalid_value(
+                "character position must be finite",
+            ));
+        }
+        self.character_mut(id)?.position = position;
+        Ok(())
+    }
+
+    /// Set a character's world rotation in degrees, rejecting non-finite angles.
+    pub fn set_character_rotation(
+        &mut self,
+        id: u32,
+        rotation: cgmath::Vector3<f32>,
+    ) -> Result<(), EidolonError> {
+        if !rotation.x.is_finite() || !rotation.y.is_finite() || !rotation.z.is_finite() {
+            return Err(EidolonError::invalid_value(
+                "character rotation must be finite",
+            ));
+        }
+        self.character_mut(id)?.rotation = rotation;
+        Ok(())
+    }
+
+    /// A character's current world position.
+    pub fn character_position(&self, id: u32) -> Result<cgmath::Vector3<f32>, EidolonError> {
+        Ok(self.scene.characters[self.index(id)?].position)
+    }
+
+    /// A character's current world rotation in degrees.
+    pub fn character_rotation(&self, id: u32) -> Result<cgmath::Vector3<f32>, EidolonError> {
+        Ok(self.scene.characters[self.index(id)?].rotation)
+    }
+
+    /// Pan a character along the camera's view plane so it follows the cursor: `(dx, dy)` are
+    /// viewport pixels (right, down) and `viewport_height` matches the canvas the pointer moves
+    /// across.
+    pub fn pan_character(
+        &mut self,
+        id: u32,
+        dx: f32,
+        dy: f32,
+        viewport_height: u32,
+    ) -> Result<(), EidolonError> {
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(EidolonError::invalid_value("pan delta must be finite"));
+        }
+        if viewport_height == 0 {
+            return Err(EidolonError::invalid_value(
+                "viewport height must be positive",
+            ));
+        }
+        let index = self.index(id)?;
+        let position = self.scene.characters[index].position;
+        // Scale the pixel→world offset from the character's centre, not its feet origin:
+        // the silhouette centre (position.y + 1.1) is what the auto-framer centres on and
+        // what the cursor is perceived to grab.
+        let center = cgmath::Vector3::new(position.x, position.y + CHARACTER_CENTER_Y, position.z);
+        let offset = self
+            .scene
+            .camera
+            .pan_offset(dx, dy, viewport_height, center);
+        let moved = position + offset;
+        if !moved.x.is_finite() || !moved.y.is_finite() || !moved.z.is_finite() {
+            return Err(EidolonError::invalid_state(
+                "camera state is not finite; cannot pan the character",
+            ));
+        }
+        self.scene.characters[index].position = moved;
+        Ok(())
     }
 
     fn index(&self, id: u32) -> Result<usize, EidolonError> {
@@ -251,6 +333,7 @@ pub fn parse_seconds(seconds: f64) -> Result<Duration, EidolonError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cgmath::InnerSpace;
     use eidolon_core::camera::ViewPreset;
     use eidolon_core::character::Posture;
     use eidolon_core::renderer::Renderer;
@@ -491,6 +574,111 @@ mod tests {
         assert_eq!(fit(&scene), BackgroundFit::Contain);
         scene.set_background(None);
         assert!(scene.scene.background.is_none());
+    }
+
+    #[test]
+    fn character_position_and_rotation_roundtrip_and_reject_non_finite() {
+        let renderer = renderer();
+        let mut scene = CanvasScene::new(CANVAS);
+        let id = scene.add(character(&renderer));
+
+        scene
+            .set_character_position(id, cgmath::Vector3::new(1.0, 2.0, 3.0))
+            .unwrap();
+        assert_eq!(
+            scene.character_position(id).unwrap(),
+            cgmath::Vector3::new(1.0, 2.0, 3.0)
+        );
+
+        scene
+            .set_character_rotation(id, cgmath::Vector3::new(10.0, 20.0, 30.0))
+            .unwrap();
+        assert_eq!(
+            scene.character_rotation(id).unwrap(),
+            cgmath::Vector3::new(10.0, 20.0, 30.0)
+        );
+
+        for invalid in [
+            cgmath::Vector3::new(f32::NAN, 0.0, 0.0),
+            cgmath::Vector3::new(0.0, f32::INFINITY, 0.0),
+            cgmath::Vector3::new(0.0, 0.0, f32::NEG_INFINITY),
+        ] {
+            assert!(matches!(
+                scene.set_character_position(id, invalid),
+                Err(EidolonError::InvalidValue(_))
+            ));
+            assert!(matches!(
+                scene.set_character_rotation(id, invalid),
+                Err(EidolonError::InvalidValue(_))
+            ));
+        }
+        assert_eq!(
+            scene.character_position(id).unwrap(),
+            cgmath::Vector3::new(1.0, 2.0, 3.0)
+        );
+        assert_eq!(
+            scene.character_rotation(id).unwrap(),
+            cgmath::Vector3::new(10.0, 20.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn pan_character_follows_the_camera_view_plane() {
+        let renderer = renderer();
+        let mut scene = CanvasScene::new(CANVAS);
+        let id = scene.add(character(&renderer));
+        let camera = scene.choose_camera();
+        camera.yaw = 180.0;
+        camera.pitch = 90.0;
+        camera.scale = 1.0;
+
+        let before = scene.character_position(id).unwrap();
+        let center = cgmath::Vector3::new(before.x, before.y + CHARACTER_CENTER_Y, before.z);
+        let expected = scene.camera().pan_offset(20.0, 10.0, CANVAS.1, center);
+        scene.pan_character(id, 20.0, 10.0, CANVAS.1).unwrap();
+        let after = scene.character_position(id).unwrap();
+        assert!((after - before - expected).magnitude() < 1.0e-6);
+
+        // Depth is measured at the silhouette centre, so a pitched camera gives a
+        // different scale than the feet origin would.
+        let pitched = scene.choose_camera();
+        pitched.pitch = 45.0;
+        let center_after = cgmath::Vector3::new(after.x, after.y + CHARACTER_CENTER_Y, after.z);
+        let expected_pitched = scene.camera().pan_offset(20.0, 0.0, CANVAS.1, center_after);
+        let feet_expected = scene.camera().pan_offset(20.0, 0.0, CANVAS.1, after);
+        assert!((expected_pitched.x - feet_expected.x).abs() > 1.0e-4);
+        scene.pan_character(id, 20.0, 0.0, CANVAS.1).unwrap();
+        let after_pitched = scene.character_position(id).unwrap();
+        assert!((after_pitched - after - expected_pitched).magnitude() < 1.0e-6);
+
+        // Non-finite deltas and a zero viewport are rejected without moving the character.
+        for call in [
+            scene.pan_character(id, f32::NAN, 0.0, CANVAS.1),
+            scene.pan_character(id, 0.0, f32::INFINITY, CANVAS.1),
+            scene.pan_character(id, 1.0, 0.0, 0),
+        ] {
+            assert!(matches!(call, Err(EidolonError::InvalidValue(_))));
+        }
+        assert_eq!(scene.character_position(id).unwrap(), after_pitched);
+
+        // A non-finite camera cannot leak NaN into the character position.
+        scene.choose_camera().yaw = f32::NAN;
+        assert!(matches!(
+            scene.pan_character(id, 1.0, 0.0, CANVAS.1),
+            Err(EidolonError::InvalidState(_))
+        ));
+        assert_eq!(scene.character_position(id).unwrap(), after_pitched);
+        scene.choose_camera().yaw = 0.0;
+
+        // Unknown IDs report NotFound on every new entry point.
+        assert!(matches!(
+            scene.character_position(id + 1),
+            Err(EidolonError::NotFound(_))
+        ));
+        assert!(matches!(
+            scene.pan_character(id + 1, 1.0, 0.0, CANVAS.1),
+            Err(EidolonError::NotFound(_))
+        ));
     }
 
     #[test]
