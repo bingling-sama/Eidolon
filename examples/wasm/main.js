@@ -796,15 +796,32 @@ function applyCameraView() {
 
 cameraViewSelect.addEventListener("change", applyCameraView);
 
-// ---- Orbit interaction (drag to rotate, scroll to zoom) ----
+// ---- Interaction: left drag orbits, right drag or Shift+left drag pans, scroll zooms ----
 let dragging = false;
+let panning = false;
 let dragLast = { x: 0, y: 0 };
+/** Window-level context menu suppression, held a little after the drag for Windows. */
+let suppressMenuTimer = null;
+
+function suppressContextMenu(e) {
+  e.preventDefault();
+}
 
 canvas.addEventListener("mousedown", (e) => {
   if (!hasModel()) return;
   dragging = true;
+  // The gesture is decided on press: dragging mid-press with the other button or
+  // toggling Shift does not switch between orbit and pan.
+  panning = e.button === 2 || e.shiftKey;
   dragLast = { x: e.clientX, y: e.clientY };
-  canvas.style.cursor = "grabbing";
+  canvas.style.cursor = panning ? "move" : "grabbing";
+  if (panning) {
+    // Windows fires `contextmenu` on mouseup, possibly outside the canvas; keep the
+    // page menu suppressed until shortly after the drag ends.
+    clearTimeout(suppressMenuTimer);
+    suppressMenuTimer = null;
+    window.addEventListener("contextmenu", suppressContextMenu, { capture: true });
+  }
 });
 
 window.addEventListener("mousemove", (e) => {
@@ -812,6 +829,10 @@ window.addEventListener("mousemove", (e) => {
   const dx = e.clientX - dragLast.x;
   const dy = e.clientY - dragLast.y;
   dragLast = { x: e.clientX, y: e.clientY };
+  if (panning) {
+    renderer.pan_character(characterId, dx, dy, canvas.clientHeight);
+    return;
+  }
   camera.yaw = (camera.yaw - dx * 0.5) % 360;
   if (camera.yaw < 0) camera.yaw += 360;
   camera.pitch = Math.min(180, Math.max(0, camera.pitch + dy * 0.5));
@@ -824,7 +845,21 @@ window.addEventListener("mousemove", (e) => {
 
 window.addEventListener("mouseup", () => {
   dragging = false;
+  panning = false;
   if (hasModel()) canvas.style.cursor = "grab";
+  if (suppressMenuTimer == null) {
+    suppressMenuTimer = setTimeout(() => {
+      window.removeEventListener("contextmenu", suppressContextMenu, { capture: true });
+      suppressMenuTimer = null;
+    }, 250);
+  }
+});
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+canvas.addEventListener("dblclick", () => {
+  if (!renderer || !hasModel()) return;
+  renderer.reset_character_position(characterId);
 });
 
 canvas.addEventListener("wheel", (e) => {

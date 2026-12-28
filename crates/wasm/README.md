@@ -71,19 +71,22 @@ Log messages go to the browser console; the module sets this up when it loads.
 `add_character(skin, skin_type)` returns an ID that the other character methods take as their first
 argument. A scene needs at least one character: `render_frame` and `capture_frame` throw without any.
 
-| Method                                                                                               | Purpose                                                                 |
-| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `add_character(skin, skin_type)`                                                                     | Add a character from skin PNG bytes; `skin_type` is `classic` or `slim` |
-| `remove_character(id)`, `clear_characters()`                                                         | Remove one character or all of them; IDs start over after clearing      |
-| `get_character_count()`                                                                              | Number of characters                                                    |
-| `set_character_skin(id, skin, skin_type)`                                                            | Replace the skin and arm width                                          |
-| `set_character_cape(id, png)`, `set_character_elytra(id, png)`                                       | Put on a cape or elytra, replacing whichever is worn                    |
-| `clear_character_cape(id)`, `clear_character_elytra(id)`                                             | Take off the cape or elytra; both do the same                           |
-| `set_character_nametag(id, name, see_through)`                                                       | Set the nametag; `undefined` or a blank name removes it                 |
-| `set_character_position(id, x, y, z)`, `set_character_rotation(id, x, y, z)`                         | Place the character in the world; rotation is in degrees                |
-| `set_character_part_visibility(id, part, inner, outer)`                                              | Show or hide the two layers of one body part                            |
-| `set_character_inner_layers_visible(id, visible)`, `set_character_outer_layers_visible(id, visible)` | Show or hide one layer of every body part                               |
-| `set_character_all_parts_visible(id, visible)`                                                       | Show or hide every body mesh                                            |
+| Method                                                                                               | Purpose                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add_character(skin, skin_type)`                                                                     | Add a character from skin PNG bytes; `skin_type` is `classic` or `slim`                                                                                             |
+| `remove_character(id)`, `clear_characters()`                                                         | Remove one character or all of them; IDs start over after clearing                                                                                                  |
+| `get_character_count()`                                                                              | Number of characters                                                                                                                                                |
+| `set_character_skin(id, skin, skin_type)`                                                            | Replace the skin and arm width                                                                                                                                      |
+| `set_character_cape(id, png)`, `set_character_elytra(id, png)`                                       | Put on a cape or elytra, replacing whichever is worn                                                                                                                |
+| `clear_character_cape(id)`, `clear_character_elytra(id)`                                             | Take off the cape or elytra; both do the same                                                                                                                       |
+| `set_character_nametag(id, name, see_through)`                                                       | Set the nametag; `undefined` or a blank name removes it                                                                                                             |
+| `set_character_position(id, x, y, z)`, `set_character_rotation(id, x, y, z)`                         | Place the character in the world; rotation is in degrees. Non-finite values throw and change nothing                                                                |
+| `character_position(id)`, `character_rotation(id)`                                                   | Current position or rotation as a `Float32Array` `[x, y, z]`                                                                                                        |
+| `reset_character_position(id)`, `reset_character_rotation(id)`                                       | Move the character back to the origin / zero rotation                                                                                                               |
+| `pan_character(id, dx, dy, viewport_height)`                                                         | Move the character along the camera view plane so it follows the cursor; `dx`/`dy` in pixels, `viewport_height` the canvas height those pixels are measured against |
+| `set_character_part_visibility(id, part, inner, outer)`                                              | Show or hide the two layers of one body part                                                                                                                        |
+| `set_character_inner_layers_visible(id, visible)`, `set_character_outer_layers_visible(id, visible)` | Show or hide one layer of every body part                                                                                                                           |
+| `set_character_all_parts_visible(id, visible)`                                                       | Show or hide every body mesh                                                                                                                                        |
 
 The body parts are `head`, `body`, `rightArm`, `leftArm`, `rightLeg`, and `leftLeg`.
 
@@ -136,6 +139,11 @@ view angles and switches to an orthographic lens, preserving zoom and target. An
 throws without changing the camera. Use `camera_angles()` to seed an interactive orbit controller
 after choosing a preset. `set_perspective_view()` restores perspective without changing the framing
 controls, and `set_orthographic_view()` keeps the current orbit.
+
+`pan_character(id, dx, dy, viewport_height)` pans a character along the camera's view plane: it
+converts the pixel drag into world units from the camera's field of view and the character's depth,
+so the character stays glued to the cursor at any zoom. Pass CSS pixels with `canvas.clientHeight`,
+or physical pixels with `canvas.height`.
 
 ## Canvas, Background, and Export
 
