@@ -128,10 +128,10 @@ fn render_walk_cycle(
             fps: 30,
             speed: 1.0,
             loop_count: 0, // 0 = infinite loop
-            preset,
+            cycle: preset.cycle_duration(),
         },
         |time: Duration| {
-            character.apply_animation_schedule(preset, time);
+            character.posture = preset.sample(time);
             renderer.render(character, camera, 800, 600)
         },
     )?;

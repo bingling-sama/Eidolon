@@ -1,4 +1,8 @@
-//! Embedded WGSL for the Minecraft skin mesh.
+//! Embedded WGSL for the Minecraft skin mesh, and the constants that go with it.
+
+/// The tint of a [highlighted](crate::character::Character::highlighted) character: a gold color
+/// in RGB, and in the last component how much of it is mixed in, from 0 to 1.
+pub(crate) const HIGHLIGHT: [f32; 4] = [1.0, 0.8, 0.2, 0.35];
 
 /// Skin mesh shader (vertex + fragment).
 ///
@@ -6,11 +10,12 @@
 /// the normal by `uniforms.offset` (small positive values push the overlay layer outward).
 ///
 /// Fragment stage: nearest-neighbor sampling via `s_skin`, discards near-transparent texels,
-/// then pure ambient lighting (1.0).
+/// then pure ambient lighting (1.0), with `uniforms.highlight.rgb` mixed in by
+/// `uniforms.highlight.a`.
 ///
 /// # Bind groups
 ///
-/// - Group 0, binding 0: uniform buffer (`Uniforms`: projection, view, model, offset).
+/// - Group 0, binding 0: uniform buffer (`Uniforms`: projection, view, model, offset, highlight).
 /// - Group 1, binding 0: skin `texture_2d`.
 /// - Group 1, binding 1: sampler (configured as nearest in the render pipeline).
 pub const SHADER: &str = r#"
@@ -19,6 +24,7 @@ struct Uniforms {
     view: mat4x4<f32>,
     model: mat4x4<f32>,
     offset: f32,
+    highlight: vec4<f32>,
 }
 
 @group(0) @binding(0)
@@ -66,7 +72,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let ambient = 1.0;
-    return vec4<f32>(tex_color.rgb * ambient, tex_color.a);
+    let color = mix(tex_color.rgb * ambient, uniforms.highlight.rgb, uniforms.highlight.a);
+    return vec4<f32>(color, tex_color.a);
 }
 "#;
 

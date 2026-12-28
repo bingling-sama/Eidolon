@@ -1,5 +1,7 @@
 use wasm_bindgen::prelude::*;
 
+use crate::error::WasmError;
+
 /// JS-accessible representation of a texture inspection report.
 #[wasm_bindgen]
 pub struct JsTextureReport {
@@ -52,9 +54,8 @@ impl JsTextureReport {
 
 /// Inspect and classify a Minecraft texture from raw image bytes (e.g. PNG).
 #[wasm_bindgen]
-pub fn inspect_texture(bytes: &[u8]) -> Result<JsTextureReport, JsValue> {
-    let rep = eidolon_core::classifier::inspect_texture(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+pub fn inspect_texture(bytes: &[u8]) -> Result<JsTextureReport, WasmError> {
+    let rep = eidolon_core::classifier::inspect_texture(bytes)?;
     Ok(JsTextureReport {
         kind: rep.kind.as_str().to_string(),
         width: rep.width,

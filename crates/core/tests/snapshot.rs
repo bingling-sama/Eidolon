@@ -23,12 +23,14 @@ use eidolon_core::renderer::Renderer;
 /// - 0xed3ec08a32ce058d: Windows / Vulkan
 /// - 0x80fec08a32d1d01c: Linux / Mesa (WSL2)
 /// - 0x80fec08a371dd01c: GitHub Actions / Mesa (lavapipe)
+/// - 0x18ba308a32ee02fd: Ubuntu 24.04 / Mesa 25.2.8 (lavapipe)
 ///
 /// If a rendering environment changes again, run the test there and copy the hash it prints.
 const ACCEPTED_GOLDEN_HASHES: &[u64] = &[
     17095312935335363981, // 0xed3ec08a32ce058d
     9295078380729913372,  // 0x80fec08a32d1d01c
     9295078380802002972,  // 0x80fec08a371dd01c
+    1781789972696531709,  // 0x18ba308a32ee02fd
 ];
 
 fn hash_pixels(width: u32, height: u32, pixels: &[u8]) -> u64 {

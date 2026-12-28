@@ -74,7 +74,7 @@ crates/
 │   ├── benches/performance_benchmark.rs
 │   └── src/
 │       ├── lib.rs            # Public re-exports
-│       ├── animation.rs      # Preset sampling, playback timeline, and offline frame schedules
+│       ├── animation.rs      # Preset sampling, shared animation clock, and offline frame schedules
 │       ├── assets.rs         # Low-level asset loaders and single2double conversion
 │       ├── back_equipment.rs # Shared atlas + Cape/Elytra presentation selection
 │       ├── background.rs     # Scene Background: solid color, viewport-fit image, panorama
@@ -115,7 +115,9 @@ crates/
     └── src/
         ├── lib.rs            # WASM entry point, logger and panic hook
         ├── classifier.rs     # inspect_texture JS binding returning JsTextureReport
-        └── renderer.rs       # CanvasRenderer WebGPU presenter, multi-character scene entity APIs, offscreen capture
+        ├── error.rs          # WasmError: hands an EidolonError to JavaScript as its message
+        ├── renderer.rs       # CanvasRenderer WebGPU presenter, multi-character scene entity APIs, offscreen capture
+        └── scene.rs          # CanvasScene: character IDs, animation, elytra overrides and camera, without a browser
 ```
 
 ### Data flow
@@ -133,7 +135,7 @@ crates/
 - **Single→double layer conversion**: `converter::single2double()` mirrors right-side arm/leg regions horizontally to create left-side overlays in the bottom half of a square texture. Source regions defined as pixel rectangles for 64px reference, scaled by an HD ratio for larger skins.
 - **Output formats**: Static PNG/WebP and animated GIF/Animated WebP via `output::OutputIntent`. Explicit format is authoritative; filename extensions are normalized case-insensitively.
 - **Resource ownership**: Character owns Body and optional Back equipment. Clones share immutable GPU resources through `Arc`; a different Renderer must reload them.
-- **Error handling**: Public API returns `EidolonError` (typed enum: `Io`, `Gpu`, `Model`, `Texture`, `Conversion`, `InvalidPath`, `Output`, `Surface`).
+- **Error handling**: Public API returns `EidolonError` (typed enum: `Io`, `Image`, `Gpu`, `Model`, `Texture`, `Conversion`, `InvalidPath`, `Output`, `Surface`, `InvalidValue`, `NotFound`, `InvalidState`).
 - **Logging**: Uses `env_logger` (`RUST_LOG` env var controls level).
 
 ## Agent skills

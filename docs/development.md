@@ -39,7 +39,7 @@ pnpm --dir examples/wasm run test:e2e
 
 ## Testing Notes
 
-- **Core Engine Unit Tests** (`crates/core`): Tests cover projection matrices, view presets, skin conversion, texture inspection/classification, animation presets and timelines, nametag rasterization, model loading, and output encoding. Run with `cargo test -p eidolon-core --lib -- --test-threads=1`.
+- **Core Engine Unit Tests** (`crates/core`): Tests cover projection matrices, view presets, skin conversion, texture inspection/classification, animation presets and the shared animation clock, nametag rasterization, model loading, and output encoding. Run with `cargo test -p eidolon-core --lib -- --test-threads=1`.
 - **CLI Tests** (`crates/cli`): Tests cover scene camera overrides, argument parsing, default options, and subcommand flags. Run with `cargo test -p eidolon-cli`.
 - **Server Microservice Tests** (`examples/server`): Unit and HTTP integration tests cover query deserialization, resolution scaling, parameter merging, URL percent-encoding, date formatting, opaque background blending, default skin fallbacks, dual-view stitching, multi-character scene rendering, and HTTP endpoint routing. Run with `cargo test -p eidolon-server`.
 - **WASM Browser E2E Tests** (`examples/wasm`): Playwright tests cover camera presets, custom orbits, WebGPU canvas rendering, playback, responsive controls, and format export in a browser environment. Run with `pnpm --dir examples/wasm run test:e2e`.

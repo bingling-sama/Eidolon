@@ -54,8 +54,8 @@ test("desktop playback updates the canvas and elytra reset restores animation co
   await page.locator("#select-animation").selectOption("fly");
   await page.locator("#input-elytra-pitch").fill("42");
   await page.locator("#btn-reset-elytra").click();
-  await page.locator("#input-timeline").fill("0.375");
-  await page.locator("#input-timeline").dispatchEvent("input");
+  await page.locator("#input-playback-position").fill("0.375");
+  await page.locator("#input-playback-position").dispatchEvent("input");
 
   await expect.poll(async () => Number(await page.locator("#input-elytra-pitch").inputValue()))
     .toBeCloseTo(23, 2);
@@ -64,19 +64,50 @@ test("desktop playback updates the canvas and elytra reset restores animation co
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("playback without looping stops at the end and play starts it over", async ({ page }) => {
+  await loadSkin(page);
+  await page.locator("#select-animation").selectOption("run");
+  await page.locator("#input-loop").uncheck();
+  const position = page.locator("#input-playback-position");
+
+  await expect(page.locator("#btn-play")).toHaveAttribute("title", "Play Animation");
+  expect(Number(await position.inputValue())).toBeCloseTo(0.6, 2);
+
+  await page.locator("#btn-play").click();
+  await expect(page.locator("#btn-play")).toHaveAttribute("title", "Pause Animation");
+  await expect(page.locator("#btn-play")).toHaveAttribute("title", "Play Animation");
+  expect(Number(await position.inputValue())).toBeCloseTo(0.6, 2);
+});
+
+test("the studio frames the character until the view is changed", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await loadSkin(page);
+  const scale = () => page.evaluate(() => window.__eidolon_renderer.camera_scale());
+  const framed = await scale();
+  expect(framed).toBeGreaterThan(1);
+
+  await page.locator("#result canvas").hover();
+  await page.mouse.wheel(0, 100);
+  await expect.poll(scale).toBeLessThan(framed);
+
+  await page.locator("#file-input").setInputFiles([]);
+  await page.locator("#file-input").setInputFiles(skinPath);
+  await expect.poll(scale).toBeCloseTo(framed, 5);
+});
+
 test("reduced motion starts paused and leaves the canvas unchanged", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 900 });
   await loadSkin(page);
 
   await expect(page.locator("#btn-play")).toHaveAttribute("title", "Play Animation");
-  const timeline = await page.locator("#input-timeline").inputValue();
+  const position = await page.locator("#input-playback-position").inputValue();
   const firstFrame = await canvasShot(page);
   await page.waitForTimeout(350);
   const laterFrame = await canvasShot(page);
 
   expect(laterFrame.equals(firstFrame)).toBe(true);
-  await expect(page.locator("#input-timeline")).toHaveValue(timeline);
+  await expect(page.locator("#input-playback-position")).toHaveValue(position);
 });
 
 test("mobile controls stay within the viewport", async ({ page }) => {
@@ -87,7 +118,7 @@ test("mobile controls stay within the viewport", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   for (const selector of [
     "#btn-play",
-    "#input-timeline",
+    "#input-playback-position",
     "#select-speed",
     "#input-loop",
     "#input-nametag",

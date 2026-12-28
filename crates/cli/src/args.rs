@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use eidolon_core::animation::AnimationPreset;
 use eidolon_core::background::BackgroundFit;
 use eidolon_core::camera::ViewPreset;
 use eidolon_core::check::{CheckKind, Severity};
 use eidolon_core::visibility::BodyPartId;
-use eidolon_core::{animation::AnimationPreset, character::Posture};
 
 /// Minecraft skin renderer and skin-atlas utilities.
 #[derive(Parser, Debug)]
@@ -147,25 +147,11 @@ impl PostureCli {
             PostureCli::Fly => AnimationPreset::Fly,
         }
     }
-
-    /// Phase used for static rendering and the initial paused preview.
-    pub fn sample_time(self) -> std::time::Duration {
-        match self {
-            Self::Walk | Self::Run => self.animation_preset().cycle_duration() / 4,
-            Self::Idle | Self::Wave | Self::Fly => std::time::Duration::ZERO,
-        }
-    }
 }
 
 impl From<PostureCli> for AnimationPreset {
     fn from(value: PostureCli) -> Self {
         value.animation_preset()
-    }
-}
-
-impl From<PostureCli> for Posture {
-    fn from(value: PostureCli) -> Self {
-        value.animation_preset().sample(value.sample_time())
     }
 }
 
@@ -203,7 +189,8 @@ pub struct ViewportArgs {
 
 #[derive(Parser, Debug)]
 pub struct RenderAnimationArgs {
-    /// Render a complete animation cycle instead of a static frame.
+    /// Render a complete animation cycle instead of a static frame. With several characters, the
+    /// cycle lasts until all of them are back at their starting pose.
     #[arg(long)]
     pub animate: bool,
 
@@ -302,7 +289,7 @@ pub struct SceneArgs {
     #[arg(long)]
     pub cam_pitch: Option<f32>,
 
-    /// Override camera magnification; higher = larger (default camera: 1).
+    /// Override camera magnification; higher = larger (default: frame all characters).
     #[arg(long, value_parser = parse_positive_scale)]
     pub cam_zoom: Option<f32>,
 
@@ -507,54 +494,6 @@ mod tests {
     fn parse_scale_not_a_number_fails() {
         assert!(parse_positive_scale("abc").is_err());
         assert!(parse_positive_scale("").is_err());
-    }
-
-    // ── PostureCli → Posture ──
-
-    #[test]
-    fn posture_cli_samples_a_representative_animation_frame() {
-        for posture in PostureCli::ALL {
-            let sampled: Posture = posture.into();
-            assert_eq!(
-                sampled,
-                posture.animation_preset().sample(posture.sample_time())
-            );
-        }
-    }
-
-    #[test]
-    fn posture_cli_wave_arms_raised() {
-        let p: Posture = PostureCli::Wave.into();
-        assert!(p.left_arm_pitch > 0.0);
-    }
-
-    #[test]
-    fn posture_cli_walk_alternates_limbs() {
-        let p: Posture = PostureCli::Walk.into();
-        assert!(p.left_arm_pitch < 0.0);
-        assert!(p.right_arm_pitch > 0.0);
-        assert!(p.left_leg_pitch > 0.0);
-        assert!(p.right_leg_pitch < 0.0);
-    }
-
-    #[test]
-    fn posture_cli_run_is_larger_than_walk() {
-        let w: Posture = PostureCli::Walk.into();
-        let r: Posture = PostureCli::Run.into();
-        assert!(r.left_arm_pitch.abs() > w.left_arm_pitch.abs());
-        assert!(r.left_leg_pitch.abs() > w.left_leg_pitch.abs());
-    }
-
-    #[test]
-    fn posture_cli_fly_spreads_elytra() {
-        let posture: Posture = PostureCli::Fly.into();
-
-        assert_eq!(
-            posture,
-            AnimationPreset::Fly.sample(std::time::Duration::ZERO)
-        );
-        assert_eq!(posture.body_pitch, -90.0);
-        assert!(posture.elytra_roll > 45.0);
     }
 
     // ── CLI arg parsing ──
@@ -762,7 +701,7 @@ mod tests {
         let output = resolve_render_output(output, &viewport, &animation).unwrap();
         assert!(OutputIntent::animation_from_path(
             std::path::Path::new(&output),
-            AnimationPreset::Walk,
+            AnimationPreset::Walk.cycle_duration(),
             animation.fps,
             animation.speed,
             animation.loop_count,
@@ -786,7 +725,7 @@ mod tests {
             let output = resolve_render_output(output, &viewport, &animation).unwrap();
             assert!(OutputIntent::animation_from_path(
                 std::path::Path::new(&output),
-                AnimationPreset::Walk,
+                AnimationPreset::Walk.cycle_duration(),
                 animation.fps,
                 animation.speed,
                 animation.loop_count,
@@ -1007,9 +946,10 @@ mod tests {
             assert_eq!(scene.elytra_pitch, Some(18.0));
             assert_eq!(scene.elytra_spread, Some(42.0));
 
-            let (state, _) = crate::scene::scene_state_and_camera_from_scene(&scene);
-            assert_eq!(state.posture.elytra_pitch, 18.0);
-            assert_eq!(state.posture.elytra_roll, 42.0);
+            let posture = crate::scene::PostureOverrides::from(&scene)
+                .apply(AnimationPreset::Fly.sample(std::time::Duration::ZERO));
+            assert_eq!(posture.elytra_pitch, 18.0);
+            assert_eq!(posture.elytra_roll, 42.0);
         }
     }
 

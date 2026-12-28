@@ -1,6 +1,6 @@
 use crate::back_equipment::BackEquipment;
 use crate::body::Body;
-pub use crate::body::SkinType;
+pub use crate::body::{InvalidSkinType, SkinType};
 use crate::visibility::BodyVisibility;
 use cgmath::Vector3;
 use std::fmt;
@@ -161,6 +161,8 @@ pub struct Character {
     pub rotation: Vector3<f32>,
     /// Visibility of each body part's inner and outer mesh.
     pub body_visibility: BodyVisibility,
+    /// Tint the body and back equipment, e.g. to mark the selected character of a scene.
+    pub highlighted: bool,
 }
 
 impl Character {
@@ -175,6 +177,7 @@ impl Character {
             position: Vector3::new(0.0, 0.0, 0.0),
             rotation: Vector3::new(0.0, 0.0, 0.0),
             body_visibility: BodyVisibility::default(),
+            highlighted: false,
         }
     }
 
@@ -241,6 +244,7 @@ impl Character {
             position: Vector3::new(0.0, 0.0, 0.0),
             rotation: Vector3::new(0.0, 0.0, 0.0),
             body_visibility: BodyVisibility::default(),
+            highlighted: false,
         }
     }
 }
@@ -256,6 +260,7 @@ impl fmt::Debug for Character {
             .field("position", &self.position)
             .field("rotation", &self.rotation)
             .field("body_visibility", &self.body_visibility)
+            .field("highlighted", &self.highlighted)
             .finish()
     }
 }
@@ -269,6 +274,18 @@ mod tests {
         assert_eq!(SkinType::Classic, SkinType::Classic);
         assert_eq!(SkinType::Slim, SkinType::Slim);
         assert_ne!(SkinType::Classic, SkinType::Slim);
+    }
+
+    #[test]
+    fn skin_type_is_parsed_from_its_name() {
+        assert_eq!("classic".parse(), Ok(SkinType::Classic));
+        assert_eq!("Slim".parse(), Ok(SkinType::Slim));
+        let error = "wide".parse::<SkinType>().unwrap_err();
+        assert_eq!(error, InvalidSkinType("wide".to_owned()));
+        assert_eq!(
+            error.to_string(),
+            "unknown skin type: 'wide' (expected classic or slim)"
+        );
     }
 
     #[test]
