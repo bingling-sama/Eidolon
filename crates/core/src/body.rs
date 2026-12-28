@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::texture::Texture;
@@ -11,6 +12,34 @@ pub enum SkinType {
     /// Alex-style slim arms (`slim.obj`).
     Slim,
 }
+
+impl FromStr for SkinType {
+    type Err = InvalidSkinType;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "classic" => Ok(Self::Classic),
+            "slim" => Ok(Self::Slim),
+            _ => Err(InvalidSkinType(value.to_owned())),
+        }
+    }
+}
+
+/// A string did not name a [`SkinType`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidSkinType(pub String);
+
+impl fmt::Display for InvalidSkinType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "unknown skin type: '{}' (expected classic or slim)",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for InvalidSkinType {}
 
 /// A visible player body: one skin atlas and its arm geometry selection.
 #[derive(Clone)]

@@ -245,11 +245,9 @@ impl From<EidolonError> for SceneConfigError {
 
 impl CharacterConfig {
     pub fn parse_skin_type(&self) -> Result<SkinType, SceneConfigError> {
-        match self.skin_type.to_lowercase().as_str() {
-            "classic" => Ok(SkinType::Classic),
-            "slim" => Ok(SkinType::Slim),
-            other => Err(SceneConfigError::InvalidSkinType(other.to_string())),
-        }
+        self.skin_type
+            .parse()
+            .map_err(|_| SceneConfigError::InvalidSkinType(self.skin_type.clone()))
     }
 
     pub fn parse_posture(&self) -> Result<AnimationPreset, SceneConfigError> {
@@ -414,10 +412,12 @@ fn load_scene_from_config(
             char_cfg.rotation[1],
             char_cfg.rotation[2],
         );
-        animation.push(char_cfg.parse_posture()?);
-        if !char_cfg.looping {
-            animation.set_loop_mode(scene.characters.len(), LoopMode::Once);
-        }
+        let loop_mode = if char_cfg.looping {
+            LoopMode::Loop
+        } else {
+            LoopMode::Once
+        };
+        animation.push(char_cfg.parse_posture()?, loop_mode);
         character.nametag = char_cfg.nametag;
         character.nametag_see_through = char_cfg.nametag_see_through;
         character.body_visibility = (&char_cfg.body_visibility).into();

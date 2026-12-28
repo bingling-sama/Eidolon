@@ -63,7 +63,7 @@ impl CanvasScene {
             elytra_override: None,
         });
         self.scene.add_character(character);
-        self.animation.push(AnimationPreset::Idle);
+        self.animation.push(AnimationPreset::Idle, LoopMode::Loop);
         self.pose();
         if !self.camera_chosen {
             let (width, height) = self.canvas_size;
@@ -216,14 +216,12 @@ pub fn parse_preset(name: &str) -> Result<AnimationPreset, EidolonError> {
         })
 }
 
+/// Parse a skin type: `classic` or `slim`.
 pub fn parse_skin_type(name: &str) -> Result<SkinType, EidolonError> {
-    match name.to_ascii_lowercase().as_str() {
-        "classic" => Ok(SkinType::Classic),
-        "slim" => Ok(SkinType::Slim),
-        _ => Err(EidolonError::invalid_value(format!(
-            "unknown skin type: '{name}' (expected classic or slim)"
-        ))),
-    }
+    name.parse()
+        .map_err(|error: eidolon_core::character::InvalidSkinType| {
+            EidolonError::invalid_value(error.to_string())
+        })
 }
 
 pub fn parse_body_part(name: &str) -> Result<BodyPartId, EidolonError> {

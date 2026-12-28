@@ -218,7 +218,7 @@ impl SceneAnimation {
             characters: Vec::new(),
         };
         for preset in presets {
-            animation.push(preset);
+            animation.push(preset, LoopMode::Loop);
         }
         animation
     }
@@ -278,13 +278,13 @@ impl SceneAnimation {
         self.characters.get(index).map(|character| character.preset)
     }
 
-    /// Add a looping character that currently shows the representative frame of `preset`.
-    pub fn push(&mut self, preset: AnimationPreset) {
+    /// Add a character that currently shows the representative frame of `preset`.
+    pub fn push(&mut self, preset: AnimationPreset, loop_mode: LoopMode) {
         self.characters.push(CharacterAnimation::starting_at(
             preset,
             preset.representative_time(),
             self.clock.position,
-            LoopMode::Loop,
+            loop_mode,
         ));
     }
 
@@ -810,7 +810,7 @@ mod tests {
         animation.clock_mut().seek_to(Duration::from_millis(3_700));
         let idle = postures(&animation)[0];
 
-        animation.push(AnimationPreset::Run);
+        animation.push(AnimationPreset::Run, LoopMode::Loop);
 
         let run = AnimationPreset::Run;
         assert_eq!(animation.preset(1), Some(run));
@@ -966,12 +966,30 @@ mod tests {
         assert_eq!(animation.cycle_duration(), Duration::from_secs(1));
         assert_eq!(postures(&animation), [walk]);
 
-        animation.push(AnimationPreset::Fly);
+        animation.push(AnimationPreset::Fly, LoopMode::Loop);
         animation.clear();
         assert_eq!(
             animation.cycle_duration(),
             AnimationPreset::Idle.cycle_duration()
         );
+    }
+
+    #[test]
+    fn added_character_can_play_once() {
+        let mut animation = SceneAnimation::new([AnimationPreset::Walk]);
+        animation.push(AnimationPreset::Walk, LoopMode::Once);
+        let start = postures(&animation);
+        assert_eq!(start[0], start[1]);
+
+        // Walk's cycle takes one second.
+        let at = |millis| -> Vec<Posture> {
+            animation
+                .postures_at(Duration::from_millis(millis))
+                .collect()
+        };
+        let (finished, later) = (at(1_000), at(1_250));
+        assert_ne!(finished[0], later[0]);
+        assert_eq!(finished[1], later[1]);
     }
 
     #[test]
@@ -985,7 +1003,7 @@ mod tests {
         assert_eq!(animation.postures().count(), 0);
         assert!(!animation.is_finished());
 
-        animation.push(AnimationPreset::Walk);
+        animation.push(AnimationPreset::Walk, LoopMode::Loop);
         assert_eq!(
             postures(&animation),
             [AnimationPreset::Walk.sample(AnimationPreset::Walk.representative_time())]

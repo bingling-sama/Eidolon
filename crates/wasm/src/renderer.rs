@@ -135,8 +135,8 @@ impl CanvasRenderer {
         inner: bool,
         outer: bool,
     ) -> Result<(), WasmError> {
-        let part = parse_body_part(part)?;
         let character = self.scene.character_mut(id)?;
+        let part = parse_body_part(part)?;
         character.body_visibility.set_part(part, inner, outer);
         Ok(())
     }

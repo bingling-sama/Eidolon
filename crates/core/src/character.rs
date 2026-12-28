@@ -1,6 +1,6 @@
 use crate::back_equipment::BackEquipment;
 use crate::body::Body;
-pub use crate::body::SkinType;
+pub use crate::body::{InvalidSkinType, SkinType};
 use crate::visibility::BodyVisibility;
 use cgmath::Vector3;
 use std::fmt;
@@ -274,6 +274,18 @@ mod tests {
         assert_eq!(SkinType::Classic, SkinType::Classic);
         assert_eq!(SkinType::Slim, SkinType::Slim);
         assert_ne!(SkinType::Classic, SkinType::Slim);
+    }
+
+    #[test]
+    fn skin_type_is_parsed_from_its_name() {
+        assert_eq!("classic".parse(), Ok(SkinType::Classic));
+        assert_eq!("Slim".parse(), Ok(SkinType::Slim));
+        let error = "wide".parse::<SkinType>().unwrap_err();
+        assert_eq!(error, InvalidSkinType("wide".to_owned()));
+        assert_eq!(
+            error.to_string(),
+            "unknown skin type: 'wide' (expected classic or slim)"
+        );
     }
 
     #[test]
