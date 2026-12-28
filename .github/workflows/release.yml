@@ -164,6 +164,8 @@ jobs:
     needs: [validate, validate-inputs]
     if: ${{ inputs.release_npm && !inputs.dry_run }}
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@v7
 
@@ -220,13 +222,23 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Publish to NPM
-        run: pnpm --filter @eidolonmc/wasm publish --access public --no-git-checks --tag "${{ steps.derive-tag.outputs.tag }}"
+        id: publish
+        run: |
+          pnpm --filter @eidolonmc/wasm publish --access public --no-git-checks --tag "${{ steps.derive-tag.outputs.tag }}" --report-summary
+          # pnpm skips a version that the registry already has and still succeeds
+          if ! jq -e 'any(.publishedPackages[]; .name == "@eidolonmc/wasm")' pnpm-publish-summary.json; then
+            echo "Error: nothing was uploaded: npm already has this version. To release the other packages, re-run with release_npm=false"
+            exit 1
+          fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
   publish-crates:
     name: Publish to Crates.io
     needs: validate
     if: ${{ inputs.release_crates && !inputs.dry_run }}
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@v7
 
@@ -239,32 +251,44 @@ jobs:
           shared-key: workspace-test
           save-if: false
 
+      # May fail: the publish step then falls back to the CARGO_REGISTRY_TOKEN secret
       - name: Authenticate with crates.io (OIDC Trusted Publishing)
         uses: rust-lang/crates-io-auth-action@v1
         id: auth
         continue-on-error: true
 
       - name: Publish eidolon-core and eidolon-cli
+        id: publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
-        if: env.CARGO_REGISTRY_TOKEN != ''
         run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "Error: no crates.io credentials: OIDC returned no token and the CARGO_REGISTRY_TOKEN secret is empty"
+            exit 1
+          fi
           cargo publish -p eidolon-core --token "$CARGO_REGISTRY_TOKEN"
           echo "Waiting 25 seconds for crates.io index propagation..."
           sleep 25
           cargo publish -p eidolon-cli --token "$CARGO_REGISTRY_TOKEN"
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
   github-release:
     name: Tag & Create GitHub Release
     needs: [validate, build-cli, publish-npm, publish-crates]
-    # The tag is a product of a successful publish, not its trigger: only run
-    # when every enabled publish succeeded (or was disabled), and never in dry-run.
-    if: ${{ always() && needs.validate.result == 'success' && needs.build-cli.result == 'success' && (inputs.release_npm == false || needs.publish-npm.result == 'success') && (inputs.release_crates == false || needs.publish-crates.result == 'success') && !inputs.dry_run }}
+    # The tag is a product of a successful publish, not its trigger: the first step after the
+    # checkout fails unless every enabled publish is confirmed. Never run in dry-run.
+    if: ${{ always() && needs.validate.result == 'success' && needs.build-cli.result == 'success' && !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Require confirmed publishes
+        env:
+          INPUTS: ${{ toJSON(inputs) }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: bash scripts/require-published.sh
 
       - name: Download all built CLI artifacts
         uses: actions/download-artifact@v8
