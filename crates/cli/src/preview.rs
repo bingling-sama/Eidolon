@@ -173,58 +173,68 @@ impl PreviewScene {
     }
 }
 
+/// What a held drag does. Decided when the button goes down, so changing
+/// modifiers mid-drag never switches between orbit and pan.
+#[derive(Clone, Copy, PartialEq)]
+enum DragGesture {
+    Orbit,
+    Pan,
+}
+
 #[derive(Default)]
 struct PreviewInteraction {
     left_pressed: bool,
     right_pressed: bool,
+    gesture: Option<DragGesture>,
     last_cursor: Option<(f64, f64)>,
-    pan_x: f32,
-    pan_y: f32,
-    /// The camera target before any panning.
-    base_target: Option<[f32; 3]>,
 }
 
 impl PreviewInteraction {
-    fn mouse_input(&mut self, button: MouseButton, pressed: bool) {
+    fn mouse_input(&mut self, button: MouseButton, pressed: bool, shift: bool) {
         if button == MouseButton::Left {
             self.left_pressed = pressed;
         } else if button == MouseButton::Right {
             self.right_pressed = pressed;
         }
+        if pressed {
+            // Left orbits, right or Shift+left pans. The choice sticks for the
+            // whole drag: mouse_input only runs on press/release, so later
+            // Shift changes cannot change the gesture.
+            self.gesture = Some(if button == MouseButton::Right || shift {
+                DragGesture::Pan
+            } else {
+                DragGesture::Orbit
+            });
+        } else if !self.left_pressed && !self.right_pressed {
+            self.gesture = None;
+        }
     }
 
-    fn cursor_moved_camera(&mut self, x: f64, y: f64, camera: &mut Camera) {
+    fn cursor_moved_camera(&mut self, x: f64, y: f64, viewport_height: u32, camera: &mut Camera) {
         if let Some((last_x, last_y)) = self.last_cursor {
             let dx = (x - last_x) as f32;
             let dy = (y - last_y) as f32;
-            if self.left_pressed {
-                self.pan_x += dx;
-                self.pan_y -= dy;
+            match self.gesture {
+                Some(DragGesture::Orbit) => {
+                    camera.yaw -= dx * 0.4;
+                    camera.pitch = (camera.pitch + dy * 0.4).clamp(1.0, 179.0);
+                }
+                Some(DragGesture::Pan) => {
+                    // pan_offset keeps the moved object glued to the cursor; the camera
+                    // orbits its target, so the scene follows the cursor when the target
+                    // moves by the negated offset.
+                    let point = cgmath::Vector3::from(camera.target);
+                    let moved = point - camera.pan_offset(dx, dy, viewport_height, point);
+                    camera.target = [moved.x, moved.y, moved.z];
+                }
+                None => {}
             }
-            if self.right_pressed {
-                camera.yaw -= dx * 0.4;
-                camera.pitch = (camera.pitch + dy * 0.4).clamp(1.0, 179.0);
-            }
-            self.update_camera_pan(camera);
         }
         self.last_cursor = Some((x, y));
     }
 
     fn scroll_camera(&mut self, delta: f32, camera: &mut Camera) {
         camera.scale = (camera.scale * 1.1_f32.powf(delta)).clamp(0.1, 10.0);
-        self.update_camera_pan(camera);
-    }
-
-    fn update_camera_pan(&mut self, camera: &mut Camera) {
-        let distance_per_pixel = 0.005 / camera.scale;
-        // Recompute from the drag's base position and apply the accumulated
-        // screen-axis offset once, so incremental cursor moves never compound
-        // on top of a previously panned target (one 20px drag == two 10px drags).
-        camera.target = *self.base_target.get_or_insert(camera.target);
-        camera.pan(
-            -self.pan_x * distance_per_pixel,
-            -self.pan_y * distance_per_pixel,
-        );
     }
 }
 
@@ -365,14 +375,23 @@ impl ApplicationHandler for PreviewApp {
                 self.request_redraw();
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                self.interaction
-                    .mouse_input(button, state == ElementState::Pressed);
+                self.interaction.mouse_input(
+                    button,
+                    state == ElementState::Pressed,
+                    self.modifiers.shift_key(),
+                );
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(scene) = &mut self.scene {
+                    let viewport_height = self
+                        .window
+                        .as_ref()
+                        .map(|window| window.inner_size().height)
+                        .unwrap_or(0);
                     self.interaction.cursor_moved_camera(
                         position.x,
                         position.y,
+                        viewport_height,
                         &mut scene.loaded.scene.camera,
                     );
                 }
@@ -451,31 +470,38 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn preview_left_drag_pans_without_rotating() {
+    fn preview_left_drag_orbits_in_pointer_direction_and_clamps_pitch() {
         let mut interaction = PreviewInteraction::default();
         let mut camera = Camera::default();
 
-        interaction.mouse_input(winit::event::MouseButton::Left, true);
-        interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
-        interaction.cursor_moved_camera(120.0, 110.0, &mut camera);
+        interaction.mouse_input(winit::event::MouseButton::Left, true, false);
+        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
+        interaction.cursor_moved_camera(120.0, -1000.0, 800, &mut camera);
 
-        assert_ne!(camera.target, Camera::default().target);
-        assert_eq!(camera.yaw, 180.0);
-        assert_eq!(camera.pitch, 90.0);
+        assert_eq!(camera.target, Camera::default().target);
+        assert_eq!(camera.yaw, 172.0);
+        assert_eq!(camera.pitch, 1.0);
+
+        interaction.cursor_moved_camera(120.0, 1000.0, 800, &mut camera);
+        assert_eq!(camera.pitch, 179.0);
     }
 
     #[test]
-    fn preview_right_drag_rotates_in_pointer_direction_and_clamps_pitch() {
+    fn preview_right_drag_pans_without_rotating() {
         let mut interaction = PreviewInteraction::default();
         let mut camera = Camera::default();
 
-        interaction.mouse_input(winit::event::MouseButton::Right, true);
-        interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
-        interaction.cursor_moved_camera(120.0, -1000.0, &mut camera);
+        interaction.mouse_input(winit::event::MouseButton::Right, true, false);
+        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
+        interaction.cursor_moved_camera(120.0, -1000.0, 800, &mut camera);
 
-        assert_eq!(camera.yaw, 172.0);
-        assert_eq!(camera.pitch, 1.0);
-        assert_eq!(camera.target, Camera::default().target);
+        assert_eq!(camera.yaw, 180.0);
+        assert_eq!(camera.pitch, 90.0);
+        assert_ne!(camera.target, Camera::default().target);
+        // The scene follows the cursor: dragging right and up moves the target
+        // along world +X (screen-left) and -Y (screen-down).
+        assert!(camera.target[0] > 0.0);
+        assert!(camera.target[1] < 0.0);
     }
 
     #[test]
@@ -498,67 +524,128 @@ mod tests {
         let mut interaction = PreviewInteraction::default();
         let mut camera = Camera::default();
 
-        interaction.mouse_input(MouseButton::Left, true);
-        interaction.cursor_moved_camera(0.0, 0.0, &mut camera);
-        interaction.cursor_moved_camera(20.0, 10.0, &mut camera);
-        interaction.mouse_input(MouseButton::Left, false);
+        interaction.mouse_input(MouseButton::Left, true, false);
+        interaction.cursor_moved_camera(0.0, 0.0, 800, &mut camera);
+        interaction.cursor_moved_camera(20.0, 10.0, 800, &mut camera);
+        interaction.mouse_input(MouseButton::Left, false, false);
         let before = camera.target;
 
-        interaction.mouse_input(MouseButton::Right, true);
-        interaction.cursor_moved_camera(220.0, -40.0, &mut camera);
+        interaction.mouse_input(MouseButton::Right, true, false);
+        interaction.cursor_moved_camera(220.0, -40.0, 800, &mut camera);
 
         assert_ne!(camera.target, before);
         assert_ne!(camera.target[2], 0.0);
     }
 
     #[test]
-    fn preview_pan_offset_scales_with_zoom() {
-        let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
+    fn preview_pan_scales_inversely_with_zoom_and_zoom_does_not_move_the_target() {
+        let mut wide = PreviewInteraction::default();
+        let mut wide_camera = Camera::default();
+        wide.mouse_input(MouseButton::Right, true, false);
+        wide.cursor_moved_camera(100.0, 100.0, 800, &mut wide_camera);
+        wide.cursor_moved_camera(120.0, 100.0, 800, &mut wide_camera);
+        let wide_offset = cgmath::Vector3::from(wide_camera.target)
+            - cgmath::Vector3::from(Camera::default().target);
 
-        interaction.mouse_input(MouseButton::Left, true);
-        interaction.cursor_moved_camera(0.0, 0.0, &mut camera);
-        interaction.cursor_moved_camera(20.0, 0.0, &mut camera);
-        let before = camera.target[0].abs();
+        let mut narrow = PreviewInteraction::default();
+        let mut narrow_camera = Camera {
+            scale: 2.0,
+            ..Camera::default()
+        };
+        narrow.mouse_input(MouseButton::Right, true, false);
+        narrow.cursor_moved_camera(100.0, 100.0, 800, &mut narrow_camera);
+        narrow.cursor_moved_camera(120.0, 100.0, 800, &mut narrow_camera);
+        let narrow_offset = cgmath::Vector3::from(narrow_camera.target)
+            - cgmath::Vector3::from(Camera::default().target);
 
-        interaction.scroll_camera(1.0, &mut camera);
+        // Doubling the zoom halves the world distance a viewport pixel covers.
+        assert!((narrow_offset.x - wide_offset.x / 2.0).abs() < 1.0e-6);
+        assert!(narrow_offset.y == 0.0);
+        assert!(narrow_offset.z.abs() < 1.0e-5);
 
-        assert!(camera.target[0].abs() < before);
+        // Zooming after a pan no longer recomputes the target.
+        let before = wide_camera.target;
+        wide.scroll_camera(1.0, &mut wide_camera);
+        assert_eq!(wide_camera.target, before);
     }
 
     #[test]
     fn preview_pan_matches_one_drag_of_twenty_pixels_and_two_drags_of_ten() {
         let mut single = PreviewInteraction::default();
         let mut single_camera = Camera::default();
-        single.mouse_input(MouseButton::Left, true);
-        single.cursor_moved_camera(100.0, 100.0, &mut single_camera);
-        single.cursor_moved_camera(120.0, 100.0, &mut single_camera);
+        single.mouse_input(MouseButton::Right, true, false);
+        single.cursor_moved_camera(100.0, 100.0, 800, &mut single_camera);
+        single.cursor_moved_camera(120.0, 100.0, 800, &mut single_camera);
 
         let mut split = PreviewInteraction::default();
         let mut split_camera = Camera::default();
-        split.mouse_input(MouseButton::Left, true);
-        split.cursor_moved_camera(100.0, 100.0, &mut split_camera);
-        split.cursor_moved_camera(110.0, 100.0, &mut split_camera);
-        split.mouse_input(MouseButton::Left, false);
-        split.mouse_input(MouseButton::Left, true);
-        split.cursor_moved_camera(120.0, 100.0, &mut split_camera);
+        split.mouse_input(MouseButton::Right, true, false);
+        split.cursor_moved_camera(100.0, 100.0, 800, &mut split_camera);
+        split.cursor_moved_camera(110.0, 100.0, 800, &mut split_camera);
+        split.mouse_input(MouseButton::Right, false, false);
+        split.mouse_input(MouseButton::Right, true, false);
+        split.cursor_moved_camera(120.0, 100.0, 800, &mut split_camera);
 
         assert_eq!(single_camera.target, split_camera.target);
+    }
+
+    #[test]
+    fn preview_shift_left_drag_pans_like_right_drag() {
+        let mut shifted = PreviewInteraction::default();
+        let mut shifted_camera = Camera::default();
+        shifted.mouse_input(MouseButton::Left, true, true);
+        shifted.cursor_moved_camera(100.0, 100.0, 800, &mut shifted_camera);
+        shifted.cursor_moved_camera(140.0, 130.0, 800, &mut shifted_camera);
+
+        let mut plain = PreviewInteraction::default();
+        let mut plain_camera = Camera::default();
+        plain.mouse_input(MouseButton::Right, true, false);
+        plain.cursor_moved_camera(100.0, 100.0, 800, &mut plain_camera);
+        plain.cursor_moved_camera(140.0, 130.0, 800, &mut plain_camera);
+
+        assert_eq!(shifted_camera.target, plain_camera.target);
+        assert_eq!(shifted_camera.yaw, 180.0);
+        assert_eq!(shifted_camera.pitch, 90.0);
+    }
+
+    #[test]
+    fn preview_gesture_stays_with_the_button_that_started_the_drag() {
+        // Shift+left press pans; releasing Shift mid-drag must not switch to orbit.
+        // The gesture is captured in mouse_input at press time, and cursor movement
+        // never sees the modifier state again.
+        let mut interaction = PreviewInteraction::default();
+        let mut camera = Camera::default();
+        interaction.mouse_input(MouseButton::Left, true, true);
+        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
+        interaction.cursor_moved_camera(140.0, 130.0, 800, &mut camera);
+        assert_ne!(camera.target, Camera::default().target);
+        assert_eq!(camera.yaw, 180.0);
+        assert_eq!(camera.pitch, 90.0);
+
+        // A plain left press orbits; no amount of later movement pans.
+        let mut interaction = PreviewInteraction::default();
+        let mut camera = Camera::default();
+        interaction.mouse_input(MouseButton::Left, true, false);
+        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
+        interaction.cursor_moved_camera(140.0, 130.0, 800, &mut camera);
+        assert_eq!(camera.target, Camera::default().target);
+        assert_ne!(camera.yaw, 180.0);
     }
 
     #[test]
     fn preview_camera_pan_follows_screen_axes_at_default_view() {
         let mut interaction = PreviewInteraction::default();
         let mut camera = Camera::default();
-        interaction.mouse_input(MouseButton::Left, true);
-        interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
+        interaction.mouse_input(MouseButton::Right, true, false);
+        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
         // Drag right 100px and up 50px. Default view (yaw 180°, pitch 90°):
-        // screen-right is world -X, screen-up is world +Y, so grabbing the
-        // scene moves the target along +X and -Y.
-        interaction.cursor_moved_camera(200.0, 50.0, &mut camera);
+        // screen-right is world -X, screen-up is world +Y, so the scene follows
+        // the cursor when the target moves along +X and -Y by the world distance
+        // one viewport pixel covers at the orbit radius (2·4·tan30°/800).
+        interaction.cursor_moved_camera(200.0, 50.0, 800, &mut camera);
 
-        assert!((camera.target[0] - 0.5).abs() < 1.0e-5);
-        assert!((camera.target[1] - 0.75).abs() < 1.0e-5);
+        assert!((camera.target[0] - 0.5773503).abs() < 1.0e-5);
+        assert!((camera.target[1] - 0.7113249).abs() < 1.0e-5);
         assert!(camera.target[2].abs() < 1.0e-5);
     }
 
@@ -570,15 +657,15 @@ mod tests {
             ..Camera::default()
         };
         camera.set_view_preset(ViewPreset::Top);
-        interaction.mouse_input(MouseButton::Left, true);
-        interaction.cursor_moved_camera(100.0, 100.0, &mut camera);
+        interaction.mouse_input(MouseButton::Right, true, false);
+        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
         // Drag straight up 50px. Top view: screen-up is world +Z, so only the
         // Z component of the target moves, along -Z.
-        interaction.cursor_moved_camera(100.0, 50.0, &mut camera);
+        interaction.cursor_moved_camera(100.0, 50.0, 800, &mut camera);
 
         assert!((camera.target[0] - 8.0).abs() < 1.0e-5);
         assert!((camera.target[1] - 1.0).abs() < 1.0e-5);
-        assert!((camera.target[2] - 7.75).abs() < 1.0e-5);
+        assert!((camera.target[2] - 7.7113249).abs() < 1.0e-5);
     }
 
     fn preview_args(flags: &[&str]) -> SceneArgs {

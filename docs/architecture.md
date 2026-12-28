@@ -82,7 +82,8 @@ window surface and `render_scene_frame` presents each frame to the swapchain.
 `render` and `preview` load both `<SKIN>` and `--scene-config` into one `LoadedScene`: a `Scene`, a
 `SceneAnimation`, and the joint overrides. A skin becomes a scene with one character. The camera is
 auto-framed unless the configuration has a `camera` block, then `--view` and the explicit `--cam-*`
-flags are applied. Panning moves `Camera::target`, never a character.
+flags are applied. Panning in the preview moves `Camera::target`, never a character; the
+WASM `pan_character` binding moves a character's world `position` instead.
 
 A `SceneAnimation` holds one `AnimationClock` and, per character, an `AnimationPreset`, the clock
 position at which it started, and a `LoopMode`. The clock only counts; each character repeats its

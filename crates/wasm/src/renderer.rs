@@ -174,7 +174,8 @@ impl CanvasRenderer {
         Ok(())
     }
 
-    /// Set a character's world position. The camera stays as it is.
+    /// Set a character's world position. The camera stays as it is. Non-finite coordinates
+    /// (`NaN`, `±Infinity`) are rejected with an error.
     pub fn set_character_position(
         &mut self,
         id: u32,
@@ -182,11 +183,12 @@ impl CanvasRenderer {
         y: f32,
         z: f32,
     ) -> Result<(), WasmError> {
-        self.scene.character_mut(id)?.position = cgmath::Vector3::new(x, y, z);
-        Ok(())
+        Ok(self
+            .scene
+            .set_character_position(id, cgmath::Vector3::new(x, y, z))?)
     }
 
-    /// Set a character's world rotation in degrees.
+    /// Set a character's world rotation in degrees. Non-finite angles are rejected with an error.
     pub fn set_character_rotation(
         &mut self,
         id: u32,
@@ -194,8 +196,48 @@ impl CanvasRenderer {
         ry: f32,
         rz: f32,
     ) -> Result<(), WasmError> {
-        self.scene.character_mut(id)?.rotation = cgmath::Vector3::new(rx, ry, rz);
-        Ok(())
+        Ok(self
+            .scene
+            .set_character_rotation(id, cgmath::Vector3::new(rx, ry, rz))?)
+    }
+
+    /// A character's current world position as a 3-element array `[x, y, z]`.
+    pub fn character_position(&self, id: u32) -> Result<Vec<f32>, WasmError> {
+        let position = self.scene.character_position(id)?;
+        Ok(vec![position.x, position.y, position.z])
+    }
+
+    /// A character's current world rotation in degrees as a 3-element array `[x, y, z]`.
+    pub fn character_rotation(&self, id: u32) -> Result<Vec<f32>, WasmError> {
+        let rotation = self.scene.character_rotation(id)?;
+        Ok(vec![rotation.x, rotation.y, rotation.z])
+    }
+
+    /// Move a character back to the world origin `(0, 0, 0)`.
+    pub fn reset_character_position(&mut self, id: u32) -> Result<(), WasmError> {
+        Ok(self
+            .scene
+            .set_character_position(id, cgmath::Vector3::new(0.0, 0.0, 0.0))?)
+    }
+
+    /// Return a character to zero world rotation `(0, 0, 0)`.
+    pub fn reset_character_rotation(&mut self, id: u32) -> Result<(), WasmError> {
+        Ok(self
+            .scene
+            .set_character_rotation(id, cgmath::Vector3::new(0.0, 0.0, 0.0))?)
+    }
+
+    /// Pan a character along the camera's view plane so it follows the cursor. `dx`/`dy` are
+    /// viewport pixels (right, down), and `viewport_height` is the canvas height those pixels
+    /// are measured against — CSS pixels in and CSS height out (or physical in both).
+    pub fn pan_character(
+        &mut self,
+        id: u32,
+        dx: f32,
+        dy: f32,
+        viewport_height: u32,
+    ) -> Result<(), WasmError> {
+        Ok(self.scene.pan_character(id, dx, dy, viewport_height)?)
     }
 
     /// Set a character's nametag. A missing or blank `name` removes it; `see_through` keeps its

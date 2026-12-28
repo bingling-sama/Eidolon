@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use cgmath::{ortho, perspective, Deg, Matrix4, Point3, Vector3};
+use cgmath::{ortho, perspective, Deg, InnerSpace, Matrix4, Point3, Vector3};
 
 /// Lens mode. Free-orbit cameras are perspective by default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -99,6 +99,9 @@ const DEFAULT_FOVY_DEG: f32 = 60.0;
 /// degenerate (or mirroring) projection.
 const MIN_FOVY_DEG: f32 = 1.0;
 const MAX_FOVY_DEG: f32 = 120.0;
+/// Near clip plane; also the minimum depth used for pixel→world conversions.
+const ZNEAR: f32 = 0.1;
+const ZFAR: f32 = 1024.0;
 
 impl Camera {
     pub fn new() -> Self {
@@ -120,6 +123,63 @@ impl Camera {
         let right = Vector3::new(cos_yaw, 0.0, -sin_yaw) * sign;
         let up = Vector3::new(-sin_yaw * sin_pitch, cos_pitch, -cos_yaw * sin_pitch) * sign;
         (right, up)
+    }
+
+    /// Half of the vertical field of view, in radians, after the lens zoom and the
+    /// [`MIN_FOVY_DEG`, `MAX_FOVY_DEG`] clamp. Shared by the projection and the pixel→world
+    /// conversion so both agree at every zoom level.
+    fn fov_half_angle(&self) -> f32 {
+        let half_angle = ((DEFAULT_FOVY_DEG * 0.5).to_radians().tan() / self.scale).atan();
+        half_angle.clamp(
+            (MIN_FOVY_DEG * 0.5).to_radians(),
+            (MAX_FOVY_DEG * 0.5).to_radians(),
+        )
+    }
+
+    /// Signed distance from the camera eye to `point`, measured along the sightline.
+    /// Clamped to [`ZNEAR`] so points at or behind the camera cannot produce a zero or
+    /// negative pixel size.
+    fn depth_of(&self, point: Vector3<f32>) -> f32 {
+        let yaw_rad = self.yaw.to_radians();
+        let pitch_rad = (self.pitch - 90.0).to_radians();
+        // Unit sightline from the eye to the target; valid at the poles too.
+        let forward = -Vector3::new(
+            yaw_rad.sin() * pitch_rad.cos(),
+            pitch_rad.sin(),
+            yaw_rad.cos() * pitch_rad.cos(),
+        );
+        let eye =
+            Point3::new(self.target[0], self.target[1], self.target[2]) - forward * ORBIT_RADIUS;
+        let eye_vec = Vector3::new(eye.x, eye.y, eye.z);
+        (point - eye_vec).dot(forward).max(ZNEAR)
+    }
+
+    /// World units covered by a single viewport pixel at `depth` along the sightline.
+    /// Under an orthographic lens the framing is fixed at the orbit radius, so `depth`
+    /// is ignored.
+    pub fn world_units_per_pixel(&self, viewport_height: u32, depth: f32) -> f32 {
+        let depth = match self.projection {
+            Projection::Perspective => depth,
+            Projection::Orthographic => ORBIT_RADIUS,
+        };
+        let visible_height = 2.0 * depth * self.fov_half_angle().tan();
+        visible_height / viewport_height.max(1) as f32
+    }
+
+    /// Convert a cursor drag `(dx right, dy down, in pixels)` into a world-space offset
+    /// that keeps the point at `point` glued to the cursor: the offset lies in the view
+    /// plane and scales with the point's depth (perspective) or the orbit radius
+    /// (orthographic).
+    pub fn pan_offset(
+        &self,
+        dx: f32,
+        dy: f32,
+        viewport_height: u32,
+        point: Vector3<f32>,
+    ) -> Vector3<f32> {
+        let distance = self.world_units_per_pixel(viewport_height, self.depth_of(point));
+        let (right, up) = self.screen_axes();
+        (right * dx - up * dy) * distance
     }
 
     /// Move the look-at target by a world-space offset expressed in the camera's
@@ -167,13 +227,9 @@ impl Camera {
     pub fn get_projection_matrix(&self, width: u32, height: u32) -> [[f32; 4]; 4] {
         let aspect_ratio = width as f32 / height as f32;
         // Lens zoom: keep the orbit radius and narrow the field of view instead.
-        let half_angle = ((DEFAULT_FOVY_DEG * 0.5).to_radians().tan() / self.scale).atan();
-        let half_angle = half_angle.clamp(
-            (MIN_FOVY_DEG * 0.5).to_radians(),
-            (MAX_FOVY_DEG * 0.5).to_radians(),
-        );
-        let znear = 0.1;
-        let zfar = 1024.0;
+        let half_angle = self.fov_half_angle();
+        let znear = ZNEAR;
+        let zfar = ZFAR;
         match self.projection {
             Projection::Perspective => {
                 let fovy = Deg(2.0 * half_angle.to_degrees());
@@ -204,6 +260,7 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cgmath::InnerSpace;
 
     #[test]
     fn presets_apply_expected_angles_without_moving_target_or_changing_zoom() {
@@ -421,6 +478,113 @@ mod tests {
             proj[3][2] < 0.0,
             "expected negative z-component in projection"
         );
+    }
+
+    #[test]
+    fn world_units_per_pixel_matches_projection_geometry_at_scale_one() {
+        let camera = Camera::default();
+        // Visible height at depth 4: 2·4·tan30° ≈ 4.618802 → /600 px.
+        let wupp = camera.world_units_per_pixel(600, 4.0);
+        assert!((wupp - 0.007698004).abs() < 1.0e-6);
+
+        // Linear in depth (perspective foreshortening).
+        assert!((camera.world_units_per_pixel(600, 3.0) - wupp * 3.0 / 4.0).abs() < 1.0e-6);
+
+        // Linear in viewport height: more pixels per unit → smaller units.
+        assert!((camera.world_units_per_pixel(300, 4.0) - wupp * 2.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn world_units_per_pixel_zooms_inversely_and_respects_fov_clamps() {
+        let mut camera = Camera::default();
+        let base = camera.world_units_per_pixel(600, 4.0);
+
+        camera.scale = 2.0;
+        assert!((camera.world_units_per_pixel(600, 4.0) - base / 2.0).abs() < 1.0e-6);
+
+        // tan30°/0.25 exceeds tan60°, so the lens clamps to a 60° half angle.
+        camera.scale = 0.25;
+        assert!((camera.world_units_per_pixel(600, 4.0) - 0.023094011).abs() < 1.0e-6);
+
+        // Extreme zoom clamps to the 0.5° half-angle floor instead of collapsing.
+        camera.scale = 10_000.0;
+        assert!((camera.world_units_per_pixel(600, 4.0) - 0.000116358).abs() < 1.0e-8);
+    }
+
+    #[test]
+    fn orthographic_world_units_per_pixel_ignore_depth() {
+        let mut camera = Camera::default();
+        camera.set_view_preset(ViewPreset::Front);
+        assert_eq!(camera.projection, Projection::Orthographic);
+        let near = camera.world_units_per_pixel(600, 0.5);
+        let far = camera.world_units_per_pixel(600, 100.0);
+        assert!((near - far).abs() < 1.0e-9);
+        // Orthographic framing equals the perspective lens at the orbit radius.
+        let perspective = Camera::default();
+        assert!((near - perspective.world_units_per_pixel(600, ORBIT_RADIUS)).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn pan_offset_glues_the_point_to_the_cursor() {
+        let camera = Camera::default();
+        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        let (right, up) = camera.screen_axes();
+        let wupp = camera.world_units_per_pixel(600, ORBIT_RADIUS);
+
+        // Dragging right follows the screen-right axis…
+        let offset = camera.pan_offset(20.0, 0.0, 600, point);
+        assert!((offset - right * 20.0 * wupp).magnitude() < 1.0e-6);
+        // …and dragging down opposes the screen-up axis so the character follows the cursor.
+        let offset = camera.pan_offset(0.0, 10.0, 600, point);
+        assert!((offset + up * 10.0 * wupp).magnitude() < 1.0e-6);
+
+        // A point twice as deep is foreshortened: the same pixel delta moves it twice as far.
+        let deep = cgmath::Vector3::new(0.0, 1.0, 4.0);
+        let offset = camera.pan_offset(20.0, 0.0, 600, deep);
+        assert!((offset - right * 20.0 * wupp * 2.0).magnitude() < 1.0e-6);
+    }
+
+    #[test]
+    fn pan_offset_moves_along_the_rotated_view_plane() {
+        let camera = Camera {
+            yaw: 135.0,
+            ..Camera::default()
+        };
+        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        let offset = camera.pan_offset(20.0, 0.0, 600, point);
+        assert!(offset.y.abs() < 1.0e-6, "horizontal pan stays level");
+        assert!(
+            (offset.x - offset.z).abs() < 1.0e-6,
+            "yaw 135° splits the offset equally between x and z"
+        );
+        assert!(offset.x < 0.0);
+    }
+
+    #[test]
+    fn pan_offset_includes_the_pole_orientation_flip() {
+        let at_pole = Camera {
+            pitch: 180.0,
+            ..Camera::default()
+        };
+        let past_pole = Camera {
+            pitch: 180.5,
+            ..Camera::default()
+        };
+        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        // Screen-right flips once the orbit continues past the pole…
+        assert!(at_pole.screen_axes().0.x < 0.0);
+        assert!(past_pole.screen_axes().0.x > 0.0);
+        // …and the pan offset follows, so the cursor direction stays continuous.
+        assert!(at_pole.pan_offset(10.0, 0.0, 600, point).x < 0.0);
+        assert!(past_pole.pan_offset(10.0, 0.0, 600, point).x > 0.0);
+    }
+
+    #[test]
+    fn pan_offset_stays_finite_behind_the_camera() {
+        let camera = Camera::default();
+        let eye = cgmath::Vector3::new(0.0, 1.0, -ORBIT_RADIUS);
+        let offset = camera.pan_offset(10.0, 10.0, 600, eye);
+        assert!(offset.x.is_finite() && offset.y.is_finite() && offset.z.is_finite());
     }
 
     #[test]
