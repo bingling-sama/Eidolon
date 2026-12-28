@@ -24,7 +24,7 @@ npm install
 npm run dev
 ```
 
-Open the URL printed by Vite (usually `http://localhost:5173`), pick a Minecraft skin PNG, and optionally pick a Back equipment atlas for Cape or Elytra presentation. Choose an animation, play or pause it, adjust its speed and timeline, and toggle looping. Configure a player nametag and occlusion see-through mode. Elytra pitch and spread become fixed overrides when adjusted; **Reset Elytra** returns them to animation control.
+Open the URL printed by Vite (usually `http://localhost:5173`), pick a Minecraft skin PNG, and optionally pick a Back equipment atlas for Cape or Elytra presentation. Choose an animation, play or pause it, adjust its speed and playback position, and toggle looping. Configure a player nametag and occlusion see-through mode. Elytra pitch and spread become fixed overrides when adjusted; **Reset Elytra** returns them to animation control.
 
 After building the WASM package, run `npm run test:e2e` to verify desktop and mobile layout, playback, reduced-motion behavior, canvas updates, nametag rendering, and Elytra override reset in Chromium.
 
@@ -45,7 +45,7 @@ multi-character scenes.
 
 1. `wasm-pack` compiles the WASM binding crate (`crates/wasm`) to a WASM module + JS glue in `pkg/`
 2. Vite serves the HTML/JS and bundles the WASM module via `vite-plugin-wasm`
-3. JS creates a `CanvasRenderer`, adds a character with the selected skin PNG, and optionally gives it a cape or elytra (an accessory without a skin hangs on a blank, hidden body); the core `SceneAnimation` owns playback state, and the timeline shows the time since the animation started on its clock, while JS supplies requestAnimationFrame deltas
+3. JS creates a `CanvasRenderer`, adds a character with the selected skin PNG, and optionally gives it a cape or elytra (an accessory without a skin hangs on a blank, hidden body); the core `SceneAnimation` owns the animation clock, and the progress bar shows how far the animation has played since it started on that clock, while JS supplies requestAnimationFrame deltas
 4. `set_character_elytra_angles(id, pitch, spread)` fixes the wing angles until `reset_character_elytra_angles(id)` restores animation-driven values. The renderer frames a new character for the canvas; the studio sets the camera only when the view is dragged, zoomed, or picked from the selector
 5. The browser renders the model directly to a canvas in a requestAnimationFrame loop via WebGPU or WebGL2; reduced-motion preferences start playback paused and page visibility changes reset the frame-time baseline
 6. Export captures an offscreen PNG at the selected resolution

@@ -257,18 +257,18 @@
       flex-shrink: 0;
       font-size: 13px;
     }
-    .timeline-wrap {
+    .playback-position-wrap {
       flex: 1;
       display: flex;
       align-items: center;
       gap: 10px;
       min-width: 0;
     }
-    .timeline {
+    .playback-position {
       flex: 1;
       min-width: 80px;
     }
-    .timeline-value {
+    .playback-position-value {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 12px;
       font-weight: 500;
@@ -807,7 +807,7 @@
         gap: 8px;
         padding: 10px 12px;
       }
-      .timeline-wrap { width: 100%; order: 3; }
+      .playback-position-wrap { width: 100%; order: 3; }
       .playback-options { width: auto; gap: 8px; order: 2; margin-left: auto; }
       .format-row,
       .resolution-row { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -912,11 +912,12 @@
             <div class="playback-bar">
               <button id="btn-play" class="btn btn-primary btn-play" type="button"
                 aria-label="Pause Animation" title="Pause Animation">&#10074;&#10074;</button>
-              <div class="timeline-wrap">
-                <input id="input-timeline" class="angle-slider timeline" type="range" min="0"
-                  max="4" value="0" step="0.001" aria-label="Animation Timeline">
-                <output id="output-timeline" class="timeline-value"
-                  for="input-timeline">0.00 / 4.00</output>
+              <div class="playback-position-wrap">
+                <input id="input-playback-position" class="angle-slider playback-position"
+                  type="range" min="0"
+                  max="4" value="0" step="0.001" aria-label="Playback Position">
+                <output id="output-playback-position" class="playback-position-value"
+                  for="input-playback-position">0.00 / 4.00</output>
               </div>
               <div class="playback-options">
                 <select id="select-speed" class="select select-compact" aria-label="Playback Speed">

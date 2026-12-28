@@ -65,8 +65,8 @@ const btnBgClear = document.getElementById("btn-bg-clear");
 const selectBgFit = document.getElementById("select-bg-fit");
 const bgStatus = document.getElementById("bg-status");
 const btnPlay = document.getElementById("btn-play");
-const inputTimeline = document.getElementById("input-timeline");
-const outputTimeline = document.getElementById("output-timeline");
+const inputPlaybackPosition = document.getElementById("input-playback-position");
+const outputPlaybackPosition = document.getElementById("output-playback-position");
 const selectSpeed = document.getElementById("select-speed");
 const inputLoop = document.getElementById("input-loop");
 const btnResetElytra = document.getElementById("btn-reset-elytra");
@@ -253,7 +253,7 @@ function frame(timestamp) {
       playback.playing = renderer.animation_playing();
       if (playback.playing !== wasPlaying) updatePlayButton();
       showElytraAngles();
-      updateTimeline();
+      updatePlaybackPosition();
 
       try {
         renderer.render_frame();
@@ -287,14 +287,14 @@ btnPlay.addEventListener("click", () => {
   updatePlayButton();
 });
 
-inputTimeline.addEventListener("input", () => {
-  playback.time = Number(inputTimeline.value);
+inputPlaybackPosition.addEventListener("input", () => {
+  playback.time = Number(inputPlaybackPosition.value);
   playback.lastTimestamp = null;
   if (hasModel()) {
     renderer.seek_animation(playback.start + playback.time);
     showElytraAngles();
   }
-  updateTimeline();
+  updatePlaybackPosition();
 });
 
 selectSpeed.addEventListener("change", () => {
@@ -331,11 +331,11 @@ function animationTime() {
 }
 
 function updatePlaybackControls() {
-  inputTimeline.max = playback.duration;
+  inputPlaybackPosition.max = playback.duration;
   selectSpeed.value = String(playback.speed);
   inputLoop.checked = playback.loop;
   updatePlayButton();
-  updateTimeline();
+  updatePlaybackPosition();
 }
 
 function updatePlayButton() {
@@ -344,9 +344,9 @@ function updatePlayButton() {
   btnPlay.title = playback.playing ? "Pause Animation" : "Play Animation";
 }
 
-function updateTimeline() {
-  inputTimeline.value = playback.time;
-  outputTimeline.value = `${playback.time.toFixed(2)} / ${playback.duration.toFixed(2)}`;
+function updatePlaybackPosition() {
+  inputPlaybackPosition.value = playback.time;
+  outputPlaybackPosition.value = `${playback.time.toFixed(2)} / ${playback.duration.toFixed(2)}`;
 }
 
 /** Let the elytra controls follow the animation unless they override it. */
