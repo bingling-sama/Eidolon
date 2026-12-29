@@ -49,7 +49,7 @@ pub async fn root_handler() -> impl IntoResponse {
 pub struct RenderQuery {
     pub texture: Option<String>,
     pub skin_type: Option<String>,
-    pub posture: Option<String>,
+    pub animation: Option<String>,
     pub loop_mode: Option<String>,
     pub nametag: Option<String>,
     pub cape: Option<String>,
@@ -110,10 +110,10 @@ impl RenderQuery {
                     .map_err(|_| invalid_enum("skinType", value, "classic or slim"))?,
             );
         }
-        if let Some(value) = self.posture.as_deref() {
-            overrides.character.posture =
+        if let Some(value) = self.animation.as_deref() {
+            overrides.character.animation =
                 Some(AnimationPreset::from_str(value.trim()).map_err(|_| {
-                    invalid_enum("posture", value, "idle, walk, run, wave, or fly")
+                    invalid_enum("animation", value, "idle, walk, run, wave, or fly")
                 })?);
         }
         if let Some(value) = self.loop_mode.as_deref() {
@@ -320,13 +320,13 @@ mod tests {
     #[test]
     fn render_query_maps_onto_spec_overrides() {
         let query: RenderQuery = serde_urlencoded::from_str(
-            "texture=skin:a&skinType=slim&posture=wave&loopMode=once&yaw=42&cape=cape:a&nametag=Steve",
+            "texture=skin:a&skinType=slim&animation=wave&loopMode=once&yaw=42&cape=cape:a&nametag=Steve",
         )
         .unwrap();
         assert!(!query.auto_skin_type(), "skinType is explicit");
         let overrides = query.to_overrides().unwrap();
         assert_eq!(overrides.character.skin_type, Some(SkinType::Slim));
-        assert_eq!(overrides.character.posture, Some(AnimationPreset::Wave));
+        assert_eq!(overrides.character.animation, Some(AnimationPreset::Wave));
         assert_eq!(overrides.character.loop_mode, Some(LoopMode::Once));
         assert_eq!(overrides.camera.yaw, Some(42.0));
         let be = overrides.character.back_equipment.unwrap();
@@ -338,7 +338,7 @@ mod tests {
     fn render_query_rejects_invalid_enums() {
         for (field, value) in [
             ("skinType", "wide"),
-            ("posture", "dance"),
+            ("animation", "dance"),
             ("loopMode", "sometimes"),
             ("projection", "fisheye"),
             ("viewPreset", "bottom"),

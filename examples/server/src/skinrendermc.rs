@@ -259,7 +259,7 @@ fn translate(params: &SkinRenderMcParams, mode: SkinRenderMcMode) -> Result<Tran
     let mut character = json!({
         "texture": skin_url,
         "skinType": skin_type.unwrap_or(SkinType::Classic),
-        "posture": posture,
+        "animation": posture,
         "loopMode": eidolon_core::animation::LoopMode::Loop,
         "visibility": visibility,
         "position": [0.0, 0.0, 0.0],

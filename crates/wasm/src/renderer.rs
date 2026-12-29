@@ -239,7 +239,7 @@ impl CanvasRenderer {
                 "id": id.to_string(),
                 "texture": skin_key,
                 "skinType": body.skin_type().as_str(),
-                "posture": posture.as_str(),
+                "animation": posture.as_str(),
                 "loopMode": loop_mode.as_str(),
                 "visibility": body_visibility_json(&character.body_visibility),
                 "backEquipment": back_equipment,

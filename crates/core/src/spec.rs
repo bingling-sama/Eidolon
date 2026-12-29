@@ -225,7 +225,7 @@ pub struct CharacterSpec {
     /// Arm geometry selection.
     pub skin_type: SkinType,
     /// The procedural animation to play.
-    pub posture: AnimationPreset,
+    pub animation: AnimationPreset,
     /// Whether the animation repeats or holds its last pose.
     pub loop_mode: LoopMode,
     /// Per-part inner/outer mesh visibility.
@@ -249,7 +249,7 @@ impl CharacterSpec {
             id: None,
             texture: texture.into(),
             skin_type: SkinType::Classic,
-            posture: AnimationPreset::Idle,
+            animation: AnimationPreset::Idle,
             loop_mode: LoopMode::Loop,
             visibility: BodyVisibility::default(),
             back_equipment: None,
@@ -266,8 +266,8 @@ impl CharacterSpec {
         if let Some(skin_type) = overrides.skin_type {
             self.skin_type = skin_type;
         }
-        if let Some(posture) = overrides.posture {
-            self.posture = posture;
+        if let Some(animation) = overrides.animation {
+            self.animation = animation;
         }
         if let Some(loop_mode) = overrides.loop_mode {
             self.loop_mode = loop_mode;
@@ -469,10 +469,10 @@ pub fn build_scene(
             let atlas = renderer.load_back_equipment_atlas_from_memory(&atlas)?;
             built.equip(BackEquipment::new(atlas, back_equipment.kind));
         }
-        let representative = character.posture.representative_time();
-        built.posture = character.posture.sample(representative);
+        let representative = character.animation.representative_time();
+        built.posture = character.animation.sample(representative);
         let id = scene.add_character(built);
-        scene.switch(id, character.posture, representative)?;
+        scene.switch(id, character.animation, representative)?;
         if character.loop_mode == LoopMode::Once {
             scene.set_loop_mode(id, LoopMode::Once)?;
         }
@@ -613,7 +613,7 @@ impl CameraSpecOverrides {
 pub struct CharacterSpecOverrides {
     pub texture: Option<TextureRef>,
     pub skin_type: Option<SkinType>,
-    pub posture: Option<AnimationPreset>,
+    pub animation: Option<AnimationPreset>,
     pub loop_mode: Option<LoopMode>,
     pub visibility: Option<BodyVisibility>,
     pub back_equipment: Option<BackEquipmentSpec>,
@@ -646,7 +646,7 @@ mod tests {
             id: None,
             texture: texture.to_owned(),
             skin_type: SkinType::Classic,
-            posture: AnimationPreset::Idle,
+            animation: AnimationPreset::Idle,
             loop_mode: LoopMode::Loop,
             visibility: BodyVisibility::default(),
             back_equipment: None,
@@ -703,7 +703,7 @@ mod tests {
                     id: Some("steve".to_owned()),
                     texture: "skin:steve".to_owned(),
                     skin_type: SkinType::Slim,
-                    posture: AnimationPreset::Fly,
+                    animation: AnimationPreset::Fly,
                     loop_mode: LoopMode::Once,
                     visibility: BodyVisibility {
                         head: PartVisibility {
@@ -785,7 +785,7 @@ mod tests {
             "characters": [{
                 "texture": "skin:a",
                 "skinType": "classic",
-                "posture": "idle",
+                "animation": "idle",
                 "loopMode": "loop",
                 "visibility": { "head": { "inner": true, "outer": true } },
                 "position": [0.0, 0.0, 0.0],
@@ -917,7 +917,7 @@ mod tests {
                 panorama: None,
             }),
             character: CharacterSpecOverrides {
-                posture: Some(AnimationPreset::Wave),
+                animation: Some(AnimationPreset::Wave),
                 nametag: Some("Steve".to_owned()),
                 ..CharacterSpecOverrides::default()
             },
@@ -938,7 +938,7 @@ mod tests {
                 panorama: None,
             })
         );
-        assert_eq!(merged.characters[0].posture, AnimationPreset::Wave);
+        assert_eq!(merged.characters[0].animation, AnimationPreset::Wave);
         assert_eq!(merged.characters[0].nametag.as_deref(), Some("Steve"));
         // Unspecified overrides leave the original values untouched.
         assert_eq!(merged.characters[0].skin_type, SkinType::Classic);

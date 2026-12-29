@@ -195,7 +195,7 @@ fn background_spec_from_args(args: &SceneArgs) -> Option<BackgroundSpec> {
 fn character_overrides_from_args(args: &SceneArgs) -> CharacterSpecOverrides {
     let mut overrides = CharacterSpecOverrides::default();
     overrides.skin_type = args.slim.then_some(SkinType::Slim);
-    overrides.posture = Some(args.posture);
+    overrides.animation = Some(args.posture);
     overrides.visibility = Some(body_visibility_spec_from_args(args));
     overrides.back_equipment = back_equipment_spec_from_args(args);
     overrides.nametag = args.nametag.clone();
@@ -309,7 +309,7 @@ mod tests {
                 "characters": [{
                     "texture": "steve.png",
                     "skinType": "slim",
-                    "posture": "walk",
+                    "animation": "walk",
                     "loopMode": "once",
                     "visibility": {
                         "head": { "inner": true, "outer": false },
@@ -331,7 +331,7 @@ mod tests {
         let character = &spec.characters[0];
         assert_eq!(character.texture, "steve.png");
         assert_eq!(character.skin_type, SkinType::Slim);
-        assert_eq!(character.posture, AnimationPreset::Walk);
+        assert_eq!(character.animation, AnimationPreset::Walk);
         assert_eq!(character.loop_mode, LoopMode::Once);
         assert!(!character.visibility.head.outer);
         assert_eq!(
@@ -350,7 +350,7 @@ viewport = { width = 800, height = 600 }
 [[characters]]
 texture = "alex.png"
 skinType = "slim"
-posture = "idle"
+animation = "idle"
 loopMode = "loop"
 position = [0.0, 0.0, 0.0]
 rotation = [0.0, 0.0, 0.0]
@@ -387,7 +387,7 @@ leftLeg = { inner = true, outer = true }
                 "characters": [{
                     "texture": "s.png",
                     "skinType": "classic",
-                    "posture": "idle",
+                    "animation": "idle",
                     "loopMode": "loop",
                     "visibility": {
                         "head": { "inner": true, "outer": true },
@@ -458,7 +458,7 @@ leftLeg = { inner = true, outer = true }
         let character = &spec.characters[0];
         assert_eq!(character.skin_type, SkinType::Slim);
         assert_eq!(character.nametag.as_deref(), Some("Steve"));
-        assert_eq!(character.posture, AnimationPreset::Wave);
+        assert_eq!(character.animation, AnimationPreset::Wave);
         assert_eq!(character.position, [1.0, 0.0, 0.0]);
         assert_eq!(character.rotation, [0.0, 90.0, 0.0]);
     }
@@ -472,7 +472,7 @@ leftLeg = { inner = true, outer = true }
                 "characters": [{
                     "texture": "s.png",
                     "skinType": "classic",
-                    "posture": "idle",
+                    "animation": "idle",
                     "loopMode": "loop",
                     "visibility": {
                         "head": { "inner": true, "outer": true },
@@ -509,7 +509,7 @@ leftLeg = { inner = true, outer = true }
                 "characters": [{
                     "texture": "s.png",
                     "skinType": "classic",
-                    "posture": "idle",
+                    "animation": "idle",
                     "loopMode": "loop",
                     "visibility": {
                         "head": { "inner": true, "outer": true },

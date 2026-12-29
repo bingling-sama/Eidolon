@@ -265,15 +265,23 @@
       "description": "One character's appearance and scene state.",
       "type": "object",
       "required": [
+        "animation",
         "loopMode",
         "position",
-        "posture",
         "rotation",
         "skinType",
         "texture",
         "visibility"
       ],
       "properties": {
+        "animation": {
+          "description": "The procedural animation to play.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AnimationPreset"
+            }
+          ]
+        },
         "backEquipment": {
           "description": "Optional cape or elytra atlas.",
           "default": null,
@@ -319,14 +327,6 @@
           },
           "maxItems": 3,
           "minItems": 3
-        },
-        "posture": {
-          "description": "The procedural animation to play.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/AnimationPreset"
-            }
-          ]
         },
         "rotation": {
           "description": "World-space rotation in degrees (Euler X, then Y, then Z).",

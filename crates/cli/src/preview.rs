@@ -649,7 +649,7 @@ mod tests {
         serde_json::json!({
             "texture": texture,
             "skinType": "classic",
-            "posture": posture,
+            "animation": posture,
             "loopMode": loop_mode,
             "visibility": {
                 "head": { "inner": true, "outer": true },

@@ -4,7 +4,7 @@
     {
       "texture": "skin:a",
       "skinType": "wide",
-      "posture": "idle",
+      "animation": "idle",
       "loopMode": "loop",
       "visibility": {
         "head": { "inner": true, "outer": true },

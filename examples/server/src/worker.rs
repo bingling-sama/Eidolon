@@ -220,13 +220,13 @@ fn build_scene(
     for character in &spec.characters {
         let mut built = character_from_spec(character, renderer, resolver)?;
         built.posture = character
-            .posture
-            .sample(character.posture.representative_time());
+            .animation
+            .sample(character.animation.representative_time());
         let id = scene.add_character(built);
         scene.switch(
             id,
-            character.posture,
-            character.posture.representative_time(),
+            character.animation,
+            character.animation.representative_time(),
         )?;
         if character.loop_mode == LoopMode::Once {
             scene.set_loop_mode(id, LoopMode::Once)?;
@@ -396,8 +396,8 @@ fn execute_skinrendermc(renderer: &Renderer, job: SkinRenderMcJob) -> RenderResu
     } else {
         let character = &job.spec.characters[0];
         let posture = character
-            .posture
-            .sample(character.posture.representative_time());
+            .animation
+            .sample(character.animation.representative_time());
         (posture, posture)
     };
 

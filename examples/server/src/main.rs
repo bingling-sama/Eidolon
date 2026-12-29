@@ -441,7 +441,7 @@ mod tests {
         json!({
             "texture": texture,
             "skinType": "classic",
-            "posture": "idle",
+            "animation": "idle",
             "loopMode": "loop",
             "visibility": {
                 "head": { "inner": true, "outer": true },
@@ -739,7 +739,7 @@ mod tests {
                 json!({
                     "viewport": { "width": 64, "height": 64 },
                     "characters": [{
-                        "texture": "a", "skinType": "wide", "posture": "idle", "loopMode": "loop",
+                        "texture": "a", "skinType": "wide", "animation": "idle", "loopMode": "loop",
                         "visibility": { "head": {"inner":true,"outer":true}, "body": {"inner":true,"outer":true}, "rightArm": {"inner":true,"outer":true}, "leftArm": {"inner":true,"outer":true}, "rightLeg": {"inner":true,"outer":true}, "leftLeg": {"inner":true,"outer":true} },
                         "position": [0,0,0], "rotation": [0,0,0]
                     }]

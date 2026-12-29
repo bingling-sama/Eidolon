@@ -5,7 +5,7 @@
       "id": "dup",
       "texture": "skin:a",
       "skinType": "classic",
-      "posture": "idle",
+      "animation": "idle",
       "loopMode": "loop",
       "visibility": {
         "head": { "inner": true, "outer": true },
@@ -22,7 +22,7 @@
       "id": "dup",
       "texture": "skin:b",
       "skinType": "classic",
-      "posture": "idle",
+      "animation": "idle",
       "loopMode": "loop",
       "visibility": {
         "head": { "inner": true, "outer": true },
