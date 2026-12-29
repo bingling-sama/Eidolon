@@ -15,8 +15,14 @@ use crate::limits::{FPS_RANGE, MAX_ANIMATION_DIMENSION, SPEED_RANGE};
 
 /// Static image formats supported by rendered output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum StaticFormat {
     Png,
+    #[cfg_attr(feature = "serde", serde(rename = "webp"))]
     WebP,
 }
 
@@ -89,8 +95,14 @@ impl FromStr for StaticFormat {
 
 /// Animated image formats supported by rendered output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum AnimationFormat {
     Gif,
+    #[cfg_attr(feature = "serde", serde(rename = "webp"))]
     WebP,
     Apng,
     Avif,

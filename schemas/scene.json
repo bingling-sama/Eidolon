@@ -1,129 +1,461 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "EidolonSceneConfig",
-  "description": "Eidolon multi-character 3D scene configuration",
+  "title": "SceneSpec",
+  "description": "The single serializable scene description shared by every entry point.",
   "type": "object",
+  "required": [
+    "characters",
+    "viewport"
+  ],
   "properties": {
-    "$schema": {
-      "type": "string"
-    },
-    "camera": {
-      "type": "object",
-      "properties": {
-        "yaw": { "type": "number", "default": 180.0 },
-        "pitch": { "type": "number", "default": 90.0 },
-        "scale": { "type": "number", "default": 1.0 },
-        "target": {
-          "type": "array",
-          "items": { "type": "number" },
-          "minItems": 3,
-          "maxItems": 3
-        }
-      }
-    },
-    "characters": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "required": ["skin"],
-        "properties": {
-          "skin": { "type": "string" },
-          "skin_type": {
-            "type": "string",
-            "enum": ["classic", "slim"],
-            "default": "classic"
-          },
-          "position": {
-            "type": "array",
-            "items": { "type": "number" },
-            "minItems": 3,
-            "maxItems": 3,
-            "default": [0.0, 0.0, 0.0]
-          },
-          "rotation": {
-            "type": "array",
-            "items": { "type": "number" },
-            "minItems": 3,
-            "maxItems": 3,
-            "default": [0.0, 0.0, 0.0]
-          },
-          "posture": {
-            "type": "string",
-            "enum": ["idle", "walk", "run", "wave", "fly"],
-            "default": "idle"
-          },
-          "loop": {
-            "description": "Whether the animation of the posture repeats, instead of holding its last pose.",
-            "type": "boolean",
-            "default": true
-          },
-          "nametag": { "type": ["string", "null"] },
-          "nametag_see_through": { "type": "boolean", "default": true },
-          "cape": { "type": ["string", "null"] },
-          "elytra": { "type": ["string", "null"] },
-          "body_visibility": { "$ref": "#/$defs/bodyVisibility" }
-        }
-      }
-    },
     "background": {
-      "description": "Scene background. Exactly one of color, image, or panorama may be present.",
-      "$ref": "#/$defs/background"
-    }
-  },
-  "required": ["characters"],
-  "$defs": {
-    "background": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "color": {
-          "type": "array",
-          "items": { "type": "number" },
-          "minItems": 4,
-          "maxItems": 4
+      "description": "Optional background.",
+      "default": null,
+      "anyOf": [
+        {
+          "$ref": "#/definitions/BackgroundSpec"
         },
-        "image": { "$ref": "#/$defs/backgroundImage" },
-        "panorama": { "type": "string" }
-      },
-      "oneOf": [
-        { "required": ["color"] },
-        { "required": ["image"] },
-        { "required": ["panorama"] }
+        {
+          "type": "null"
+        }
       ]
     },
-    "backgroundImage": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path"],
-      "properties": {
-        "path": { "type": "string" },
-        "fit": {
-          "type": "string",
-          "enum": ["cover", "contain", "stretch"],
-          "default": "cover"
+    "camera": {
+      "description": "Camera framing. `None` means auto-frame from the characters.",
+      "default": null,
+      "anyOf": [
+        {
+          "$ref": "#/definitions/CameraSpec"
+        },
+        {
+          "type": "null"
         }
+      ]
+    },
+    "characters": {
+      "description": "The characters to render, in draw order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CharacterSpec"
       }
     },
-    "partVisibility": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "inner": { "type": "boolean", "default": true },
-        "outer": { "type": "boolean", "default": true }
-      }
+    "viewport": {
+      "description": "Output image dimensions.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Viewport"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "AnimationPreset": {
+      "description": "A built-in seamless procedural animation.",
+      "type": "string",
+      "enum": [
+        "idle",
+        "walk",
+        "run",
+        "wave",
+        "fly"
+      ]
     },
-    "bodyVisibility": {
+    "BackEquipmentKind": {
+      "type": "string",
+      "enum": [
+        "cape",
+        "elytra"
+      ]
+    },
+    "BackEquipmentSpec": {
+      "description": "A back-equipment atlas and the geometry used to present it (cape or elytra).",
       "type": "object",
-      "additionalProperties": false,
+      "required": [
+        "kind",
+        "texture"
+      ],
       "properties": {
-        "head": { "$ref": "#/$defs/partVisibility" },
-        "body": { "$ref": "#/$defs/partVisibility" },
-        "right_arm": { "$ref": "#/$defs/partVisibility" },
-        "left_arm": { "$ref": "#/$defs/partVisibility" },
-        "right_leg": { "$ref": "#/$defs/partVisibility" },
-        "left_leg": { "$ref": "#/$defs/partVisibility" }
-      }
+        "kind": {
+          "$ref": "#/definitions/BackEquipmentKind"
+        },
+        "texture": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BackgroundFit": {
+      "description": "How a 2D background image fills the viewport.",
+      "oneOf": [
+        {
+          "description": "Scale to cover the viewport, cropping overflow. Default.",
+          "type": "string",
+          "enum": [
+            "cover"
+          ]
+        },
+        {
+          "description": "Scale to fit entirely inside the viewport; uncovered areas show the backdrop.",
+          "type": "string",
+          "enum": [
+            "contain"
+          ]
+        },
+        {
+          "description": "Stretch to the viewport, ignoring the image aspect ratio.",
+          "type": "string",
+          "enum": [
+            "stretch"
+          ]
+        }
+      ]
+    },
+    "BackgroundImageSpec": {
+      "description": "A 2D background image and how it fills the viewport.",
+      "type": "object",
+      "required": [
+        "fit",
+        "texture"
+      ],
+      "properties": {
+        "fit": {
+          "$ref": "#/definitions/BackgroundFit"
+        },
+        "texture": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BackgroundSpec": {
+      "description": "The scene background. Exactly one of `color`, `image`, or `panorama` must be present; [`BackgroundSpec::validate`] enforces this.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Solid clear color (RGBA, 0.0–1.0).",
+          "default": null,
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
+        "image": {
+          "description": "A 2D image composited over the backdrop with a fit mode.",
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BackgroundImageSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "panorama": {
+          "description": "An equirectangular panorama.",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "BodyVisibilitySpec": {
+      "description": "Visibility state for all six body parts.",
+      "type": "object",
+      "required": [
+        "body",
+        "head",
+        "leftArm",
+        "leftLeg",
+        "rightArm",
+        "rightLeg"
+      ],
+      "properties": {
+        "body": {
+          "$ref": "#/definitions/PartVisibilitySpec"
+        },
+        "head": {
+          "$ref": "#/definitions/PartVisibilitySpec"
+        },
+        "leftArm": {
+          "$ref": "#/definitions/PartVisibilitySpec"
+        },
+        "leftLeg": {
+          "$ref": "#/definitions/PartVisibilitySpec"
+        },
+        "rightArm": {
+          "$ref": "#/definitions/PartVisibilitySpec"
+        },
+        "rightLeg": {
+          "$ref": "#/definitions/PartVisibilitySpec"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CameraSpec": {
+      "description": "The camera framing a scene. `None` on [`SceneSpec`] means \"auto-frame\".",
+      "type": "object",
+      "required": [
+        "pitch",
+        "projection",
+        "target",
+        "yaw",
+        "zoom"
+      ],
+      "properties": {
+        "pitch": {
+          "description": "Orbit pitch (degrees).",
+          "type": "number",
+          "format": "float"
+        },
+        "projection": {
+          "description": "Lens mode.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Projection"
+            }
+          ]
+        },
+        "target": {
+          "description": "Look-at target center in world coordinates.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "viewPreset": {
+          "description": "A named orthographic view; applied before any explicit `yaw`/`pitch`.",
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ViewPreset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yaw": {
+          "description": "Orbit yaw around the look-at target (degrees).",
+          "type": "number",
+          "format": "float"
+        },
+        "zoom": {
+          "description": "Lens zoom / magnification at the target plane.",
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CharacterSpec": {
+      "description": "One character's appearance and scene state.",
+      "type": "object",
+      "required": [
+        "loopMode",
+        "position",
+        "posture",
+        "rotation",
+        "skinType",
+        "texture",
+        "visibility"
+      ],
+      "properties": {
+        "backEquipment": {
+          "description": "Optional cape or elytra atlas.",
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BackEquipmentSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "Stable, caller-chosen identifier. Must be unique within a scene when set.",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "loopMode": {
+          "description": "Whether the animation repeats or holds its last pose.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LoopMode"
+            }
+          ]
+        },
+        "nametag": {
+          "description": "Optional player name rendered above the model.",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "description": "World-space translation.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "posture": {
+          "description": "The procedural animation to play.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AnimationPreset"
+            }
+          ]
+        },
+        "rotation": {
+          "description": "World-space rotation in degrees (Euler X, then Y, then Z).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "skinType": {
+          "description": "Arm geometry selection.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SkinType"
+            }
+          ]
+        },
+        "texture": {
+          "description": "The skin atlas texture.",
+          "type": "string"
+        },
+        "visibility": {
+          "description": "Per-part inner/outer mesh visibility.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BodyVisibilitySpec"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoopMode": {
+      "description": "What a character does at the end of its animation's cycle.",
+      "oneOf": [
+        {
+          "description": "Repeat the cycle.",
+          "type": "string",
+          "enum": [
+            "loop"
+          ]
+        },
+        {
+          "description": "Play the cycle once, then hold its last pose.",
+          "type": "string",
+          "enum": [
+            "once"
+          ]
+        }
+      ]
+    },
+    "PartVisibilitySpec": {
+      "description": "Visibility of a body part's inner and outer mesh.",
+      "type": "object",
+      "required": [
+        "inner",
+        "outer"
+      ],
+      "properties": {
+        "inner": {
+          "type": "boolean"
+        },
+        "outer": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Projection": {
+      "description": "Lens mode. Free-orbit cameras are perspective by default.",
+      "type": "string",
+      "enum": [
+        "perspective",
+        "orthographic"
+      ]
+    },
+    "SkinType": {
+      "description": "Arm width variant used by a visible body.",
+      "oneOf": [
+        {
+          "description": "Steve-style wide arms (`classic.obj`).",
+          "type": "string",
+          "enum": [
+            "classic"
+          ]
+        },
+        {
+          "description": "Alex-style slim arms (`slim.obj`).",
+          "type": "string",
+          "enum": [
+            "slim"
+          ]
+        }
+      ]
+    },
+    "ViewPreset": {
+      "description": "Named, orthographic views of a character.",
+      "type": "string",
+      "enum": [
+        "front",
+        "back",
+        "left",
+        "right",
+        "top",
+        "isometric"
+      ]
+    },
+    "Viewport": {
+      "description": "Output image dimensions, in pixels.",
+      "type": "object",
+      "required": [
+        "height",
+        "width"
+      ],
+      "properties": {
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

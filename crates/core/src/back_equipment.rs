@@ -27,6 +27,11 @@ impl fmt::Debug for BackEquipmentAtlas {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum BackEquipmentKind {
     Cape,
     Elytra,

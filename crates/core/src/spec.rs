@@ -1,0 +1,868 @@
+//! Serializable scene specification: the single source of truth for how a scene
+//! is described across every entry point (CLI, WASM, server).
+//!
+//! `SceneSpec` carries viewport, camera, background, and characters. Textures are
+//! referenced by an opaque [`TextureRef`] key; the entry point resolves the key to
+//! bytes through [`TextureResolver`], and core handles decode/classify/upload.
+//!
+//! The whole module is gated behind the `serde` feature so pure-render consumers
+//! do not pay for `serde`/`schemars`. Serialization uses camelCase field names and
+//! kebab-case enum values (the external protocol), and every level rejects unknown
+//! fields.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::animation::{AnimationPreset, LoopMode};
+use crate::back_equipment::BackEquipmentKind;
+use crate::background::BackgroundFit;
+use crate::body::SkinType;
+use crate::camera::{Projection, ViewPreset};
+use crate::error::EidolonError;
+use crate::limits::{MAX_ANIMATION_DIMENSION, ZOOM_RANGE};
+
+/// An opaque reference to a texture. The entry point resolves it to bytes via
+/// [`TextureResolver`]; core never interprets the key itself.
+pub type TextureRef = String;
+
+/// Resolves a [`TextureRef`] into raw image bytes.
+///
+/// Each entry point provides its own implementation: the CLI maps keys to file
+/// paths, the server maps them to texture targets (URL/upload), and WASM maps them
+/// to an in-memory bytes table. Resolution failures return [`EidolonError`].
+pub trait TextureResolver {
+    fn resolve(&self, key: &TextureRef) -> Result<Vec<u8>, EidolonError>;
+}
+
+/// Output image dimensions, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Viewport {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The camera framing a scene. `None` on [`SceneSpec`] means "auto-frame".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct CameraSpec {
+    /// Look-at target center in world coordinates.
+    pub target: [f32; 3],
+    /// Orbit yaw around the look-at target (degrees).
+    pub yaw: f32,
+    /// Orbit pitch (degrees).
+    pub pitch: f32,
+    /// Lens zoom / magnification at the target plane.
+    pub zoom: f32,
+    /// Lens mode.
+    pub projection: Projection,
+    /// A named orthographic view; applied before any explicit `yaw`/`pitch`.
+    #[serde(default)]
+    pub view_preset: Option<ViewPreset>,
+}
+
+impl Default for CameraSpec {
+    fn default() -> Self {
+        Self {
+            target: [0.0, 1.0, 0.0],
+            yaw: 180.0,
+            pitch: 90.0,
+            zoom: 1.0,
+            projection: Projection::Perspective,
+            view_preset: None,
+        }
+    }
+}
+
+impl CameraSpec {
+    fn validate(&self) -> Result<(), EidolonError> {
+        if !self.target.iter().all(|value| value.is_finite()) {
+            return Err(EidolonError::invalid_value_in(
+                "camera.target",
+                "target must be finite",
+            ));
+        }
+        if !self.yaw.is_finite() || !self.pitch.is_finite() {
+            return Err(EidolonError::invalid_value_in(
+                "camera",
+                "yaw and pitch must be finite",
+            ));
+        }
+        if !self.zoom.is_finite() || !ZOOM_RANGE.contains(&self.zoom) {
+            return Err(EidolonError::invalid_value_in(
+                "camera.zoom",
+                format!("zoom must be within {ZOOM_RANGE:?}"),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The scene background. Exactly one of `color`, `image`, or `panorama` must be
+/// present; [`BackgroundSpec::validate`] enforces this.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct BackgroundSpec {
+    /// Solid clear color (RGBA, 0.0–1.0).
+    #[serde(default)]
+    pub color: Option<[f64; 4]>,
+    /// A 2D image composited over the backdrop with a fit mode.
+    #[serde(default)]
+    pub image: Option<BackgroundImageSpec>,
+    /// An equirectangular panorama.
+    #[serde(default)]
+    pub panorama: Option<TextureRef>,
+}
+
+impl BackgroundSpec {
+    fn validate(&self) -> Result<(), EidolonError> {
+        let present = [
+            self.color.is_some(),
+            self.image.is_some(),
+            self.panorama.is_some(),
+        ]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
+        if present != 1 {
+            return Err(EidolonError::invalid_value_in(
+                "background",
+                "exactly one of color, image, or panorama must be set",
+            ));
+        }
+        if let Some(color) = &self.color {
+            if !color
+                .iter()
+                .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            {
+                return Err(EidolonError::invalid_value_in(
+                    "background.color",
+                    "color components must be finite and within 0.0..=1.0",
+                ));
+            }
+        }
+        if let Some(image) = &self.image {
+            image.validate()?;
+        }
+        if let Some(panorama) = &self.panorama {
+            if panorama.is_empty() {
+                return Err(EidolonError::invalid_value_in(
+                    "background.panorama",
+                    "panorama texture reference must not be empty",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A 2D background image and how it fills the viewport.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct BackgroundImageSpec {
+    pub texture: TextureRef,
+    pub fit: BackgroundFit,
+}
+
+impl BackgroundImageSpec {
+    fn validate(&self) -> Result<(), EidolonError> {
+        if self.texture.is_empty() {
+            return Err(EidolonError::invalid_value_in(
+                "background.image.texture",
+                "texture reference must not be empty",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A back-equipment atlas and the geometry used to present it (cape or elytra).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct BackEquipmentSpec {
+    pub texture: TextureRef,
+    pub kind: BackEquipmentKind,
+}
+
+impl BackEquipmentSpec {
+    fn validate(&self) -> Result<(), EidolonError> {
+        if self.texture.is_empty() {
+            return Err(EidolonError::invalid_value_in(
+                "backEquipment.texture",
+                "texture reference must not be empty",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Visibility of a body part's inner and outer mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct PartVisibilitySpec {
+    pub inner: bool,
+    pub outer: bool,
+}
+
+impl Default for PartVisibilitySpec {
+    fn default() -> Self {
+        Self {
+            inner: true,
+            outer: true,
+        }
+    }
+}
+
+/// Visibility state for all six body parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct BodyVisibilitySpec {
+    pub head: PartVisibilitySpec,
+    pub body: PartVisibilitySpec,
+    pub right_arm: PartVisibilitySpec,
+    pub left_arm: PartVisibilitySpec,
+    pub right_leg: PartVisibilitySpec,
+    pub left_leg: PartVisibilitySpec,
+}
+
+impl Default for BodyVisibilitySpec {
+    fn default() -> Self {
+        let visible = PartVisibilitySpec::default();
+        Self {
+            head: visible,
+            body: visible,
+            right_arm: visible,
+            left_arm: visible,
+            right_leg: visible,
+            left_leg: visible,
+        }
+    }
+}
+
+/// One character's appearance and scene state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct CharacterSpec {
+    /// Stable, caller-chosen identifier. Must be unique within a scene when set.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The skin atlas texture.
+    pub texture: TextureRef,
+    /// Arm geometry selection.
+    pub skin_type: SkinType,
+    /// The procedural animation to play.
+    pub posture: AnimationPreset,
+    /// Whether the animation repeats or holds its last pose.
+    pub loop_mode: LoopMode,
+    /// Per-part inner/outer mesh visibility.
+    pub visibility: BodyVisibilitySpec,
+    /// Optional cape or elytra atlas.
+    #[serde(default)]
+    pub back_equipment: Option<BackEquipmentSpec>,
+    /// Optional player name rendered above the model.
+    #[serde(default)]
+    pub nametag: Option<String>,
+    /// World-space translation.
+    pub position: [f32; 3],
+    /// World-space rotation in degrees (Euler X, then Y, then Z).
+    pub rotation: [f32; 3],
+}
+
+impl CharacterSpec {
+    fn apply_overrides(&mut self, overrides: CharacterSpecOverrides) {
+        if let Some(texture) = overrides.texture {
+            self.texture = texture;
+        }
+        if let Some(skin_type) = overrides.skin_type {
+            self.skin_type = skin_type;
+        }
+        if let Some(posture) = overrides.posture {
+            self.posture = posture;
+        }
+        if let Some(loop_mode) = overrides.loop_mode {
+            self.loop_mode = loop_mode;
+        }
+        if let Some(visibility) = overrides.visibility {
+            self.visibility = visibility;
+        }
+        if let Some(back_equipment) = overrides.back_equipment {
+            self.back_equipment = Some(back_equipment);
+        }
+        if let Some(nametag) = overrides.nametag {
+            self.nametag = Some(nametag);
+        }
+        if let Some(position) = overrides.position {
+            self.position = position;
+        }
+        if let Some(rotation) = overrides.rotation {
+            self.rotation = rotation;
+        }
+    }
+
+    fn validate(&self) -> Result<(), EidolonError> {
+        if self.texture.is_empty() {
+            return Err(EidolonError::invalid_value_in(
+                "characters.texture",
+                "texture reference must not be empty",
+            ));
+        }
+        if let Some(id) = &self.id {
+            if id.is_empty() {
+                return Err(EidolonError::invalid_value_in(
+                    "characters.id",
+                    "character id must not be empty",
+                ));
+            }
+        }
+        if !self.position.iter().all(|value| value.is_finite()) {
+            return Err(EidolonError::invalid_value_in(
+                "characters.position",
+                "position must be finite",
+            ));
+        }
+        if !self.rotation.iter().all(|value| value.is_finite()) {
+            return Err(EidolonError::invalid_value_in(
+                "characters.rotation",
+                "rotation must be finite",
+            ));
+        }
+        if let Some(back_equipment) = &self.back_equipment {
+            back_equipment.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// The single serializable scene description shared by every entry point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct SceneSpec {
+    /// Output image dimensions.
+    pub viewport: Viewport,
+    /// Camera framing. `None` means auto-frame from the characters.
+    #[serde(default)]
+    pub camera: Option<CameraSpec>,
+    /// Optional background.
+    #[serde(default)]
+    pub background: Option<BackgroundSpec>,
+    /// The characters to render, in draw order.
+    pub characters: Vec<CharacterSpec>,
+}
+
+impl SceneSpec {
+    /// Validate ranges, finiteness, mutual exclusions, and referential integrity.
+    ///
+    /// Texture bytes themselves are not resolved here (that needs a
+    /// [`TextureResolver`]); this only checks the description is well-formed.
+    pub fn validate(&self) -> Result<(), EidolonError> {
+        let viewport = &self.viewport;
+        if viewport.width == 0 || viewport.height == 0 {
+            return Err(EidolonError::invalid_value_in(
+                "viewport",
+                "width and height must be greater than zero",
+            ));
+        }
+        if viewport.width > MAX_ANIMATION_DIMENSION || viewport.height > MAX_ANIMATION_DIMENSION {
+            return Err(EidolonError::invalid_value_in(
+                "viewport",
+                format!("dimensions must not exceed {MAX_ANIMATION_DIMENSION}px"),
+            ));
+        }
+        if self.characters.is_empty() {
+            return Err(EidolonError::invalid_value(
+                "a scene must contain at least one character",
+            ));
+        }
+        if let Some(camera) = &self.camera {
+            camera.validate()?;
+        }
+        if let Some(background) = &self.background {
+            background.validate()?;
+        }
+        let mut seen_ids = HashSet::new();
+        for character in &self.characters {
+            character.validate()?;
+            if let Some(id) = &character.id {
+                if !seen_ids.insert(id.clone()) {
+                    return Err(EidolonError::invalid_value_in(
+                        "characters.id",
+                        format!("duplicate character id '{id}'"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Merge entry-point overrides (CLI flags, HTTP query parameters) into this
+    /// spec. This is the single merge rule: a `Some` field overwrites the spec,
+    /// `None` leaves it unchanged.
+    ///
+    /// Character-level overrides apply to the first character (the entry layer
+    /// describes a single character and rejects character flags combined with a
+    /// multi-character config). Camera overrides create a default camera when the
+    /// spec has none; a background override replaces the background entirely.
+    pub fn with_overrides(mut self, overrides: SpecOverrides) -> Self {
+        if let Some(viewport) = overrides.viewport {
+            self.viewport = viewport;
+        }
+        self.camera = apply_camera_overrides(self.camera, overrides.camera);
+        if let Some(background) = overrides.background {
+            self.background = Some(background);
+        }
+        if let Some(first) = self.characters.first_mut() {
+            first.apply_overrides(overrides.character);
+        }
+        self
+    }
+}
+
+fn apply_camera_overrides(
+    base: Option<CameraSpec>,
+    overrides: CameraSpecOverrides,
+) -> Option<CameraSpec> {
+    if overrides.is_empty() {
+        return base;
+    }
+    let mut camera = base.unwrap_or_default();
+    if let Some(target) = overrides.target {
+        camera.target = target;
+    }
+    if let Some(yaw) = overrides.yaw {
+        camera.yaw = yaw;
+    }
+    if let Some(pitch) = overrides.pitch {
+        camera.pitch = pitch;
+    }
+    if let Some(zoom) = overrides.zoom {
+        camera.zoom = zoom;
+    }
+    if let Some(projection) = overrides.projection {
+        camera.projection = projection;
+    }
+    if let Some(view_preset) = overrides.view_preset {
+        camera.view_preset = Some(view_preset);
+    }
+    Some(camera)
+}
+
+/// Entry-point (CLI flag / HTTP query) overrides for a [`SceneSpec`].
+///
+/// Every field is `Option`; `Some` overwrites the corresponding spec field, `None`
+/// leaves it unchanged. This is the only place the merge rule lives.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct SpecOverrides {
+    pub viewport: Option<Viewport>,
+    pub camera: CameraSpecOverrides,
+    pub background: Option<BackgroundSpec>,
+    pub character: CharacterSpecOverrides,
+}
+
+/// Camera override fields, mirroring [`CameraSpec`].
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct CameraSpecOverrides {
+    pub target: Option<[f32; 3]>,
+    pub yaw: Option<f32>,
+    pub pitch: Option<f32>,
+    pub zoom: Option<f32>,
+    pub projection: Option<Projection>,
+    pub view_preset: Option<ViewPreset>,
+}
+
+impl CameraSpecOverrides {
+    fn is_empty(&self) -> bool {
+        self.target.is_none()
+            && self.yaw.is_none()
+            && self.pitch.is_none()
+            && self.zoom.is_none()
+            && self.projection.is_none()
+            && self.view_preset.is_none()
+    }
+}
+
+/// Character override fields, mirroring [`CharacterSpec`].
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct CharacterSpecOverrides {
+    pub texture: Option<TextureRef>,
+    pub skin_type: Option<SkinType>,
+    pub posture: Option<AnimationPreset>,
+    pub loop_mode: Option<LoopMode>,
+    pub visibility: Option<BodyVisibilitySpec>,
+    pub back_equipment: Option<BackEquipmentSpec>,
+    pub nametag: Option<String>,
+    pub position: Option<[f32; 3]>,
+    pub rotation: Option<[f32; 3]>,
+}
+
+/// The JSON Schema for [`SceneSpec`], as generated by `schemars`.
+pub fn scene_schema() -> schemars::schema::RootSchema {
+    schemars::schema_for!(SceneSpec)
+}
+
+/// The JSON Schema for [`SceneSpec`], serialized to pretty JSON (no trailing
+/// newline). Shared by the schema-generation example and the drift-check test so
+/// both produce byte-identical output.
+pub fn scene_schema_json() -> String {
+    serde_json::to_string_pretty(&scene_schema()).expect("SceneSpec schema serializes to JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::{CheckKind, Severity};
+    use crate::output::{AnimationFormat, StaticFormat};
+    use crate::visibility::BodyPartId;
+
+    fn character(texture: &str) -> CharacterSpec {
+        CharacterSpec {
+            id: None,
+            texture: texture.to_owned(),
+            skin_type: SkinType::Classic,
+            posture: AnimationPreset::Idle,
+            loop_mode: LoopMode::Loop,
+            visibility: BodyVisibilitySpec::default(),
+            back_equipment: None,
+            nametag: None,
+            position: [0.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0],
+        }
+    }
+
+    fn scene() -> SceneSpec {
+        SceneSpec {
+            viewport: Viewport {
+                width: 800,
+                height: 600,
+            },
+            camera: None,
+            background: None,
+            characters: vec![character("skin:a")],
+        }
+    }
+
+    // ── Roundtrip ──
+
+    #[test]
+    fn roundtrip_minimal_scene() {
+        let spec = scene();
+        let json = serde_json::to_string(&spec).unwrap();
+        let parsed: SceneSpec = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, spec);
+    }
+
+    #[test]
+    fn roundtrip_full_scene_preserves_enums_zero_false_none_and_arrays() {
+        let spec = SceneSpec {
+            viewport: Viewport {
+                width: 1920,
+                height: 1080,
+            },
+            camera: Some(CameraSpec {
+                target: [1.0, 2.0, 3.0],
+                yaw: 45.0,
+                pitch: 30.0,
+                zoom: 0.0,
+                projection: Projection::Orthographic,
+                view_preset: Some(ViewPreset::Isometric),
+            }),
+            background: Some(BackgroundSpec {
+                color: Some([0.0, 0.5, 1.0, 1.0]),
+                image: None,
+                panorama: None,
+            }),
+            characters: vec![
+                CharacterSpec {
+                    id: Some("steve".to_owned()),
+                    texture: "skin:steve".to_owned(),
+                    skin_type: SkinType::Slim,
+                    posture: AnimationPreset::Fly,
+                    loop_mode: LoopMode::Once,
+                    visibility: BodyVisibilitySpec {
+                        head: PartVisibilitySpec {
+                            inner: false,
+                            outer: true,
+                        },
+                        ..BodyVisibilitySpec::default()
+                    },
+                    back_equipment: Some(BackEquipmentSpec {
+                        texture: "cape:turtle".to_owned(),
+                        kind: BackEquipmentKind::Elytra,
+                    }),
+                    nametag: Some("Steve".to_owned()),
+                    position: [-1.5, 0.0, 2.5],
+                    rotation: [0.0, 90.0, 0.0],
+                },
+                character("skin:alex"),
+            ],
+        };
+        let json = serde_json::to_string(&spec).unwrap();
+        let parsed: SceneSpec = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, spec);
+    }
+
+    #[test]
+    fn enums_serialize_to_canonical_kebab_case() {
+        assert_eq!(serde_json::to_string(&SkinType::Slim).unwrap(), "\"slim\"");
+        assert_eq!(
+            serde_json::to_string(&AnimationPreset::Walk).unwrap(),
+            "\"walk\""
+        );
+        assert_eq!(serde_json::to_string(&LoopMode::Once).unwrap(), "\"once\"");
+        assert_eq!(
+            serde_json::to_string(&BodyPartId::RightArm).unwrap(),
+            "\"right-arm\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Projection::Orthographic).unwrap(),
+            "\"orthographic\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ViewPreset::Isometric).unwrap(),
+            "\"isometric\""
+        );
+        assert_eq!(
+            serde_json::to_string(&BackgroundFit::Contain).unwrap(),
+            "\"contain\""
+        );
+        assert_eq!(
+            serde_json::to_string(&BackEquipmentKind::Elytra).unwrap(),
+            "\"elytra\""
+        );
+        assert_eq!(serde_json::to_string(&CheckKind::Cape).unwrap(), "\"cape\"");
+        assert_eq!(serde_json::to_string(&Severity::Warn).unwrap(), "\"warn\"");
+        // "webp" must stay one word, not kebab-case "web-p".
+        assert_eq!(
+            serde_json::to_string(&StaticFormat::WebP).unwrap(),
+            "\"webp\""
+        );
+        assert_eq!(
+            serde_json::to_string(&AnimationFormat::WebP).unwrap(),
+            "\"webp\""
+        );
+    }
+
+    #[test]
+    fn enums_reject_non_canonical_names() {
+        assert!(serde_json::from_str::<SkinType>("\"SLIM\"").is_err());
+        assert!(serde_json::from_str::<BodyPartId>("\"right_arm\"").is_err());
+        assert!(serde_json::from_str::<BodyPartId>("\"rightArm\"").is_err());
+        assert!(serde_json::from_str::<StaticFormat>("\"web-p\"").is_err());
+        assert!(serde_json::from_str::<StaticFormat>("\"webp\"").is_ok());
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let json = r#"{
+            "viewport": { "width": 800, "height": 600 },
+            "characters": [{
+                "texture": "skin:a",
+                "skinType": "classic",
+                "posture": "idle",
+                "loopMode": "loop",
+                "visibility": { "head": { "inner": true, "outer": true } },
+                "position": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0],
+                "bogus": true
+            }]
+        }"#;
+        assert!(serde_json::from_str::<SceneSpec>(json).is_err());
+    }
+
+    // ── Validate ──
+
+    #[test]
+    fn valid_scene_passes_validation() {
+        assert!(scene().validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_invalid_viewport() {
+        let mut spec = scene();
+        spec.viewport.width = 0;
+        assert!(spec.validate().is_err());
+
+        let mut spec = scene();
+        spec.viewport.height = MAX_ANIMATION_DIMENSION + 1;
+        assert!(spec.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_empty_characters() {
+        let mut spec = scene();
+        spec.characters.clear();
+        assert!(spec.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_non_finite_position_and_rotation() {
+        let mut spec = scene();
+        spec.characters[0].position = [f32::NAN, 0.0, 0.0];
+        assert!(spec.validate().is_err());
+
+        let mut spec = scene();
+        spec.characters[0].rotation = [0.0, f32::INFINITY, 0.0];
+        assert!(spec.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_empty_texture_reference() {
+        let mut spec = scene();
+        spec.characters[0].texture = String::new();
+        assert!(spec.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_invalid_camera() {
+        let mut spec = scene();
+        spec.camera = Some(CameraSpec {
+            zoom: 0.0,
+            ..CameraSpec::default()
+        });
+        assert!(spec.validate().is_err());
+
+        let mut spec = scene();
+        spec.camera = Some(CameraSpec {
+            zoom: 1.0,
+            target: [0.0, f32::INFINITY, 0.0],
+            ..CameraSpec::default()
+        });
+        assert!(spec.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_invalid_background() {
+        let mut spec = scene();
+        spec.background = Some(BackgroundSpec {
+            color: None,
+            image: None,
+            panorama: None,
+        });
+        assert!(spec.validate().is_err());
+
+        let mut spec = scene();
+        spec.background = Some(BackgroundSpec {
+            color: Some([0.0, 1.5, 0.0, 1.0]),
+            image: None,
+            panorama: None,
+        });
+        assert!(spec.validate().is_err());
+
+        let mut spec = scene();
+        spec.background = Some(BackgroundSpec {
+            color: Some([0.0, 0.0, 0.0, 1.0]),
+            image: Some(BackgroundImageSpec {
+                texture: "bg:image".to_owned(),
+                fit: BackgroundFit::Cover,
+            }),
+            panorama: None,
+        });
+        assert!(spec.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_duplicate_character_ids() {
+        let mut spec = scene();
+        spec.characters.push(character("skin:b"));
+        spec.characters[0].id = Some("dup".to_owned());
+        spec.characters[1].id = Some("dup".to_owned());
+        assert!(spec.validate().is_err());
+    }
+
+    // ── with_overrides ──
+
+    #[test]
+    fn with_overrides_applies_viewport_camera_background_and_character() {
+        let spec = scene();
+        let overrides = SpecOverrides {
+            viewport: Some(Viewport {
+                width: 640,
+                height: 480,
+            }),
+            camera: CameraSpecOverrides {
+                yaw: Some(42.0),
+                pitch: Some(10.0),
+                ..CameraSpecOverrides::default()
+            },
+            background: Some(BackgroundSpec {
+                color: Some([1.0, 0.0, 0.0, 1.0]),
+                image: None,
+                panorama: None,
+            }),
+            character: CharacterSpecOverrides {
+                posture: Some(AnimationPreset::Wave),
+                nametag: Some("Steve".to_owned()),
+                ..CharacterSpecOverrides::default()
+            },
+        };
+        let merged = spec.with_overrides(overrides);
+
+        assert_eq!(merged.viewport.width, 640);
+        assert_eq!(merged.viewport.height, 480);
+        let camera = merged.camera.unwrap();
+        assert_eq!(camera.yaw, 42.0);
+        assert_eq!(camera.pitch, 10.0);
+        assert_eq!(camera.zoom, CameraSpec::default().zoom);
+        assert_eq!(
+            merged.background,
+            Some(BackgroundSpec {
+                color: Some([1.0, 0.0, 0.0, 1.0]),
+                image: None,
+                panorama: None,
+            })
+        );
+        assert_eq!(merged.characters[0].posture, AnimationPreset::Wave);
+        assert_eq!(merged.characters[0].nametag.as_deref(), Some("Steve"));
+        // Unspecified overrides leave the original values untouched.
+        assert_eq!(merged.characters[0].skin_type, SkinType::Classic);
+    }
+
+    #[test]
+    fn with_overrides_creates_default_camera_when_spec_has_none() {
+        let spec = scene();
+        let merged = spec.with_overrides(SpecOverrides {
+            camera: CameraSpecOverrides {
+                zoom: Some(2.0),
+                ..CameraSpecOverrides::default()
+            },
+            ..SpecOverrides::default()
+        });
+        let camera = merged.camera.unwrap();
+        assert_eq!(camera.zoom, 2.0);
+        assert_eq!(camera.yaw, CameraSpec::default().yaw);
+    }
+
+    #[test]
+    fn with_overrides_with_empty_overrides_is_identity() {
+        let spec = scene();
+        let merged = spec.clone().with_overrides(SpecOverrides::default());
+        assert_eq!(merged, spec);
+    }
+
+    // ── Schema generation / drift ──
+
+    #[test]
+    fn schema_matches_committed() {
+        let generated = format!("{}\n", scene_schema_json());
+        let committed_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/scene.json");
+        let committed = std::fs::read_to_string(committed_path)
+            .expect("schemas/scene.json must exist; run the generate_scene_schema example");
+        assert_eq!(
+            generated, committed,
+            "schemas/scene.json drifted from SceneSpec; regenerate it with \
+             `cargo run -p eidolon-core --features serde --example generate_scene_schema`"
+        );
+    }
+}

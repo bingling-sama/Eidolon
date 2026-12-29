@@ -28,6 +28,8 @@ pub mod output;
 mod output_avif;
 pub mod renderer;
 pub mod scene;
+#[cfg(feature = "serde")]
+pub mod spec;
 #[cfg(test)]
 mod test_support;
 mod texture;

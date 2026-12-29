@@ -18,6 +18,11 @@ use std::str::FromStr;
 
 /// Texture kind a check is run against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum CheckKind {
     /// Classic (Steve, 4px arms) skin.
     Classic,
@@ -73,6 +78,11 @@ impl FromStr for CheckKind {
 
 /// Finding severity, ordered `Error > Warn > Info`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum Severity {
     Error,
     Warn,

@@ -5,6 +5,11 @@ use std::str::FromStr;
 
 /// One of the six drawable body parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum BodyPartId {
     Head,
     Body,

@@ -14,6 +14,11 @@ use crate::texture::Texture;
 
 /// How a 2D background image fills the viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum BackgroundFit {
     /// Scale to cover the viewport, cropping overflow. Default.
     #[default]

@@ -4,6 +4,11 @@ use cgmath::{ortho, perspective, Deg, InnerSpace, Matrix4, Point3, Vector3};
 
 /// Lens mode. Free-orbit cameras are perspective by default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum Projection {
     #[default]
     Perspective,
@@ -55,6 +60,11 @@ impl FromStr for Projection {
 
 /// Named, orthographic views of a character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum ViewPreset {
     Front,
     Back,
