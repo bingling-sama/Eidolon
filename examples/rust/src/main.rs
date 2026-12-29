@@ -6,44 +6,43 @@
 //!
 //! Output lands in `examples/rust/out/`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use eidolon::{
+use eidolon_core::{
     back_equipment::{BackEquipment, BackEquipmentKind},
     camera::Camera,
-    character::{Character, DefaultPostures, Posture, SkinType},
+    character::{Character, DefaultPostures, SkinType},
+    error::EidolonError,
     output::{write_output, OutputIntent, StaticFormat},
     renderer::Renderer,
     visibility::BodyPartId,
 };
-use eidolon_core as eidolon;
 
-/// Repo root, derived from `CARGO_MANIFEST_DIR` (works via `cargo run`).
-fn repo_root() -> PathBuf {
-    let p = if let Ok(dir) = std::env::var("CARGO_MANIFEST_DIR") {
-        // CARGO_MANIFEST_DIR points to examples/rust/ — go up two levels.
-        Path::new(&dir).join("../..")
-    } else {
-        // Fallback: assume CWD is already the repo root.
-        PathBuf::from(".")
-    };
-    p.canonicalize().unwrap_or(p)
+/// A camera built from the default and a few explicit framing fields, without
+/// constructing a `Camera` literal.
+fn camera(yaw: f32, pitch: f32, scale: f32) -> Camera {
+    let mut camera = Camera::default();
+    camera.yaw = yaw;
+    camera.pitch = pitch;
+    camera.scale = scale;
+    camera
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
-    let root = repo_root();
-    // Renderer loads OBJs from CWD-relative paths ("resources/slim.obj").
-    std::env::set_current_dir(&root)?;
-
-    let out_dir = root.join("examples/rust/out");
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("out");
     std::fs::create_dir_all(&out_dir)?;
 
     // ── one-time setup: create renderer + load skin ──────────────────
     let renderer = Renderer::new()?;
-    let body = renderer.load_body("resources/bingling_sama.png", SkinType::Classic)?;
-    let back_equipment_atlas = renderer.load_back_equipment_atlas("resources/Turtle_Cape.png")?;
+    let body = renderer.load_body_from_memory(
+        include_bytes!("../../../resources/bingling_sama.png"),
+        SkinType::Classic,
+    )?;
+    let back_equipment_atlas = renderer.load_back_equipment_atlas_from_memory(
+        include_bytes!("../../../resources/Turtle_Cape.png"),
+    )?;
 
     // ── helper: render + save ────────────────────────────────────────
     let save = |name: &str, character: &Character, camera: &Camera, format: StaticFormat| {
@@ -57,11 +56,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             |_: std::time::Duration| renderer.render(character, camera, 800, 600),
         )?;
         println!("  -> {}", written.display());
-        Ok::<(), eidolon::error::EidolonError>(())
+        Ok::<(), EidolonError>(())
     };
 
     // ── default camera ───────────────────────────────────────────────
-    let default_cam = Camera::new();
+    let default_cam = Camera::default();
 
     // ── 1. classic + stand (PNG) ─────────────────────────────────────
     println!("classic-stand");
@@ -109,26 +108,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .expect("character has a body")
         .set_skin_type(SkinType::Slim);
     character.posture = DefaultPostures::WALKING;
-    let cam = Camera {
-        yaw: 200.0,
-        pitch: 95.0,
-        scale: 1.2,
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-    save("slim-walking.png", &character, &cam, StaticFormat::Png)?;
+    save(
+        "slim-walking.png",
+        &character,
+        &camera(200.0, 95.0, 1.2),
+        StaticFormat::Png,
+    )?;
 
     // ── 4. slim + running, zoomed out ────────────────────────────────
     println!("slim-running");
     character.posture = DefaultPostures::RUNNING;
-    let cam = Camera {
-        yaw: 160.0,
-        pitch: 85.0,
-        scale: 0.8,
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-    save("slim-running.png", &character, &cam, StaticFormat::Png)?;
+    save(
+        "slim-running.png",
+        &character,
+        &camera(160.0, 85.0, 0.8),
+        StaticFormat::Png,
+    )?;
 
     // ── 5. slim + running + cape, rear camera ────────────────────────
     println!("slim-running-cape");
@@ -136,40 +131,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         back_equipment_atlas,
         BackEquipmentKind::Cape,
     ));
-    let cam = Camera {
-        yaw: 0.0,
-        pitch: 90.0,
-        scale: 0.9,
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-    save("slim-running-cape.png", &character, &cam, StaticFormat::Png)?;
+    save(
+        "slim-running-cape.png",
+        &character,
+        &camera(0.0, 90.0, 0.9),
+        StaticFormat::Png,
+    )?;
 
-    // ── 6. custom posture (per-joint) + cape ─────────────────────────
+    // ── 6. custom posture (per-joint, set on a Default posture) ──────
     println!("custom-posture");
-    character.posture = Posture {
-        cape_pitch: 10.8,
-        body_pitch: 0.0,
-        elytra_pitch: 15.0,
-        elytra_yaw: 0.5729578,
-        elytra_roll: 15.0,
-        head_yaw: 30.0,
-        head_pitch: -10.0,
-        left_arm_roll: 45.0,
-        left_arm_pitch: -90.0,
-        right_arm_roll: -45.0,
-        right_arm_pitch: 90.0,
-        left_leg_pitch: 20.0,
-        right_leg_pitch: -20.0,
-    };
-    let cam = Camera {
-        yaw: 180.0,
-        pitch: 90.0,
-        scale: 1.0,
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-    save("custom-posture.png", &character, &cam, StaticFormat::Png)?;
+    character.posture = DefaultPostures::STAND;
+    character.posture.head_yaw = 30.0;
+    character.posture.head_pitch = -10.0;
+    character.posture.left_arm_roll = 45.0;
+    character.posture.left_arm_pitch = -90.0;
+    character.posture.right_arm_roll = -45.0;
+    character.posture.right_arm_pitch = 90.0;
+    character.posture.left_leg_pitch = 20.0;
+    character.posture.right_leg_pitch = -20.0;
+    save(
+        "custom-posture.png",
+        &character,
+        &camera(180.0, 90.0, 1.0),
+        StaticFormat::Png,
+    )?;
 
     // -- 7. elytra, rear camera ---------------------------------------
     println!("slim-elytra");
@@ -178,8 +163,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .expect("character has back equipment")
         .set_kind(BackEquipmentKind::Elytra);
     character.posture = DefaultPostures::FLYING;
-    let rear_cam = Camera { yaw: 0.0, ..cam };
-    save("slim-elytra.png", &character, &rear_cam, StaticFormat::Png)?;
+    save(
+        "slim-elytra.png",
+        &character,
+        &camera(0.0, 90.0, 1.0),
+        StaticFormat::Png,
+    )?;
 
     println!("\nDone — {} images in {}", 9, out_dir.display());
     Ok(())

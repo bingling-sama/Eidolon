@@ -15,7 +15,6 @@ path = "src/main.rs"
 [dependencies]
 eidolon-core = { workspace = true, features = ["winit", "serde"] }
 clap.workspace = true
-cgmath.workspace = true
 env_logger.workspace = true
 log.workspace = true
 pollster.workspace = true

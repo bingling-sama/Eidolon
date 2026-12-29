@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use image::{ImageBuffer, Rgba};
 use wgpu::util::DeviceExt;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::window::Window;
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::back_equipment::{BackEquipmentAtlas, BackEquipmentKind};
 use crate::background::{Background, BackgroundFit, BackgroundTexture};
@@ -173,18 +173,25 @@ impl Renderer {
         Self::init_with_device(device, queue, None)
     }
 
-    /// Windowed renderer: creates a surface and optional second pipeline if the swapchain format differs.
+    /// Windowed renderer: creates a surface from a raw-window-handle provider and an optional
+    /// second pipeline if the swapchain format differs.
+    ///
+    /// `window` is any owned value that exposes window + display handles (for example an
+    /// `Arc`-wrapped window from a windowing library); core takes ownership so the handle stays
+    /// valid for the surface's lifetime. `width`/`height` are the initial surface extent.
     #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-    pub fn new_windowed(window: Arc<Window>) -> Result<Self, EidolonError> {
+    pub fn new_windowed<W>(window: W, width: u32, height: u32) -> Result<Self, EidolonError>
+    where
+        W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
+    {
         let instance = wgpu::Instance::default();
         let surface = instance
-            .create_surface(window.clone())
+            .create_surface(window)
             .map_err(|e| EidolonError::gpu(format!("failed to create surface: {e}")))?;
         let (device, queue, adapter) = Self::create_wgpu_device(&instance, Some(&surface))?;
 
-        let size = window.inner_size();
         let (config, surface_format) =
-            Self::windowed_surface_config(&surface, &adapter, &device, size.width, size.height);
+            Self::windowed_surface_config(&surface, &adapter, &device, width, height);
 
         Self::init_with_device(device, queue, Some((surface, config, surface_format)))
     }
@@ -672,10 +679,10 @@ impl Renderer {
         })
     }
 
-    /// Upload a pre-loaded/validated [`RawCapeAtlas`] to GPU texture.
-    pub fn upload_cape_atlas(
+    /// Upload a pre-loaded/validated `RawBackEquipmentAtlas` to GPU texture.
+    pub fn upload_back_equipment_atlas(
         &self,
-        atlas: &crate::assets::RawCapeAtlas,
+        atlas: &crate::assets::RawBackEquipmentAtlas,
     ) -> Result<BackEquipmentAtlas, EidolonError> {
         let texture = Texture::upload_raw(
             &self.device,
@@ -690,7 +697,7 @@ impl Renderer {
         Ok(BackEquipmentAtlas::new(texture, self.context_id))
     }
 
-    /// Upload a pre-loaded/validated [`RawSkin`] to GPU texture.
+    /// Upload a pre-loaded/validated `RawSkin` to GPU texture.
     pub fn upload_skin(
         &self,
         skin: &crate::assets::RawSkin,
@@ -715,8 +722,8 @@ impl Renderer {
         &self,
         path: &str,
     ) -> Result<BackEquipmentAtlas, EidolonError> {
-        let raw = crate::assets::RawCapeAtlas::from_file(path)?;
-        self.upload_cape_atlas(&raw)
+        let raw = crate::assets::RawBackEquipmentAtlas::from_file(path)?;
+        self.upload_back_equipment_atlas(&raw)
     }
 
     /// Load a back-equipment atlas from PNG bytes.
@@ -724,8 +731,8 @@ impl Renderer {
         &self,
         bytes: &[u8],
     ) -> Result<BackEquipmentAtlas, EidolonError> {
-        let raw = crate::assets::RawCapeAtlas::from_memory(bytes)?;
-        self.upload_cape_atlas(&raw)
+        let raw = crate::assets::RawBackEquipmentAtlas::from_memory(bytes)?;
+        self.upload_back_equipment_atlas(&raw)
     }
 
     /// Load a body skin and bind its classic or slim geometry selection.
@@ -1413,16 +1420,6 @@ impl Renderer {
         self.queue.present(output);
 
         Ok(())
-    }
-
-    /// Present one frame to the window surface (expects `new_windowed`).
-    ///
-    /// This single-character entry point cannot carry a [`Background`]; prefer
-    /// [`Renderer::render_scene_frame`] with a [`Scene`] that sets `Scene::background`.
-    #[deprecated(note = "use render_scene_frame with a Scene that carries a background")]
-    pub fn render_frame(&self, character: &Character, camera: &Camera) -> Result<(), EidolonError> {
-        let scene = Scene::with_characters(vec![character.clone()], *camera);
-        self.render_scene_frame(&scene)
     }
 
     /// Set the render pass clear color (RGBA, 0.0–1.0). Default is transparent black.

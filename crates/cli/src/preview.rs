@@ -111,9 +111,9 @@ impl PreviewApp {
             None
         };
 
+        let size = window.inner_size();
         #[cfg(windows)]
         let mut renderer = if let Some(composition) = &composition {
-            let size = window.inner_size();
             unsafe {
                 Renderer::new_windowed_composition(composition.as_ptr(), size.width, size.height)
             }?
@@ -123,14 +123,14 @@ impl PreviewApp {
                     "DX12 or DirectComposition is unavailable; using an opaque preview background"
                 );
             }
-            let mut renderer = Renderer::new_windowed(window.clone())?;
+            let mut renderer = Renderer::new_windowed(window.clone(), size.width, size.height)?;
             renderer.set_clear_color(0.094, 0.106, 0.129, 1.0);
             renderer
         };
 
         #[cfg(not(windows))]
         let mut renderer = {
-            let mut renderer = Renderer::new_windowed(window.clone())?;
+            let mut renderer = Renderer::new_windowed(window.clone(), size.width, size.height)?;
             // The renderer clears to transparent black by default, which is what the offscreen
             // PNG path wants. An opaque window needs its own backdrop.
             if !self.transparent {
@@ -139,7 +139,6 @@ impl PreviewApp {
             renderer
         };
 
-        let size = window.inner_size();
         renderer.resize(size.width, size.height);
         #[cfg(windows)]
         if let Some(composition) = &composition {

@@ -2,8 +2,6 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
-use cgmath::Point3;
-
 use crate::animation::{
     least_common_multiple, wrap, AnimationClock, AnimationPreset, CharacterAnimation, LoopMode,
 };
@@ -308,9 +306,9 @@ impl Scene {
     }
 
     /// Compute the world-space axis-aligned bounding box enclosing all characters in the scene.
-    pub fn compute_bounding_box(&self) -> (Point3<f32>, Point3<f32>) {
+    pub fn compute_bounding_box(&self) -> ([f32; 3], [f32; 3]) {
         if self.entries.is_empty() {
-            return (Point3::new(-0.5, 0.0, -0.5), Point3::new(0.5, 2.0, 0.5));
+            return ([-0.5, 0.0, -0.5], [0.5, 2.0, 0.5]);
         }
 
         let mut min_x = f32::INFINITY;
@@ -335,31 +333,28 @@ impl Scene {
             };
             let radius = 0.6;
 
-            min_x = min_x.min(pos.x - radius);
-            max_x = max_x.max(pos.x + radius);
-            min_y = min_y.min(pos.y);
-            max_y = max_y.max(pos.y + height);
-            min_z = min_z.min(pos.z - radius);
-            max_z = max_z.max(pos.z + radius);
+            min_x = min_x.min(pos[0] - radius);
+            max_x = max_x.max(pos[0] + radius);
+            min_y = min_y.min(pos[1]);
+            max_y = max_y.max(pos[1] + height);
+            min_z = min_z.min(pos[2] - radius);
+            max_z = max_z.max(pos[2] + radius);
         }
 
-        (
-            Point3::new(min_x, min_y, min_z),
-            Point3::new(max_x, max_y, max_z),
-        )
+        ([min_x, min_y, min_z], [max_x, max_y, max_z])
     }
 
     /// Automatically adjust camera zoom/scale and center target to frame all characters.
     pub fn auto_frame_camera(&mut self, fov_deg: f32, aspect_ratio: f32) {
         let (min, max) = self.compute_bounding_box();
-        let center_x = (min.x + max.x) * 0.5;
-        let center_y = (min.y + max.y) * 0.5;
-        let center_z = (min.z + max.z) * 0.5;
+        let center_x = (min[0] + max[0]) * 0.5;
+        let center_y = (min[1] + max[1]) * 0.5;
+        let center_z = (min[2] + max[2]) * 0.5;
         self.camera.target = [center_x, center_y, center_z];
 
-        let extent_x = (max.x - min.x) * 0.5;
-        let extent_y = (max.y - min.y) * 0.5;
-        let extent_z = (max.z - min.z) * 0.5;
+        let extent_x = (max[0] - min[0]) * 0.5;
+        let extent_y = (max[1] - min[1]) * 0.5;
+        let extent_z = (max[2] - min[2]) * 0.5;
         let radius = extent_x.max(extent_y).max(extent_z).max(0.5);
 
         let half_fovy = (fov_deg.max(1.0) * 0.5).to_radians();
@@ -383,7 +378,6 @@ impl Default for Scene {
 mod tests {
     use super::*;
     use crate::animation::AnimationSchedule;
-    use cgmath::Vector3;
 
     fn millis(millis: u64) -> Duration {
         Duration::from_millis(millis)
@@ -642,20 +636,20 @@ mod tests {
     fn scene_bounding_box_and_auto_frame() {
         let mut scene = Scene::default();
         let (min, max) = scene.compute_bounding_box();
-        assert_eq!(min, Point3::new(-0.5, 0.0, -0.5));
-        assert_eq!(max, Point3::new(0.5, 2.0, 0.5));
+        assert_eq!(min, [-0.5, 0.0, -0.5]);
+        assert_eq!(max, [0.5, 2.0, 0.5]);
 
         let mut c1 = character();
-        c1.position = Vector3::new(-2.0, 0.0, 0.0);
+        c1.position = [-2.0, 0.0, 0.0];
         let mut c2 = character();
-        c2.position = Vector3::new(2.0, 0.0, 0.0);
+        c2.position = [2.0, 0.0, 0.0];
 
         scene.add_character(c1);
         scene.add_character(c2);
 
         let (min2, max2) = scene.compute_bounding_box();
-        assert!(min2.x <= -2.5);
-        assert!(max2.x >= 2.5);
+        assert!(min2[0] <= -2.5);
+        assert!(max2[0] >= 2.5);
 
         let initial_scale = scene.camera.scale;
         scene.auto_frame_camera(60.0, 16.0 / 9.0);

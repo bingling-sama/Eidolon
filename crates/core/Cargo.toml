@@ -23,7 +23,7 @@ harness = false
 
 [features]
 default = []
-winit = ["dep:winit"]
+winit = ["dep:raw-window-handle"]
 webgl = ["wgpu/webgl"]
 serde = ["dep:serde", "dep:schemars", "dep:serde_json"]
 
@@ -36,7 +36,7 @@ bytemuck.workspace = true
 image = { workspace = true, features = ["default"] }
 cgmath.workspace = true
 tobj.workspace = true
-winit = { workspace = true, optional = true }
+raw-window-handle = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 schemars = { version = "0.8", features = ["derive"], optional = true }
 serde_json = { workspace = true, optional = true }

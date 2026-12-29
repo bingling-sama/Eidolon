@@ -988,7 +988,6 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 name = "eidolon-cli"
 version = "0.0.6-alpha.0"
 dependencies = [
- "cgmath",
  "clap",
  "eidolon-core",
  "env_logger",
@@ -1020,6 +1019,7 @@ dependencies = [
  "png",
  "pollster",
  "quantette",
+ "raw-window-handle",
  "rgb",
  "schemars",
  "serde",
@@ -1029,7 +1029,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "webp-animation",
  "wgpu",
- "winit",
  "zenravif",
 ]
 
@@ -1047,7 +1046,6 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "base64",
- "cgmath",
  "clap",
  "crossbeam-channel",
  "eidolon-core",

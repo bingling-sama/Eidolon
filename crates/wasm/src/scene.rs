@@ -119,9 +119,9 @@ impl CanvasScene {
     pub fn set_character_position(
         &mut self,
         id: CharacterId,
-        position: cgmath::Vector3<f32>,
+        position: [f32; 3],
     ) -> Result<(), EidolonError> {
-        if !position.x.is_finite() || !position.y.is_finite() || !position.z.is_finite() {
+        if !position.iter().all(|value| value.is_finite()) {
             return Err(EidolonError::invalid_value(
                 "character position must be finite",
             ));
@@ -134,9 +134,9 @@ impl CanvasScene {
     pub fn set_character_rotation(
         &mut self,
         id: CharacterId,
-        rotation: cgmath::Vector3<f32>,
+        rotation: [f32; 3],
     ) -> Result<(), EidolonError> {
-        if !rotation.x.is_finite() || !rotation.y.is_finite() || !rotation.z.is_finite() {
+        if !rotation.iter().all(|value| value.is_finite()) {
             return Err(EidolonError::invalid_value(
                 "character rotation must be finite",
             ));
@@ -146,12 +146,12 @@ impl CanvasScene {
     }
 
     /// A character's current world position.
-    pub fn character_position(&self, id: CharacterId) -> Result<cgmath::Vector3<f32>, EidolonError> {
+    pub fn character_position(&self, id: CharacterId) -> Result<[f32; 3], EidolonError> {
         Ok(self.controller.scene().get(id)?.position)
     }
 
     /// A character's current world rotation in degrees.
-    pub fn character_rotation(&self, id: CharacterId) -> Result<cgmath::Vector3<f32>, EidolonError> {
+    pub fn character_rotation(&self, id: CharacterId) -> Result<[f32; 3], EidolonError> {
         Ok(self.controller.scene().get(id)?.rotation)
     }
 
@@ -581,7 +581,7 @@ mod tests {
         assert_ne!(framed, Camera::default());
 
         // Moving a character or resizing the canvas does not reframe.
-        scene.character_mut(first).unwrap().position.x = 6.0;
+        scene.character_mut(first).unwrap().position[0] = 6.0;
         scene.set_canvas_size(300, 600);
         assert_eq!(*scene.camera(), framed);
 
@@ -636,26 +636,18 @@ mod tests {
         let mut scene = CanvasScene::new(CANVAS);
         let id = scene.add(character(&renderer));
 
-        scene
-            .set_character_position(id, cgmath::Vector3::new(1.0, 2.0, 3.0))
-            .unwrap();
-        assert_eq!(
-            scene.character_position(id).unwrap(),
-            cgmath::Vector3::new(1.0, 2.0, 3.0)
-        );
+        scene.set_character_position(id, [1.0, 2.0, 3.0]).unwrap();
+        assert_eq!(scene.character_position(id).unwrap(), [1.0, 2.0, 3.0]);
 
         scene
-            .set_character_rotation(id, cgmath::Vector3::new(10.0, 20.0, 30.0))
+            .set_character_rotation(id, [10.0, 20.0, 30.0])
             .unwrap();
-        assert_eq!(
-            scene.character_rotation(id).unwrap(),
-            cgmath::Vector3::new(10.0, 20.0, 30.0)
-        );
+        assert_eq!(scene.character_rotation(id).unwrap(), [10.0, 20.0, 30.0]);
 
         for invalid in [
-            cgmath::Vector3::new(f32::NAN, 0.0, 0.0),
-            cgmath::Vector3::new(0.0, f32::INFINITY, 0.0),
-            cgmath::Vector3::new(0.0, 0.0, f32::NEG_INFINITY),
+            [f32::NAN, 0.0, 0.0],
+            [0.0, f32::INFINITY, 0.0],
+            [0.0, 0.0, f32::NEG_INFINITY],
         ] {
             assert!(matches!(
                 scene.set_character_position(id, invalid),
@@ -666,14 +658,8 @@ mod tests {
                 Err(EidolonError::InvalidValue { .. })
             ));
         }
-        assert_eq!(
-            scene.character_position(id).unwrap(),
-            cgmath::Vector3::new(1.0, 2.0, 3.0)
-        );
-        assert_eq!(
-            scene.character_rotation(id).unwrap(),
-            cgmath::Vector3::new(10.0, 20.0, 30.0)
-        );
+        assert_eq!(scene.character_position(id).unwrap(), [1.0, 2.0, 3.0]);
+        assert_eq!(scene.character_rotation(id).unwrap(), [10.0, 20.0, 30.0]);
     }
 
     #[test]
@@ -687,23 +673,36 @@ mod tests {
         camera.scale = 1.0;
 
         let before = scene.character_position(id).unwrap();
-        let center = cgmath::Vector3::new(before.x, before.y + 1.1, before.z);
-        let expected = scene.camera().pan_offset(20.0, 10.0, CANVAS.1, center);
+        let center = cgmath::Vector3::new(before[0], before[1] + 1.1, before[2]);
+        let expected =
+            cgmath::Vector3::from(scene.camera().pan_offset(20.0, 10.0, CANVAS.1, center.into()));
         scene.pan_character(id, 20.0, 10.0, CANVAS.1).unwrap();
         let after = scene.character_position(id).unwrap();
-        assert!((after - before - expected).magnitude() < 1.0e-6);
+        assert!(
+            (cgmath::Vector3::from(after) - cgmath::Vector3::from(before) - expected).magnitude()
+                < 1.0e-6
+        );
 
         // Depth is measured at the silhouette centre, so a pitched camera gives a
         // different scale than the feet origin would.
         let pitched = scene.choose_camera();
         pitched.pitch = 45.0;
-        let center_after = cgmath::Vector3::new(after.x, after.y + 1.1, after.z);
-        let expected_pitched = scene.camera().pan_offset(20.0, 0.0, CANVAS.1, center_after);
-        let feet_expected = scene.camera().pan_offset(20.0, 0.0, CANVAS.1, after);
+        let center_after = cgmath::Vector3::new(after[0], after[1] + 1.1, after[2]);
+        let expected_pitched = cgmath::Vector3::from(
+            scene
+                .camera()
+                .pan_offset(20.0, 0.0, CANVAS.1, center_after.into()),
+        );
+        let feet_expected =
+            cgmath::Vector3::from(scene.camera().pan_offset(20.0, 0.0, CANVAS.1, after));
         assert!((expected_pitched.x - feet_expected.x).abs() > 1.0e-4);
         scene.pan_character(id, 20.0, 0.0, CANVAS.1).unwrap();
         let after_pitched = scene.character_position(id).unwrap();
-        assert!((after_pitched - after - expected_pitched).magnitude() < 1.0e-6);
+        assert!(
+            (cgmath::Vector3::from(after_pitched) - cgmath::Vector3::from(after) - expected_pitched)
+                .magnitude()
+                < 1.0e-6
+        );
 
         // Non-finite deltas and a zero viewport are rejected without moving the character.
         for call in [
