@@ -1,6 +1,6 @@
 # Core WASM bindings feature
 
-Status: accepted
+Status: superseded by [ADR 0006](0006-wasm-bindings-crate.md).
 
 Eidolon will own its browser bindings in the core crate behind an explicit `wasm` Cargo feature. When targeting `wasm32` with that feature enabled, `src/wasm.rs` exposes the existing `CanvasRenderer` class through `wasm-bindgen`; the crate produces both `rlib` and `cdylib` outputs. The browser example keeps its HTML, JavaScript, CSS, and e2e tests, but no longer maintains a second Rust crate or bindings implementation.
 
