@@ -307,7 +307,7 @@ function startAnimation(time) {
 function animationTime() {
   const elapsed = renderer.animationTime() - playbackStart;
   const duration = renderer.animationDuration();
-  const looping = renderer.loopMode(characterId) === "loop";
+  const looping = hasModel() && renderer.loopMode(characterId) === "loop";
   return looping ? elapsed % duration : Math.min(elapsed, duration);
 }
 
@@ -318,6 +318,7 @@ function updatePlaybackControls() {
 }
 
 function updatePlayButton() {
+  if (!renderer) return;
   const playing = renderer.animationPlaying();
   btnPlay.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
   btnPlay.setAttribute("aria-label", playing ? "Pause Animation" : "Play Animation");

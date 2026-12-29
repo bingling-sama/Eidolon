@@ -125,6 +125,7 @@ impl CanvasRenderer {
 
     /// Stage raw texture bytes under `key` so `loadScene` can resolve a spec's texture
     /// references. Returns the key.
+    #[wasm_bindgen(js_name = registerTexture)]
     pub fn register_texture(&mut self, key: String, bytes: &[u8]) -> Result<(), WasmError> {
         if key.trim().is_empty() {
             return Err(EidolonError::invalid_value("texture key must not be empty").into());
@@ -138,6 +139,7 @@ impl CanvasRenderer {
     /// Every `texture` reference must already be staged with `registerTexture`. The camera,
     /// background and characters are rebuilt; the current canvas size and background fit are
     /// kept.
+    #[wasm_bindgen(js_name = loadScene)]
     pub fn load_scene(&mut self, spec: JsValue) -> Result<(), WasmError> {
         let spec = parse_scene_spec(&spec)?;
         spec.validate()?;
@@ -214,6 +216,7 @@ impl CanvasRenderer {
     /// Texture references are the keys staged via `registerTexture` (or the auto-generated keys
     /// used by `addCharacter`), so the result round-trips through `loadScene` as long as the
     /// texture table is unchanged.
+    #[wasm_bindgen(js_name = toSceneSpec)]
     pub fn to_scene_spec(&self) -> Result<String, WasmError> {
         let scene = self.scene.scene();
         let camera = &scene.camera;
