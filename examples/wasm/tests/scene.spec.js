@@ -212,7 +212,7 @@ test("loadScene and toSceneSpec round-trip a scene through SceneSpec", async ({ 
       characters: [{
         texture: "skin:steve",
         skinType: "classic",
-        posture: "idle",
+        animation: "idle",
         loopMode: "loop",
         visibility: {
           head: { inner: true, outer: true },
