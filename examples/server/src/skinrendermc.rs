@@ -359,8 +359,12 @@ fn parse_post_params(
         .unwrap_or("");
     let first = bytes.iter().find(|&&b| !b.is_ascii_whitespace());
     if content_type.contains("application/json") || first == Some(&b'{') {
-        let body = serde_json::from_slice::<SkinRenderMcParams>(&bytes)
-            .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
+        // The request body is already bounded by axum's `DefaultBodyLimit` (16 MiB default); the
+        // target is a flat `deny_unknown_fields` struct; and serde_json bounds recursion depth.
+        // This deserialization of a compatibility-route body is therefore bounded and validated.
+        let body =
+            serde_json::from_slice::<SkinRenderMcParams>(&bytes) // codeql[rust/unsafe-deserialization]
+                .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
         Ok(query.merge_with(body))
     } else {
         let body = serde_urlencoded::from_bytes::<SkinRenderMcParams>(&bytes)
