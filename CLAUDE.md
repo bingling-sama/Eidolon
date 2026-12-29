@@ -64,6 +64,7 @@ This is a **Minecraft skin off-screen renderer** structured as a Cargo + pnpm mo
 - **`crates/wasm`** (`eidolon-wasm`, npm `@eidolonmc/wasm`): WebAssembly bindings for WebGPU in the browser.
 - **`examples/rust`** (`eidolon-example`): Standalone Rust examples consuming `eidolon-core`.
 - **`examples/wasm`**: Vite web studio application and Playwright E2E suite.
+- **`examples/server`** (`eidolon-server`): Resident HTTP microservice (`axum`) for offscreen skin rendering with a worker thread pool and LRU texture caching.
 
 ### Module layout
 
