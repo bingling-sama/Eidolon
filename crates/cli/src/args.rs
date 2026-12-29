@@ -234,11 +234,11 @@ pub fn resolve_render_output(
 #[derive(Parser, Debug)]
 pub struct SceneArgs {
     /// Use slim arm geometry (Alex-style, 3px arms). Default is classic (Steve, 4px).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub slim: bool,
 
     /// Render a Minecraft-style player name above the model.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub nametag: Option<String>,
 
     /// Hide nametag pixels completely when they are behind scene geometry.
@@ -246,11 +246,11 @@ pub struct SceneArgs {
     pub disable_nametag_see_through: bool,
 
     /// Render a cape using the specified 64x32 PNG texture.
-    #[arg(long, conflicts_with = "elytra")]
+    #[arg(long, conflicts_with_all = ["elytra", "scene_config"])]
     pub cape: Option<String>,
 
     /// Render elytra using the specified 64x32 PNG texture.
-    #[arg(long, conflicts_with = "cape")]
+    #[arg(long, conflicts_with_all = ["cape", "scene_config"])]
     pub elytra: Option<String>,
 
     /// Hide all inner/base body meshes. Cannot be combined with --scene-config.
@@ -266,15 +266,15 @@ pub struct SceneArgs {
     pub hide_parts: Vec<BodyPartCli>,
 
     /// Override the posture's cape pitch in degrees.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub cape_pitch: Option<f32>,
 
     /// Override the posture's elytra pitch in degrees.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub elytra_pitch: Option<f32>,
 
     /// Override the posture's elytra opening angle in degrees.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub elytra_spread: Option<f32>,
 
     /// Named orthographic camera view: front, back, left, right, top, isometric.
@@ -306,7 +306,7 @@ pub struct SceneArgs {
     pub background_fit: BackgroundFitCli,
 
     /// Action posture: idle, walk, run, wave, fly.
-    #[arg(long, value_enum, default_value_t = PostureCli::Idle)]
+    #[arg(long, value_enum, default_value_t = PostureCli::Idle, conflicts_with = "scene_config")]
     pub posture: PostureCli,
 
     // ── per-joint overrides (power-user; shown in --help --long) ──
@@ -328,18 +328,48 @@ pub struct SceneArgs {
     pub right_leg_pitch: Option<f32>,
 
     // ── world-space transform (power-user) ──
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub pos_x: f32,
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub pos_y: f32,
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub pos_z: f32,
 
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub rot_x: f32,
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub rot_y: f32,
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub rot_z: f32,
 }
 
@@ -350,8 +380,12 @@ pub enum Command {
     /// Static output accepts PNG or WebP. With --animate, output accepts
     /// GIF or Animated WebP.
     Render {
-        /// Path to the skin PNG file. Required unless --scene-config is specified.
-        #[arg(required_unless_present = "scene_config")]
+        /// Path to the skin PNG file. Required unless --scene-config is specified, and mutually
+        /// exclusive with it (the config names its own skins).
+        #[arg(
+            required_unless_present = "scene_config",
+            conflicts_with = "scene_config"
+        )]
         skin: Option<String>,
 
         /// Path to scene configuration file (JSON or TOML).
@@ -360,6 +394,15 @@ pub enum Command {
 
         /// Output path. Defaults to output.png, or output.webp with --animate.
         output: Option<String>,
+
+        /// Output path, as an alternative to the positional OUTPUT argument.
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "PATH",
+            conflicts_with = "output"
+        )]
+        output_flag: Option<String>,
 
         #[command(flatten)]
         viewport: ViewportArgs,
@@ -526,6 +569,121 @@ mod tests {
         }
     }
 
+    // ── #93: --scene-config must never reuse the positional skin as output ──
+
+    #[test]
+    fn cli_scene_config_rejects_positional_skin() {
+        // With --scene-config the characters come from the config, so a positional SKIN is
+        // rejected up front instead of being silently reused as the output path (which used to
+        // overwrite the source skin).
+        assert!(Args::try_parse_from([
+            "eidolon",
+            "render",
+            "--scene-config",
+            "cfg.toml",
+            "skin.png",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn cli_scene_config_conflicts_with_single_skin_flags() {
+        for flags in [
+            &["--posture", "wave"][..],
+            &["--slim"][..],
+            &["--nametag", "Steve"][..],
+            &["--cape", "cape.png"][..],
+            &["--elytra", "cape.png"][..],
+            &["--cape-pitch", "25"][..],
+            &["--elytra-pitch", "18"][..],
+            &["--elytra-spread", "42"][..],
+            &["--pos-x", "1"][..],
+            &["--pos-y", "1"][..],
+            &["--pos-z", "1"][..],
+            &["--rot-x", "1"][..],
+            &["--rot-y", "1"][..],
+            &["--rot-z", "1"][..],
+        ] {
+            let mut argv = vec!["eidolon", "render", "--scene-config", "cfg.toml"];
+            argv.extend_from_slice(flags);
+            assert!(
+                Args::try_parse_from(argv).is_err(),
+                "{flags:?} should conflict with --scene-config"
+            );
+        }
+    }
+
+    #[test]
+    fn cli_scene_config_output_only_via_output_flag() {
+        // With --scene-config the output is named by -o/--output; the positional OUTPUT is
+        // unreachable because SKIN conflicts with --scene-config.
+        let args = Args::try_parse_from([
+            "eidolon",
+            "render",
+            "--scene-config",
+            "cfg.toml",
+            "--output",
+            "out.png",
+        ])
+        .expect("--output should name the output with --scene-config");
+        let Command::Render {
+            skin,
+            scene_config,
+            output,
+            output_flag,
+            ..
+        } = args.command
+        else {
+            panic!("Expected Render");
+        };
+        assert_eq!(skin, None);
+        assert_eq!(scene_config, Some(PathBuf::from("cfg.toml")));
+        assert_eq!(output, None);
+        assert_eq!(output_flag, Some("out.png".to_owned()));
+
+        let args = Args::try_parse_from([
+            "eidolon",
+            "render",
+            "--scene-config",
+            "cfg.toml",
+            "-o",
+            "out.webp",
+        ])
+        .expect("-o should name the output with --scene-config");
+        let Command::Render {
+            output,
+            output_flag,
+            ..
+        } = args.command
+        else {
+            panic!("Expected Render");
+        };
+        assert_eq!(output, None);
+        assert_eq!(output_flag, Some("out.webp".to_owned()));
+
+        // Without --scene-config the positional OUTPUT still works, but -o and the positional
+        // OUTPUT are mutually exclusive.
+        let args = Args::try_parse_from(["eidolon", "render", "skin.png", "out.png"])
+            .expect("positional output should still parse");
+        let Command::Render { output, .. } = args.command else {
+            panic!("Expected Render");
+        };
+        assert_eq!(output, Some("out.png".to_owned()));
+    }
+
+    #[test]
+    fn cli_output_flag_conflicts_with_positional_output() {
+        assert!(Args::try_parse_from([
+            "eidolon",
+            "render",
+            "skin.png",
+            "out.png",
+            "-o",
+            "other.png",
+        ])
+        .is_err());
+    }
+
     #[test]
     fn cli_render_minimal() {
         let args =
@@ -535,6 +693,7 @@ mod tests {
                 skin,
                 scene_config,
                 output,
+                output_flag,
                 viewport,
                 scene,
                 animation,
@@ -542,6 +701,7 @@ mod tests {
                 assert_eq!(skin, Some("skin.png".to_owned()));
                 assert_eq!(scene_config, None);
                 assert_eq!(output, None);
+                assert_eq!(output_flag, None);
                 assert_eq!(viewport.width, 800);
                 assert_eq!(viewport.height, 600);
                 assert_eq!(scene.cam_yaw, None);
@@ -603,6 +763,7 @@ mod tests {
                 skin,
                 scene_config,
                 output,
+                output_flag,
                 viewport,
                 scene,
                 animation,
@@ -610,6 +771,7 @@ mod tests {
                 assert_eq!(skin, Some("skin.png".to_owned()));
                 assert_eq!(scene_config, None);
                 assert_eq!(output, None);
+                assert_eq!(output_flag, None);
                 assert_eq!(scene.posture, PostureCli::Idle);
                 assert!(animation.animate);
                 assert_eq!(animation.fps, 30);

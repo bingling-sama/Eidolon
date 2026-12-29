@@ -12,41 +12,42 @@ eidolon render [OPTIONS] <SKIN> [OUTPUT]
 
 **Positional arguments:**
 
-| Arg        | Description                                                                   | Default                                         |
-| ---------- | ----------------------------------------------------------------------------- | ----------------------------------------------- |
-| `<SKIN>`   | Path to the skin PNG file. Required unless `--scene-config` is specified      | _(required unless --scene-config)_              |
-| `[OUTPUT]` | Output path. Static: `.png`/`.webp`; animated: `.gif`/`.webp`/`.apng`/`.avif` | `output.png`, or `output.webp` with `--animate` |
+| Arg        | Description                                                                                                    | Default                                         |
+| ---------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `<SKIN>`   | Path to the skin PNG file. Required unless `--scene-config` is specified, and mutually exclusive with it       | _(required unless --scene-config)_              |
+| `[OUTPUT]` | Output path. Static: `.png`/`.webp`; animated: `.gif`/`.webp`/`.apng`/`.avif`. Also settable via `-o/--output` | `output.png`, or `output.webp` with `--animate` |
 
 **Options:**
 
-| Flag                            | Description                                                                                                 | Default                       |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `--scene-config <PATH>`         | Path to scene configuration file (JSON or TOML)                                                             | _(none)_                      |
-| `--width <PX>`                  | Output width in pixels                                                                                      | `800`                         |
-| `--height <PX>`                 | Output height in pixels                                                                                     | `600`                         |
-| `--animate`                     | Render a complete animation cycle of every character instead of one frame                                   | _(disabled)_                  |
-| `--fps <1..60>`                 | Animation frame rate; requires `--animate`                                                                  | `30`                          |
-| `--speed <0.25..4.0>`           | Animation playback speed; requires `--animate`                                                              | `1.0`                         |
-| `--loop-count <N>`              | Animation loop metadata; `0` means infinite; requires `--animate`                                           | `0`                           |
-| `--slim`                        | Use slim arm geometry (Alex-style, 3px arms)                                                                | _(classic, 4px)_              |
-| `--nametag <TEXT>`              | Render a Minecraft-style player name above the model                                                        | _(hidden)_                    |
-| `--disable-nametag-see-through` | Fully hide nametag pixels occluded by scene geometry                                                        | _(translucent when occluded)_ |
-| `--cape <PNG>`                  | Render a Cape using the specified Back equipment atlas                                                      | _(no cape)_                   |
-| `--elytra <PNG>`                | Render elytra using a 2:1 cape atlas (64x32 or HD)                                                          | _(no elytra)_                 |
-| `--hide-inner`                  | Hide all base skin meshes; cannot be combined with `--scene-config`                                         | _(disabled)_                  |
-| `--hide-outer`                  | Hide all overlay meshes; cannot be combined with `--scene-config`                                           | _(disabled)_                  |
-| `--hide-parts <PARTS>`          | Hide both layers of comma-separated parts: `head`, `body`, `right-arm`, `left-arm`, `right-leg`, `left-leg` | _(none)_                      |
-| `--cape-pitch <DEG>`            | Override the selected posture's cape angle                                                                  | _(posture value)_             |
-| `--elytra-pitch <DEG>`          | Override the selected posture's elytra pitch                                                                | _(posture value)_             |
-| `--elytra-spread <DEG>`         | Override the selected posture's elytra opening angle                                                        | _(posture value)_             |
-| `--view <PRESET>`               | Orthographic view: `front`, `back`, `left`, `right`, `top`, `isometric`                                     | _(perspective)_               |
-| `--cam-yaw <DEG>`               | Camera orbit yaw in degrees                                                                                 | `180`                         |
-| `--cam-pitch <DEG>`             | Camera orbit pitch in degrees                                                                               | `90`                          |
-| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0                                | _(frame all characters)_      |
-| `--background-image <PATH>`     | 2D background image (PNG/JPEG/WebP/…) rendered behind the scene                                             | _(backdrop color only)_       |
-| `--panorama <PATH>`             | Equirectangular panorama that follows camera yaw/pitch (translation ignored)                                | _(backdrop color only)_       |
-| `--background-fit <FIT>`        | `cover`, `contain`, or `stretch` for `--background-image` (requires it)                                     | `cover`                       |
-| `--posture <ACTION>`            | Action: `idle`, `walk`, `run`, `wave`, `fly`                                                                | `idle`                        |
+| Flag                            | Description                                                                                                    | Default                                         |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `--scene-config <PATH>`         | Path to scene configuration file (JSON or TOML)                                                                | _(none)_                                        |
+| `-o, --output <PATH>`           | Output path, as an alternative to the positional `[OUTPUT]`; required to name the output with `--scene-config` | `output.png`, or `output.webp` with `--animate` |
+| `--width <PX>`                  | Output width in pixels                                                                                         | `800`                                           |
+| `--height <PX>`                 | Output height in pixels                                                                                        | `600`                                           |
+| `--animate`                     | Render a complete animation cycle of every character instead of one frame                                      | _(disabled)_                                    |
+| `--fps <1..60>`                 | Animation frame rate; requires `--animate`                                                                     | `30`                                            |
+| `--speed <0.25..4.0>`           | Animation playback speed; requires `--animate`                                                                 | `1.0`                                           |
+| `--loop-count <N>`              | Animation loop metadata; `0` means infinite; requires `--animate`                                              | `0`                                             |
+| `--slim`                        | Use slim arm geometry (Alex-style, 3px arms)                                                                   | _(classic, 4px)_                                |
+| `--nametag <TEXT>`              | Render a Minecraft-style player name above the model                                                           | _(hidden)_                                      |
+| `--disable-nametag-see-through` | Fully hide nametag pixels occluded by scene geometry                                                           | _(translucent when occluded)_                   |
+| `--cape <PNG>`                  | Render a Cape using the specified Back equipment atlas                                                         | _(no cape)_                                     |
+| `--elytra <PNG>`                | Render elytra using a 2:1 cape atlas (64x32 or HD)                                                             | _(no elytra)_                                   |
+| `--hide-inner`                  | Hide all base skin meshes; cannot be combined with `--scene-config`                                            | _(disabled)_                                    |
+| `--hide-outer`                  | Hide all overlay meshes; cannot be combined with `--scene-config`                                              | _(disabled)_                                    |
+| `--hide-parts <PARTS>`          | Hide both layers of comma-separated parts: `head`, `body`, `right-arm`, `left-arm`, `right-leg`, `left-leg`    | _(none)_                                        |
+| `--cape-pitch <DEG>`            | Override the selected posture's cape angle                                                                     | _(posture value)_                               |
+| `--elytra-pitch <DEG>`          | Override the selected posture's elytra pitch                                                                   | _(posture value)_                               |
+| `--elytra-spread <DEG>`         | Override the selected posture's elytra opening angle                                                           | _(posture value)_                               |
+| `--view <PRESET>`               | Orthographic view: `front`, `back`, `left`, `right`, `top`, `isometric`                                        | _(perspective)_                                 |
+| `--cam-yaw <DEG>`               | Camera orbit yaw in degrees                                                                                    | `180`                                           |
+| `--cam-pitch <DEG>`             | Camera orbit pitch in degrees                                                                                  | `90`                                            |
+| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0                                   | _(frame all characters)_                        |
+| `--background-image <PATH>`     | 2D background image (PNG/JPEG/WebP/…) rendered behind the scene                                                | _(backdrop color only)_                         |
+| `--panorama <PATH>`             | Equirectangular panorama that follows camera yaw/pitch (translation ignored)                                   | _(backdrop color only)_                         |
+| `--background-fit <FIT>`        | `cover`, `contain`, or `stretch` for `--background-image` (requires it)                                        | `cover`                                         |
+| `--posture <ACTION>`            | Action: `idle`, `walk`, `run`, `wave`, `fly`                                                                   | `idle`                                          |
 
 **Power-user options** (show in `--help` but not `-h`):
 
@@ -103,8 +104,8 @@ eidolon render skin.png --panorama sky.jpg --cam-yaw 90 --cam-pitch 60
 # Override individual joints on top of a posture preset
 eidolon render skin.png --posture walk --head-pitch 15 --left-arm-roll 30
 
-# Render multi-character scene from configuration (JSON or TOML)
-eidolon render --scene-config scene.json output.png
+# Render multi-character scene from configuration (JSON or TOML); the output is named with -o/--output
+eidolon render --scene-config scene.json -o output.png
 
 # Animated exports (GIF, Animated WebP, APNG, AVIF)
 eidolon render skin.png walk.gif --animate --posture walk

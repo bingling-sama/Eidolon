@@ -13,8 +13,11 @@ cargo run -- render [选项] <皮肤 PNG> [输出]
 选项：
 
 - `[输出]` 静态输出接受 `.png`/`.webp`；动画输出接受 `.gif`/`.webp`/`.apng`/`.avif`。静态默认
-  `output.png`，`--animate` 时默认 `output.webp`
-- `--scene-config <PATH>` 场景配置文件路径（JSON 或 TOML）。提供时 `<皮肤 PNG>` 可选
+  `output.png`，`--animate` 时默认 `output.webp`。也可用 `-o/--output` 指定
+- `--scene-config <PATH>` 场景配置文件路径（JSON 或 TOML）。提供时 `<皮肤 PNG>` 省略，且与
+  `<皮肤 PNG>` 互斥；此时输出只能用 `-o/--output` 指定（否则默认 `output.png`/`output.webp`）
+- `-o, --output <PATH>` 输出路径，等价于位置参数 `[输出]`；与位置参数 `[输出]` 互斥。使用
+  `--scene-config` 时必须用它指定输出
 - `--width <PX>` 输出宽度（像素）。默认：`800`
 - `--height <PX>` 输出高度（像素）。默认：`600`
 - `--animate` 输出所有角色的一个完整动画周期，而不是单帧
@@ -63,7 +66,7 @@ cargo run -- render resources/bingling_sama.png --nametag Steve
 cargo run -- render resources/bingling_sama.png --nametag Steve --disable-nametag-see-through
 cargo run -- render resources/bingling_sama.png --hide-outer
 cargo run -- render resources/bingling_sama.png --hide-parts body,right-arm,left-arm,right-leg,left-leg
-cargo run -- render --scene-config scene.json output.png
+cargo run -- render --scene-config scene.json -o output.png
 
 # 角色之后的 2D 背景图（与 --panorama 互斥）
 cargo run -- render resources/bingling_sama.png --background-image bg.png --background-fit contain

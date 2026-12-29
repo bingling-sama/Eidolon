@@ -22,13 +22,10 @@ pub fn run_render(
     scene: SceneArgs,
     animation: RenderAnimationArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let effective_output = if scene_config.is_some() && output.is_none() && skin.is_some() {
-        skin.clone()
-    } else {
-        output
-    };
-
-    let output = match resolve_render_output(effective_output, &viewport, &animation) {
+    // The positional `skin` is never reused as the output path, even when `--scene-config` is
+    // given: only `-o/--output` (or the documented default) names the output. This stops
+    // `render --scene-config cfg.toml skin.png` from overwriting the source skin.
+    let output = match resolve_render_output(output, &viewport, &animation) {
         Ok(resolved) => resolved,
         Err(message) => {
             error!("{message}");
