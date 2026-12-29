@@ -162,59 +162,6 @@ fn error_kinds_match_contract_fixture() {
     }
 }
 
-#[test]
-fn error_mapping_table_matches_contract_fixture() {
-    let errors = load_json("errors.json");
-
-    // The single translation table, mirrored here from the entry points so a change
-    // in any of them (or in the fixture) is caught as drift:
-    // - CLI exit codes: crates/cli/src/commands.rs `exit_code_kind`.
-    // - HTTP status codes: examples/server/src/error.rs `core_status`.
-    let cli_exit: &[(&str, u8)] = &[
-        ("io", 3),
-        ("image", 2),
-        ("gpu", 4),
-        ("model", 4),
-        ("texture", 2),
-        ("conversion", 2),
-        ("invalid_path", 3),
-        ("output", 5),
-        ("surface", 4),
-        ("invalid_value", 2),
-        ("not_found", 2),
-        ("invalid_state", 1),
-    ];
-    let http_status: &[(&str, u16)] = &[
-        ("io", 500),
-        ("image", 500),
-        ("gpu", 503),
-        ("model", 500),
-        ("texture", 400),
-        ("conversion", 400),
-        ("invalid_path", 400),
-        ("output", 500),
-        ("surface", 503),
-        ("invalid_value", 400),
-        ("not_found", 404),
-        ("invalid_state", 409),
-    ];
-
-    for (code, exit) in cli_exit {
-        assert_eq!(
-            errors[code]["cli_exit_code"].as_u64().unwrap() as u8,
-            *exit,
-            "{code}: cli_exit_code drifted"
-        );
-    }
-    for (code, status) in http_status {
-        assert_eq!(
-            errors[code]["http_status"].as_u64().unwrap() as u16,
-            *status,
-            "{code}: http_status drifted"
-        );
-    }
-}
-
 /// `SceneSpec` fixtures need the `serde` feature; the enum/error sections above do not.
 #[cfg(feature = "serde")]
 mod scene_spec_contract {

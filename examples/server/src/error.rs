@@ -117,8 +117,12 @@ impl AppError {
 
 /// Map an [`EidolonError`] to its HTTP status code from a single [`ErrorKind`] table.
 fn core_status(e: &EidolonError) -> StatusCode {
+    core_status_kind(e.kind())
+}
+
+fn core_status_kind(kind: eidolon_core::error::ErrorKind) -> StatusCode {
     use eidolon_core::error::ErrorKind;
-    match e.kind() {
+    match kind {
         // Client-supplied values or assets are wrong.
         ErrorKind::InvalidValue
         | ErrorKind::InvalidPath
@@ -264,6 +268,39 @@ mod tests {
         ];
         for (index, (error, expected)) in errors.into_iter().zip(expected).enumerate() {
             assert_eq!(AppError::Core(error).status(), expected, "case {index}");
+        }
+    }
+
+    #[test]
+    fn core_status_matches_the_contract_fixture() {
+        use eidolon_core::error::ErrorKind;
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contract/errors.json"
+        ))
+        .expect("read errors.json");
+        let table: serde_json::Value = serde_json::from_str(&text).expect("parse errors.json");
+        for kind in [
+            ErrorKind::Io,
+            ErrorKind::Image,
+            ErrorKind::Gpu,
+            ErrorKind::Model,
+            ErrorKind::Texture,
+            ErrorKind::Conversion,
+            ErrorKind::InvalidPath,
+            ErrorKind::Output,
+            ErrorKind::Surface,
+            ErrorKind::InvalidValue,
+            ErrorKind::NotFound,
+            ErrorKind::InvalidState,
+        ] {
+            let expected = table[kind.as_str()]["http_status"].as_u64().unwrap() as u16;
+            assert_eq!(
+                core_status_kind(kind).as_u16(),
+                expected,
+                "{}: http_status drifted",
+                kind.as_str()
+            );
         }
     }
 

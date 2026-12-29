@@ -304,6 +304,38 @@ mod tests {
         assert_eq!(exit_code_kind(ErrorKind::Image), 2);
     }
 
+    #[test]
+    fn exit_codes_match_the_contract_fixture() {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contract/errors.json"
+        ))
+        .expect("read errors.json");
+        let table: serde_json::Value = serde_json::from_str(&text).expect("parse errors.json");
+        for kind in [
+            ErrorKind::Io,
+            ErrorKind::Image,
+            ErrorKind::Gpu,
+            ErrorKind::Model,
+            ErrorKind::Texture,
+            ErrorKind::Conversion,
+            ErrorKind::InvalidPath,
+            ErrorKind::Output,
+            ErrorKind::Surface,
+            ErrorKind::InvalidValue,
+            ErrorKind::NotFound,
+            ErrorKind::InvalidState,
+        ] {
+            let expected = table[kind.as_str()]["cli_exit_code"].as_u64().unwrap() as u8;
+            assert_eq!(
+                exit_code_kind(kind),
+                expected,
+                "{}: cli_exit_code drifted",
+                kind.as_str()
+            );
+        }
+    }
+
     // ── run_check exit codes against the acceptance-matrix samples ──
 
     #[test]
