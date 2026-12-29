@@ -5,7 +5,6 @@ use eidolon_core::{
     camera::{Camera, Projection},
     character::{Character, SkinType},
     classifier::{inspect_image, inspect_texture},
-    converter::single2double,
     output::{encode_static_image, write_output, AnimationFormat, OutputIntent, StaticFormat},
     renderer::Renderer,
 };
@@ -240,19 +239,12 @@ fn bench_image_processing(c: &mut Criterion) {
     let skin_dyn_image =
         image::load_from_memory(&skin_bytes).expect("Failed to decode skin dynamic image");
 
-    let legacy_bytes = fs::read(resource("SSSSSteven.png")).expect("Failed to read legacy skin");
-    let legacy_dyn_image =
-        image::load_from_memory(&legacy_bytes).expect("Failed to decode legacy dynamic image");
-
     let mut group = c.benchmark_group("image_processing");
     group.bench_function("inspect_texture_bytes", |b| {
         b.iter(|| inspect_texture(&skin_bytes).expect("Failed to inspect texture"));
     });
     group.bench_function("inspect_image_dynamic", |b| {
         b.iter(|| inspect_image(&skin_dyn_image));
-    });
-    group.bench_function("single2double_conversion", |b| {
-        b.iter(|| single2double(&legacy_dyn_image).expect("Failed to convert legacy skin"));
     });
     group.finish();
 }

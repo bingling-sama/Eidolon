@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eidolon_core::{
-    body::SkinType,
     classifier,
     error::EidolonError,
     spec::{SceneSpec, TextureRef, TextureResolver},
@@ -153,12 +152,8 @@ pub fn apply_auto_skin_types(spec: &mut SceneSpec, auto: &[bool], resolved: &Res
         let Some(bytes) = resolved.get(&character.texture) else {
             continue;
         };
-        if let Ok(image) = eidolon_core::assets::decode_skin_image(bytes) {
-            character.skin_type = if classifier::is_slim_skin(&image) {
-                SkinType::Slim
-            } else {
-                SkinType::Classic
-            };
+        if let Some(skin_type) = classifier::detect_skin_type(bytes) {
+            character.skin_type = skin_type;
         }
     }
 }

@@ -17,7 +17,6 @@ serde_urlencoded = "0.7"
 moka.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-cgmath.workspace = true
 clap = { workspace = true, features = ["env"] }
 image = { workspace = true, features = ["default"] }
 base64.workspace = true

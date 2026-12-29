@@ -184,8 +184,8 @@ impl CanvasRenderer {
                 .inner
                 .load_body_from_memory(bytes, spec_character.skin_type)?;
             let mut character = Character::from_body(body);
-            character.position = cgmath::Vector3::from(spec_character.position);
-            character.rotation = cgmath::Vector3::from(spec_character.rotation);
+            character.position = spec_character.position;
+            character.rotation = spec_character.rotation;
             character.nametag = spec_character.nametag.clone();
             character.body_visibility = body_visibility_from_spec(&spec_character.visibility);
 
@@ -248,8 +248,8 @@ impl CanvasRenderer {
                 "visibility": body_visibility_json(&character.body_visibility),
                 "backEquipment": back_equipment,
                 "nametag": character.nametag,
-                "position": [character.position.x, character.position.y, character.position.z],
-                "rotation": [character.rotation.x, character.rotation.y, character.rotation.z],
+                "position": [character.position[0], character.position[1], character.position[2]],
+                "rotation": [character.rotation[0], character.rotation[1], character.rotation[2]],
             }));
         }
 
@@ -438,7 +438,7 @@ impl CanvasRenderer {
     ) -> Result<(), WasmError> {
         Ok(self
             .scene
-            .set_character_position(character_id(id), cgmath::Vector3::new(x, y, z))?)
+            .set_character_position(character_id(id), [x, y, z])?)
     }
 
     /// Set a character's world rotation in degrees. Non-finite angles are rejected with an error.
@@ -452,21 +452,21 @@ impl CanvasRenderer {
     ) -> Result<(), WasmError> {
         Ok(self
             .scene
-            .set_character_rotation(character_id(id), cgmath::Vector3::new(rx, ry, rz))?)
+            .set_character_rotation(character_id(id), [rx, ry, rz])?)
     }
 
     /// A character's current world position as a 3-element array `[x, y, z]`.
     #[wasm_bindgen(js_name = characterPosition)]
     pub fn character_position(&self, id: u32) -> Result<Vec<f32>, WasmError> {
         let position = self.scene.character_position(character_id(id))?;
-        Ok(vec![position.x, position.y, position.z])
+        Ok(position.to_vec())
     }
 
     /// A character's current world rotation in degrees as a 3-element array `[x, y, z]`.
     #[wasm_bindgen(js_name = characterRotation)]
     pub fn character_rotation(&self, id: u32) -> Result<Vec<f32>, WasmError> {
         let rotation = self.scene.character_rotation(character_id(id))?;
-        Ok(vec![rotation.x, rotation.y, rotation.z])
+        Ok(rotation.to_vec())
     }
 
     /// Move a character back to the world origin `(0, 0, 0)`.
@@ -474,7 +474,7 @@ impl CanvasRenderer {
     pub fn reset_character_position(&mut self, id: u32) -> Result<(), WasmError> {
         Ok(self
             .scene
-            .set_character_position(character_id(id), cgmath::Vector3::new(0.0, 0.0, 0.0))?)
+            .set_character_position(character_id(id), [0.0, 0.0, 0.0])?)
     }
 
     /// Return a character to zero world rotation `(0, 0, 0)`.
@@ -482,7 +482,7 @@ impl CanvasRenderer {
     pub fn reset_character_rotation(&mut self, id: u32) -> Result<(), WasmError> {
         Ok(self
             .scene
-            .set_character_rotation(character_id(id), cgmath::Vector3::new(0.0, 0.0, 0.0))?)
+            .set_character_rotation(character_id(id), [0.0, 0.0, 0.0])?)
     }
 
     /// Pan a character along the camera's view plane so it follows the cursor. `dx`/`dy` are

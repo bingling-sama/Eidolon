@@ -196,14 +196,14 @@ impl Camera {
     }
 
     /// The screen-right and screen-up directions, including at the orbit poles.
-    pub fn screen_axes(&self) -> (Vector3<f32>, Vector3<f32>) {
+    pub fn screen_axes(&self) -> ([f32; 3], [f32; 3]) {
         let (sin_yaw, cos_yaw) = self.yaw.to_radians().sin_cos();
         let (sin_pitch, cos_pitch) = (self.pitch - 90.0).to_radians().sin_cos();
         // At the poles, continue the orientation of the orbit on [0°, 180°].
         let sign = if cos_pitch < -1.0e-5 { -1.0 } else { 1.0 };
         let right = Vector3::new(cos_yaw, 0.0, -sin_yaw) * sign;
         let up = Vector3::new(-sin_yaw * sin_pitch, cos_pitch, -cos_yaw * sin_pitch) * sign;
-        (right, up)
+        (right.into(), up.into())
     }
 
     /// Half of the vertical field of view, in radians, after the lens zoom and the
@@ -256,11 +256,14 @@ impl Camera {
         dx: f32,
         dy: f32,
         viewport_height: u32,
-        point: Vector3<f32>,
-    ) -> Vector3<f32> {
+        point: [f32; 3],
+    ) -> [f32; 3] {
+        let point = Vector3::from(point);
         let distance = self.world_units_per_pixel(viewport_height, self.depth_of(point));
         let (right, up) = self.screen_axes();
-        (right * dx - up * dy) * distance
+        let right = Vector3::from(right);
+        let up = Vector3::from(up);
+        ((right * dx - up * dy) * distance).into()
     }
 
     /// Move the look-at target by a world-space offset expressed in the camera's
@@ -271,9 +274,9 @@ impl Camera {
     /// input (pixels × sensitivity ÷ scale) into world units.
     pub fn pan(&mut self, dx: f32, dy: f32) {
         let (right, up) = self.screen_axes();
-        self.target[0] += right.x * dx + up.x * dy;
-        self.target[1] += right.y * dx + up.y * dy;
-        self.target[2] += right.z * dx + up.z * dy;
+        self.target[0] += right[0] * dx + up[0] * dy;
+        self.target[1] += right[1] * dx + up[1] * dy;
+        self.target[2] += right[2] * dx + up[2] * dy;
     }
 
     /// Computes the view matrix from camera parameters.
@@ -296,7 +299,7 @@ impl Camera {
                 pitch_rad.sin(),
                 yaw_rad.cos() * pitch_rad.cos(),
             );
-            return Matrix4::look_to_rh(eye, forward, self.screen_axes().1).into();
+            return Matrix4::look_to_rh(eye, forward, Vector3::from(self.screen_axes().1)).into();
         }
         let center = Point3::new(self.target[0], self.target[1], self.target[2]);
         let up = Vector3::new(0.0, 1.0, 0.0);
@@ -388,8 +391,8 @@ mod tests {
             assert!(view.iter().flatten().all(|value| value.is_finite()));
             assert_eq!(view[..3], reference[..3]);
             let (right, up) = camera.screen_axes();
-            assert!((view[0][0] - right.x).abs() < 1.0e-5);
-            assert!((view[2][1] - up.z).abs() < 1.0e-5);
+            assert!((view[0][0] - right[0]).abs() < 1.0e-5);
+            assert!((view[2][1] - up[2]).abs() < 1.0e-5);
         }
         camera.pitch = 179.0;
         let near = camera.get_view_matrix();
@@ -609,20 +612,22 @@ mod tests {
     #[test]
     fn pan_offset_glues_the_point_to_the_cursor() {
         let camera = Camera::default();
-        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        let point = [0.0, 1.0, 0.0];
         let (right, up) = camera.screen_axes();
+        let right = Vector3::from(right);
+        let up = Vector3::from(up);
         let wupp = camera.world_units_per_pixel(600, ORBIT_RADIUS);
 
         // Dragging right follows the screen-right axis…
-        let offset = camera.pan_offset(20.0, 0.0, 600, point);
+        let offset = Vector3::from(camera.pan_offset(20.0, 0.0, 600, point));
         assert!((offset - right * 20.0 * wupp).magnitude() < 1.0e-6);
         // …and dragging down opposes the screen-up axis so the character follows the cursor.
-        let offset = camera.pan_offset(0.0, 10.0, 600, point);
+        let offset = Vector3::from(camera.pan_offset(0.0, 10.0, 600, point));
         assert!((offset + up * 10.0 * wupp).magnitude() < 1.0e-6);
 
         // A point twice as deep is foreshortened: the same pixel delta moves it twice as far.
-        let deep = cgmath::Vector3::new(0.0, 1.0, 4.0);
-        let offset = camera.pan_offset(20.0, 0.0, 600, deep);
+        let deep = [0.0, 1.0, 4.0];
+        let offset = Vector3::from(camera.pan_offset(20.0, 0.0, 600, deep));
         assert!((offset - right * 20.0 * wupp * 2.0).magnitude() < 1.0e-6);
     }
 
@@ -632,14 +637,14 @@ mod tests {
             yaw: 135.0,
             ..Camera::default()
         };
-        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        let point = [0.0, 1.0, 0.0];
         let offset = camera.pan_offset(20.0, 0.0, 600, point);
-        assert!(offset.y.abs() < 1.0e-6, "horizontal pan stays level");
+        assert!(offset[1].abs() < 1.0e-6, "horizontal pan stays level");
         assert!(
-            (offset.x - offset.z).abs() < 1.0e-6,
+            (offset[0] - offset[2]).abs() < 1.0e-6,
             "yaw 135° splits the offset equally between x and z"
         );
-        assert!(offset.x < 0.0);
+        assert!(offset[0] < 0.0);
     }
 
     #[test]
@@ -652,21 +657,21 @@ mod tests {
             pitch: 180.5,
             ..Camera::default()
         };
-        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        let point = [0.0, 1.0, 0.0];
         // Screen-right flips once the orbit continues past the pole…
-        assert!(at_pole.screen_axes().0.x < 0.0);
-        assert!(past_pole.screen_axes().0.x > 0.0);
+        assert!(at_pole.screen_axes().0[0] < 0.0);
+        assert!(past_pole.screen_axes().0[0] > 0.0);
         // …and the pan offset follows, so the cursor direction stays continuous.
-        assert!(at_pole.pan_offset(10.0, 0.0, 600, point).x < 0.0);
-        assert!(past_pole.pan_offset(10.0, 0.0, 600, point).x > 0.0);
+        assert!(at_pole.pan_offset(10.0, 0.0, 600, point)[0] < 0.0);
+        assert!(past_pole.pan_offset(10.0, 0.0, 600, point)[0] > 0.0);
     }
 
     #[test]
     fn pan_offset_stays_finite_behind_the_camera() {
         let camera = Camera::default();
-        let eye = cgmath::Vector3::new(0.0, 1.0, -ORBIT_RADIUS);
+        let eye = [0.0, 1.0, -ORBIT_RADIUS];
         let offset = camera.pan_offset(10.0, 10.0, 600, eye);
-        assert!(offset.x.is_finite() && offset.y.is_finite() && offset.z.is_finite());
+        assert!(offset[0].is_finite() && offset[1].is_finite() && offset[2].is_finite());
     }
 
     #[test]

@@ -259,10 +259,8 @@ fn character_from_spec(
     let skin_bytes = resolver.resolve(&spec.texture)?;
     let mut character = Character::from_body(renderer.load_body_from_memory(&skin_bytes, spec.skin_type)?);
     character.nametag = spec.nametag.clone();
-    character.position =
-        cgmath::Vector3::new(spec.position[0], spec.position[1], spec.position[2]);
-    character.rotation =
-        cgmath::Vector3::new(spec.rotation[0], spec.rotation[1], spec.rotation[2]);
+    character.position = spec.position;
+    character.rotation = spec.rotation;
     character.body_visibility = body_visibility_from_spec(&spec.visibility);
     if let Some(back_equipment) = &spec.back_equipment {
         let atlas_bytes = resolver.resolve(&back_equipment.texture)?;

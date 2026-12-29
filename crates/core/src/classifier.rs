@@ -232,6 +232,33 @@ fn region_has_opaque_pixels(image: &DynamicImage, x0: u32, y0: u32, x1: u32, y1:
     false
 }
 
+/// Decode skin PNG bytes and auto-detect the arm type (`slim` vs `classic`).
+///
+/// Returns `None` when the bytes do not decode as a valid skin (wrong container,
+/// dimensions, or HD scale). This is the public decode+classify entry point for
+/// entry points that must pick a [`crate::character::SkinType`] from resolved texture bytes.
+pub fn detect_skin_type(bytes: &[u8]) -> Option<crate::character::SkinType> {
+    let image = crate::assets::decode_skin_image(bytes).ok()?;
+    Some(if is_slim_skin(&image) {
+        crate::character::SkinType::Slim
+    } else {
+        crate::character::SkinType::Classic
+    })
+}
+
+/// Convert a legacy single-layer skin file to a square double-layer skin, writing the
+/// result to `output`.
+///
+/// The input must be a valid PNG with single-layer layout (`width == 2 * height`);
+/// decoding and writing run under the same bounds as every other asset loader.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn convert_skin_file(
+    input: impl AsRef<std::path::Path>,
+    output: impl AsRef<std::path::Path>,
+) -> Result<(), EidolonError> {
+    crate::assets::RawSkin::convert_file(input, output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

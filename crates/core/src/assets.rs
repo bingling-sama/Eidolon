@@ -371,12 +371,12 @@ impl RawSkin {
 
 /// CPU-side validated back equipment atlas (cape / elytra) ready for GPU upload.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RawCapeAtlas {
+pub struct RawBackEquipmentAtlas {
     pub(crate) image: RgbaImage,
 }
 
-impl RawCapeAtlas {
-    /// Create a RawCapeAtlas from an image, validating that dimensions are 64x32 or an integer HD multiple.
+impl RawBackEquipmentAtlas {
+    /// Create a RawBackEquipmentAtlas from an image, validating that dimensions are 64x32 or an integer HD multiple.
     pub fn from_image(image: &DynamicImage) -> Result<Self, EidolonError> {
         let (width, height) = image.dimensions();
         validate_cape_atlas_dimensions(width, height)?;
@@ -396,7 +396,7 @@ impl RawCapeAtlas {
 
     /// Load and decode a cape atlas from a file path.
     ///
-    /// The same PNG-only, pre-validated, bounded decode as [`RawCapeAtlas::from_memory`]
+    /// The same PNG-only, pre-validated, bounded decode as [`RawBackEquipmentAtlas::from_memory`]
     /// is applied to the file contents.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, EidolonError> {
@@ -524,7 +524,7 @@ mod tests {
         let ico = wrap_ico(&png);
         let err = RawSkin::from_memory(&ico).unwrap_err();
         assert!(err.to_string().contains("ICO"), "unexpected error: {err}");
-        assert!(RawCapeAtlas::from_memory(&ico).is_err());
+        assert!(RawBackEquipmentAtlas::from_memory(&ico).is_err());
         // The embedded PNG itself is valid — the ICO container is the problem.
         assert!(RawSkin::from_memory(&png).is_ok());
     }
@@ -534,7 +534,7 @@ mod tests {
         let img = DynamicImage::new_luma8(8, 8192);
         let png = encode_png(&img);
         assert!(RawSkin::from_memory(&png).is_err());
-        assert!(RawCapeAtlas::from_memory(&png).is_err());
+        assert!(RawBackEquipmentAtlas::from_memory(&png).is_err());
     }
 
     #[test]
@@ -544,7 +544,7 @@ mod tests {
         let skin_png = encode_png(&DynamicImage::new_rgba8(1088, 1088));
         assert!(RawSkin::from_memory(&skin_png).is_err());
         let cape_png = encode_png(&DynamicImage::new_rgba8(1088, 544));
-        assert!(RawCapeAtlas::from_memory(&cape_png).is_err());
+        assert!(RawBackEquipmentAtlas::from_memory(&cape_png).is_err());
     }
 
     #[test]
@@ -554,7 +554,7 @@ mod tests {
         assert_eq!(skin.dimensions(), (64, 64));
 
         let cape_png = encode_png(&DynamicImage::new_rgba8(128, 64));
-        let cape = RawCapeAtlas::from_memory(&cape_png).expect("should accept 128x64 cape");
+        let cape = RawBackEquipmentAtlas::from_memory(&cape_png).expect("should accept 128x64 cape");
         assert_eq!(cape.dimensions(), (128, 64));
     }
 
@@ -668,9 +668,9 @@ mod tests {
     #[test]
     fn raw_cape_validates_dimensions() {
         let img = DynamicImage::new_rgba8(64, 32);
-        assert!(RawCapeAtlas::from_image(&img).is_ok());
+        assert!(RawBackEquipmentAtlas::from_image(&img).is_ok());
 
         let bad_img = DynamicImage::new_rgba8(64, 64);
-        assert!(RawCapeAtlas::from_image(&bad_img).is_err());
+        assert!(RawBackEquipmentAtlas::from_image(&bad_img).is_err());
     }
 }

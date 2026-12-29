@@ -11,7 +11,7 @@ Provides:
 #![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
 
 pub mod animation;
-pub mod assets;
+pub(crate) mod assets;
 pub mod back_equipment;
 pub mod background;
 pub mod body;
@@ -19,12 +19,11 @@ pub mod camera;
 pub mod character;
 pub mod check;
 pub mod classifier;
-pub mod constants;
+pub(crate) mod constants;
 pub mod controller;
-pub mod converter;
 pub mod error;
 pub mod limits;
-pub mod model;
+pub(crate) mod model;
 pub mod output;
 mod output_avif;
 pub mod renderer;

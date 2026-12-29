@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use eidolon_core::check::{self, CheckKind, CheckOptions, Report, Severity};
 use eidolon_core::error::{EidolonError, ErrorKind};
 use eidolon_core::{
-    assets::RawSkin,
     output::{write_output, AnimationFormat, OutputIntent},
     renderer::Renderer,
 };
@@ -125,7 +124,7 @@ pub fn run_preview(
 }
 
 pub fn run_convert(input: PathBuf, output: PathBuf) -> Result<(), EidolonError> {
-    RawSkin::convert_file(&input, &output)?;
+    eidolon_core::classifier::convert_skin_file(&input, &output)?;
     info!("Conversion OK. Double-layer skin saved to: {:?}", output);
     Ok(())
 }

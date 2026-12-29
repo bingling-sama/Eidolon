@@ -97,8 +97,9 @@ impl SceneController {
                 "viewport height must be positive",
             ));
         }
-        let point = Vector3::from(self.scene.camera.target);
-        let moved = point - self.scene.camera.pan_offset(dx, dy, viewport_height, point);
+        let point = self.scene.camera.target;
+        let moved = Vector3::from(point)
+            - Vector3::from(self.scene.camera.pan_offset(dx, dy, viewport_height, point));
         if !moved.x.is_finite() || !moved.y.is_finite() || !moved.z.is_finite() {
             return Err(EidolonError::invalid_state(
                 "camera state is not finite; cannot pan",
@@ -127,15 +128,19 @@ impl SceneController {
             ));
         }
         let position = self.scene.get(id)?.position;
-        let center = Vector3::new(position.x, position.y + CHARACTER_CENTER_Y, position.z);
-        let offset = self.scene.camera.pan_offset(dx, dy, viewport_height, center);
-        let moved = position + offset;
+        let center = Vector3::new(position[0], position[1] + CHARACTER_CENTER_Y, position[2]);
+        let offset = Vector3::from(
+            self.scene
+                .camera
+                .pan_offset(dx, dy, viewport_height, [center.x, center.y, center.z]),
+        );
+        let moved = Vector3::from(position) + offset;
         if !moved.x.is_finite() || !moved.y.is_finite() || !moved.z.is_finite() {
             return Err(EidolonError::invalid_state(
                 "camera state is not finite; cannot pan the character",
             ));
         }
-        self.scene.get_mut(id)?.position = moved;
+        self.scene.get_mut(id)?.position = [moved.x, moved.y, moved.z];
         Ok(())
     }
 
