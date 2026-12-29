@@ -1,0 +1,14 @@
+{
+  "SkinType": ["classic", "slim"],
+  "AnimationPreset": ["idle", "walk", "run", "wave", "fly"],
+  "LoopMode": ["loop", "once"],
+  "BackgroundFit": ["cover", "contain", "stretch"],
+  "Projection": ["perspective", "orthographic"],
+  "ViewPreset": ["front", "back", "left", "right", "top", "isometric"],
+  "StaticFormat": ["png", "webp"],
+  "AnimationFormat": ["gif", "webp", "apng", "avif"],
+  "BackEquipmentKind": ["cape", "elytra"],
+  "BodyPartId": ["head", "body", "right-arm", "left-arm", "right-leg", "left-leg"],
+  "CheckKind": ["classic", "slim", "cape"],
+  "Severity": ["error", "warn", "info"]
+}

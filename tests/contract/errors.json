@@ -1,0 +1,14 @@
+{
+  "io": { "cli_exit_code": 3, "http_status": 500, "js_code": "io" },
+  "image": { "cli_exit_code": 2, "http_status": 500, "js_code": "image" },
+  "gpu": { "cli_exit_code": 4, "http_status": 503, "js_code": "gpu" },
+  "model": { "cli_exit_code": 4, "http_status": 500, "js_code": "model" },
+  "texture": { "cli_exit_code": 2, "http_status": 400, "js_code": "texture" },
+  "conversion": { "cli_exit_code": 2, "http_status": 400, "js_code": "conversion" },
+  "invalid_path": { "cli_exit_code": 3, "http_status": 400, "js_code": "invalid_path" },
+  "output": { "cli_exit_code": 5, "http_status": 500, "js_code": "output" },
+  "surface": { "cli_exit_code": 4, "http_status": 503, "js_code": "surface" },
+  "invalid_value": { "cli_exit_code": 2, "http_status": 400, "js_code": "invalid_value" },
+  "not_found": { "cli_exit_code": 2, "http_status": 404, "js_code": "not_found" },
+  "invalid_state": { "cli_exit_code": 1, "http_status": 409, "js_code": "invalid_state" }
+}

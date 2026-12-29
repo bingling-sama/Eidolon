@@ -61,3 +61,6 @@ rgb.workspace = true
 criterion.workspace = true
 insta = { version = "1.49.0", default-features = false }
 image = { workspace = true }
+# Parses the shared `tests/contract/` fixtures (enums.json / errors.json) without
+# requiring the `serde` feature.
+serde_json.workspace = true

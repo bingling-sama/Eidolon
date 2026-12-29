@@ -1,0 +1,49 @@
+{
+  "viewport": { "width": 1920, "height": 1080 },
+  "camera": {
+    "target": [1.0, 1.5, 0.0],
+    "yaw": 45.0,
+    "pitch": 30.0,
+    "zoom": 1.5,
+    "projection": "orthographic"
+  },
+  "background": { "color": [0.1, 0.2, 0.3, 1.0] },
+  "characters": [
+    {
+      "id": "steve",
+      "texture": "skin:steve",
+      "skinType": "slim",
+      "posture": "fly",
+      "loopMode": "once",
+      "visibility": {
+        "head": { "inner": false, "outer": true },
+        "body": { "inner": true, "outer": true },
+        "rightArm": { "inner": true, "outer": false },
+        "leftArm": { "inner": true, "outer": true },
+        "rightLeg": { "inner": true, "outer": true },
+        "leftLeg": { "inner": true, "outer": true }
+      },
+      "backEquipment": { "texture": "cape:turtle", "kind": "elytra" },
+      "nametag": "Steve",
+      "position": [-1.5, 0.0, 2.5],
+      "rotation": [0.0, 90.0, 0.0]
+    },
+    {
+      "id": "alex",
+      "texture": "skin:alex",
+      "skinType": "classic",
+      "posture": "wave",
+      "loopMode": "loop",
+      "visibility": {
+        "head": { "inner": true, "outer": true },
+        "body": { "inner": true, "outer": true },
+        "rightArm": { "inner": true, "outer": true },
+        "leftArm": { "inner": true, "outer": true },
+        "rightLeg": { "inner": true, "outer": true },
+        "leftLeg": { "inner": true, "outer": true }
+      },
+      "position": [1.5, 0.0, -1.0],
+      "rotation": [0.0, -45.0, 0.0]
+    }
+  ]
+}
