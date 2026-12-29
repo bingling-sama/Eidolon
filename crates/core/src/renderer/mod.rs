@@ -818,9 +818,11 @@ impl Renderer {
         self.body_draw_count.store(0, Ordering::Relaxed);
         let uniform_size = std::mem::size_of::<uniforms::Uniforms>() as u32;
 
+        // Collect the characters once so the rest of the pass can index and chunk them.
+        let characters: Vec<&Character> = scene.characters().collect();
+
         // Resolve / cache nametags for all characters
-        let cached_nametags: Vec<Option<Arc<CachedNametag>>> = scene
-            .characters
+        let cached_nametags: Vec<Option<Arc<CachedNametag>>> = characters
             .iter()
             .map(|character| {
                 character
@@ -852,7 +854,7 @@ impl Renderer {
         let mut chunk_bind_groups = Vec::new();
         let mut _chunk_buffers = Vec::new();
 
-        for (chunk_idx, chunk) in scene.characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
+        for (chunk_idx, chunk) in characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
             let chunk_bytes_len =
                 chunk.len() * UNIFORM_SLOTS_PER_CHARACTER * (self.uniform_aligned_size as usize);
             let mut uniform_bytes = vec![0u8; chunk_bytes_len];
@@ -997,7 +999,7 @@ impl Renderer {
             // Phase 1: Opaque & Masked Geometry
             render_pass.set_pipeline(pipeline);
 
-            for (chunk_idx, chunk) in scene.characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
+            for (chunk_idx, chunk) in characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
                 let chunk_bind_group = &chunk_bind_groups[chunk_idx];
 
                 for (k, character) in chunk.iter().enumerate() {
@@ -1077,7 +1079,7 @@ impl Renderer {
 
             // Phase 2: Nametag See-Through Pass
             render_pass.set_pipeline(nametag_see_through_pipeline);
-            for (chunk_idx, chunk) in scene.characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
+            for (chunk_idx, chunk) in characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
                 let chunk_bind_group = &chunk_bind_groups[chunk_idx];
 
                 for (k, character) in chunk.iter().enumerate() {
@@ -1099,7 +1101,7 @@ impl Renderer {
 
             // Phase 3: Nametag Normal Pass
             render_pass.set_pipeline(nametag_pipeline);
-            for (chunk_idx, chunk) in scene.characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
+            for (chunk_idx, chunk) in characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
                 let chunk_bind_group = &chunk_bind_groups[chunk_idx];
 
                 for (k, _character) in chunk.iter().enumerate() {
@@ -1165,7 +1167,7 @@ impl Renderer {
     }
 
     fn validate_scene_context(&self, scene: &Scene) -> Result<(), EidolonError> {
-        for (i, character) in scene.characters.iter().enumerate() {
+        for (i, character) in scene.characters().enumerate() {
             self.validate_character_context(character)
                 .map_err(|e| EidolonError::gpu(format!("character[{i}]: {e}")))?;
         }

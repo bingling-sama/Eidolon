@@ -16,7 +16,7 @@ use eidolon_core::character::{Character, CharacterError, DefaultPostures, Postur
 use eidolon_core::model::Model;
 use eidolon_core::output::{write_output, OutputIntent, StaticFormat};
 use eidolon_core::renderer::Renderer;
-use eidolon_core::scene::Scene;
+use eidolon_core::scene::{CharacterId, Scene};
 use image::{DynamicImage, ImageFormat, Rgba};
 
 fn make_renderer() -> Renderer {
@@ -488,8 +488,16 @@ fn hide_show_preserves_render_state_and_scene_camera() {
         .render(&character, &camera, 200, 150)
         .expect("restored render");
 
-    scene.characters[0].body_visibility.set_all(false);
-    scene.characters[0].body_visibility.set_all(true);
+    scene
+        .get_mut(CharacterId::from_raw(0))
+        .unwrap()
+        .body_visibility
+        .set_all(false);
+    scene
+        .get_mut(CharacterId::from_raw(0))
+        .unwrap()
+        .body_visibility
+        .set_all(true);
     assert_eq!(before_bounds, scene.compute_bounding_box());
     assert_eq!(before_camera, scene.camera);
     assert_eq!(baseline, restored);

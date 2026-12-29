@@ -18,6 +18,10 @@ pub const SPEED_RANGE: RangeInclusive<f32> = 0.25..=4.0;
 /// Supported camera zoom (lens scale) range.
 pub const ZOOM_RANGE: RangeInclusive<f32> = 0.1..=10.0;
 
+/// Supported camera orbit pitch range, in degrees. Kept off the exact poles so the
+/// orbit orientation stays well-defined while the user looks straight up or down.
+pub const PITCH_RANGE: RangeInclusive<f32> = 1.0..=179.0;
+
 /// Default vertical field of view, in degrees.
 pub const DEFAULT_FOV_DEG: f32 = 60.0;
 
