@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use eidolon_core::{
-    animation::{AnimationPreset, LoopMode},
+    animation::LoopMode,
     back_equipment::{BackEquipment, BackEquipmentKind},
     background::Background,
     camera::{Camera, Projection},
@@ -19,7 +19,7 @@ use eidolon_core::{
     renderer::Renderer,
     scene::Scene,
     spec::{
-        BackEquipmentSpec, BackgroundSpec, BodyVisibilitySpec, CameraSpec, CameraSpecOverrides,
+        BackEquipmentSpec, BackgroundSpec, CameraSpec, CameraSpecOverrides,
         CharacterSpec, CharacterSpecOverrides, SceneSpec, SpecOverrides, Viewport,
     },
     visibility::{BodyPartId, BodyVisibility},
@@ -66,7 +66,7 @@ pub fn load_scene(
     output_size: (u32, u32),
 ) -> Result<LoadedScene, EidolonError> {
     let mut overrides = SpecOverrides::default();
-    overrides.viewport = Some(viewport(output_size.0, output_size.1));
+    overrides.viewport = Some(Viewport::new(output_size.0, output_size.1));
     overrides.camera = camera_overrides_from_args(args);
     overrides.background = background_spec_from_args(args);
 
@@ -83,7 +83,7 @@ pub fn load_scene(
         })
     } else if let Some(skin) = skin {
         overrides.character = character_overrides_from_args(args);
-        let spec = single_skin_spec(skin, output_size).with_overrides(overrides);
+        let spec = SceneSpec::single_skin(skin, Viewport::new(output_size.0, output_size.1)).with_overrides(overrides);
         spec.validate()?;
         let mut scene = build_scene(&spec, renderer, Path::new("."))?;
         // The SceneSpec does not model nametag see-through, so apply it directly.
@@ -174,7 +174,7 @@ fn camera_from_spec(spec: &CameraSpec) -> Camera {
     }
     camera.yaw = spec.yaw;
     camera.pitch = spec.pitch;
-    camera.scale = spec.zoom;
+    camera.zoom = spec.zoom;
     camera.target = spec.target;
     camera.projection = spec.projection;
     camera
@@ -190,7 +190,7 @@ fn character_from_spec(
     character.nametag = spec.nametag.clone();
     character.position = spec.position;
     character.rotation = spec.rotation;
-    character.body_visibility = body_visibility_from_spec(&spec.visibility);
+    character.body_visibility = spec.visibility;
     if let Some(back_equipment) = &spec.back_equipment {
         let atlas_path = resolve_texture_path(base_dir, &back_equipment.texture)?;
         let atlas = renderer.load_back_equipment_atlas(&atlas_path)?;
@@ -218,21 +218,6 @@ fn background_from_spec(
     Err(EidolonError::invalid_value(
         "background must have exactly one of color, image, or panorama",
     ))
-}
-
-fn body_visibility_from_spec(spec: &BodyVisibilitySpec) -> BodyVisibility {
-    let mut visibility = BodyVisibility::default();
-    for (part, value) in [
-        (BodyPartId::Head, &spec.head),
-        (BodyPartId::Body, &spec.body),
-        (BodyPartId::RightArm, &spec.right_arm),
-        (BodyPartId::LeftArm, &spec.left_arm),
-        (BodyPartId::RightLeg, &spec.right_leg),
-        (BodyPartId::LeftLeg, &spec.left_leg),
-    ] {
-        visibility.set_part(part, value.inner, value.outer);
-    }
-    visibility
 }
 
 /// Resolve a [`eidolon_core::spec::TextureRef`] to a file path. Flag-provided textures are
@@ -271,25 +256,6 @@ fn auto_frame(scene: &mut Scene, (width, height): (u32, u32)) {
 /// `#[non_exhaustive]` with no public constructors, so serde is the construction path.
 fn spec<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
     serde_json::from_value(value).expect("hand-written SceneSpec JSON literal must deserialize")
-}
-
-fn viewport(width: u32, height: u32) -> Viewport {
-    spec(serde_json::json!({ "width": width, "height": height }))
-}
-
-fn single_skin_spec(skin: &str, output_size: (u32, u32)) -> SceneSpec {
-    spec(serde_json::json!({
-        "viewport": { "width": output_size.0, "height": output_size.1 },
-        "characters": [{
-            "texture": skin,
-            "skinType": SkinType::Classic,
-            "posture": AnimationPreset::Idle,
-            "loopMode": LoopMode::Loop,
-            "visibility": BodyVisibilitySpec::default(),
-            "position": [0.0, 0.0, 0.0],
-            "rotation": [0.0, 0.0, 0.0]
-        }]
-    }))
 }
 
 fn camera_overrides_from_args(args: &SceneArgs) -> CameraSpecOverrides {
@@ -343,20 +309,16 @@ fn back_equipment_spec_from_args(args: &SceneArgs) -> Option<BackEquipmentSpec> 
     })))
 }
 
-fn body_visibility_spec_from_args(args: &SceneArgs) -> BodyVisibilitySpec {
-    let mut spec = BodyVisibilitySpec::default();
-    for (field, part) in [
-        (&mut spec.head, BodyPartId::Head),
-        (&mut spec.body, BodyPartId::Body),
-        (&mut spec.right_arm, BodyPartId::RightArm),
-        (&mut spec.left_arm, BodyPartId::LeftArm),
-        (&mut spec.right_leg, BodyPartId::RightLeg),
-        (&mut spec.left_leg, BodyPartId::LeftLeg),
-    ] {
-        field.inner = !args.hide_inner && !args.hide_parts.contains(&part);
-        field.outer = !args.hide_outer && !args.hide_parts.contains(&part);
+fn body_visibility_spec_from_args(args: &SceneArgs) -> BodyVisibility {
+    let mut visibility = BodyVisibility::default();
+    for part in BodyPartId::ALL {
+        visibility.set_part(
+            *part,
+            !args.hide_inner && !args.hide_parts.contains(part),
+            !args.hide_outer && !args.hide_parts.contains(part),
+        );
     }
-    spec
+    visibility
 }
 
 // ── Fixed joint-angle overrides (not representable in SceneSpec) ──
@@ -417,6 +379,7 @@ impl PostureOverrides {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eidolon_core::animation::AnimationPreset;
     use clap::Parser;
 
     fn scene_args(flags: &[&str]) -> SceneArgs {
@@ -457,7 +420,7 @@ mod tests {
             }"#,
         )
         .expect("valid JSON config");
-        assert_eq!(spec.viewport, viewport(800, 600));
+        assert_eq!(spec.viewport, Viewport::new(800, 600));
         let character = &spec.characters[0];
         assert_eq!(character.texture, "steve.png");
         assert_eq!(character.skin_type, SkinType::Slim);
@@ -584,7 +547,7 @@ leftLeg = { inner = true, outer = true }
         ]);
         let mut overrides = SpecOverrides::default();
         overrides.character = character_overrides_from_args(&args);
-        let spec = single_skin_spec("skin.png", (800, 600)).with_overrides(overrides);
+        let spec = SceneSpec::single_skin("skin.png", Viewport::new(800, 600)).with_overrides(overrides);
         let character = &spec.characters[0];
         assert_eq!(character.skin_type, SkinType::Slim);
         assert_eq!(character.nametag.as_deref(), Some("Steve"));

@@ -10,7 +10,7 @@ use eidolon_core::character::Character;
 use eidolon_core::error::EidolonError;
 use eidolon_core::renderer::Renderer;
 use eidolon_core::scene::CharacterId;
-use eidolon_core::spec::{BackgroundSpec, BodyVisibilitySpec, SceneSpec, TextureRef};
+use eidolon_core::spec::{BackgroundSpec, SceneSpec, TextureRef};
 use eidolon_core::visibility::{BodyPartId, BodyVisibility, PartVisibility};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -64,33 +64,6 @@ fn body_visibility_json(visibility: &BodyVisibility) -> serde_json::Value {
         "rightLeg": part_visibility_json(visibility.right_leg),
         "leftLeg": part_visibility_json(visibility.left_leg),
     })
-}
-
-fn body_visibility_from_spec(spec: &BodyVisibilitySpec) -> BodyVisibility {
-    let mut visibility = BodyVisibility::default();
-    visibility.set_part(BodyPartId::Head, spec.head.inner, spec.head.outer);
-    visibility.set_part(BodyPartId::Body, spec.body.inner, spec.body.outer);
-    visibility.set_part(
-        BodyPartId::RightArm,
-        spec.right_arm.inner,
-        spec.right_arm.outer,
-    );
-    visibility.set_part(
-        BodyPartId::LeftArm,
-        spec.left_arm.inner,
-        spec.left_arm.outer,
-    );
-    visibility.set_part(
-        BodyPartId::RightLeg,
-        spec.right_leg.inner,
-        spec.right_leg.outer,
-    );
-    visibility.set_part(
-        BodyPartId::LeftLeg,
-        spec.left_leg.inner,
-        spec.left_leg.outer,
-    );
-    visibility
 }
 
 /// Deserialize a [`SceneSpec`] from a JavaScript string of JSON or a plain object.
@@ -176,7 +149,7 @@ impl CanvasRenderer {
             let mut cam = Camera {
                 yaw: camera.yaw,
                 pitch: camera.pitch,
-                scale: camera.zoom,
+                zoom: camera.zoom,
                 target: camera.target,
                 projection: camera.projection,
             };
@@ -205,7 +178,7 @@ impl CanvasRenderer {
             character.position = spec_character.position;
             character.rotation = spec_character.rotation;
             character.nametag = spec_character.nametag.clone();
-            character.body_visibility = body_visibility_from_spec(&spec_character.visibility);
+            character.body_visibility = spec_character.visibility;
 
             if let Some(equipment) = &spec_character.back_equipment {
                 let equipment_bytes = self.resolve_texture(&equipment.texture)?;
@@ -251,7 +224,7 @@ impl CanvasRenderer {
             let id = entry.id();
             let character = entry.character();
             let skin_key = self.skin_keys.get(&id).cloned().ok_or_else(|| {
-                EidolonError::invalid_state("character has no registered skin texture")
+                EidolonError::invalid_state("character has no registered skin")
             })?;
             let body = character
                 .body()
@@ -291,7 +264,7 @@ impl CanvasRenderer {
                 "target": camera.target,
                 "yaw": camera.yaw,
                 "pitch": camera.pitch,
-                "zoom": camera.scale,
+                "zoom": camera.zoom,
                 "projection": camera.projection.as_str(),
             },
             "background": background,
@@ -720,7 +693,7 @@ impl CanvasRenderer {
     /// Current camera zoom. After automatic framing, this is the zoom that fits all characters.
     #[wasm_bindgen(js_name = cameraScale)]
     pub fn camera_scale(&self) -> f32 {
-        self.scene.camera().scale
+        self.scene.camera().zoom
     }
 
     /// The camera's lens mode: `"perspective"` or `"orthographic"`.
@@ -736,13 +709,13 @@ impl CanvasRenderer {
         self.scene.frame_camera();
     }
 
-    /// Set camera orbit without changing its projection or target. `yaw`/`pitch` in degrees, `scale` > 0 (higher = closer).
+    /// Set camera orbit without changing its projection or target. `yaw`/`pitch` in degrees, `zoom` > 0 (higher = closer).
     #[wasm_bindgen(js_name = setCamera)]
-    pub fn set_camera(&mut self, yaw: f32, pitch: f32, scale: f32) {
+    pub fn set_camera(&mut self, yaw: f32, pitch: f32, zoom: f32) {
         let camera = self.scene.choose_camera();
         camera.yaw = yaw;
         camera.pitch = pitch;
-        camera.scale = scale;
+        camera.zoom = scale;
     }
 
     /// Orbit the camera by a pointer drag `(dx right, dy down)` in pixels, clamped by core.

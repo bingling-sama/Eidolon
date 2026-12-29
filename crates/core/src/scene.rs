@@ -370,7 +370,7 @@ impl Scene {
         let required_dist = radius / limiting_half_fov.sin();
         let base_dist = 4.0;
         let scale = (base_dist / required_dist).clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
-        self.camera.scale = scale;
+        self.camera.zoom = scale;
     }
 }
 
@@ -435,7 +435,7 @@ mod tests {
         let cam = Camera {
             yaw: 195.0,
             pitch: 80.0,
-            scale: 1.2,
+            zoom: 1.2,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         };
@@ -677,9 +677,9 @@ mod tests {
         assert!(min2[0] <= -2.5);
         assert!(max2[0] >= 2.5);
 
-        let initial_scale = scene.camera.scale;
+        let initial_scale = scene.camera.zoom;
         scene.auto_frame_camera(60.0, 16.0 / 9.0);
-        assert!(scene.camera.scale < initial_scale);
+        assert!(scene.camera.zoom < initial_scale);
         assert_eq!(scene.camera.target[0], 0.0);
         assert!(scene.camera.target[1] > 0.5);
     }

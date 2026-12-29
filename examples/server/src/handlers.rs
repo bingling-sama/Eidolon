@@ -14,7 +14,7 @@ use eidolon_core::{
     body::SkinType,
     camera::{Projection, ViewPreset},
     output::StaticFormat,
-    spec::{SceneSpec, SpecOverrides},
+    spec::{SceneSpec, SpecOverrides, Viewport},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 use crate::error::{AppError, Json, Query};
 use crate::fetcher::{GlobalByteBudget, SceneLimits, TextureFetcher};
 use crate::resolver::{apply_auto_skin_types, resolve_spec_textures};
-use crate::translate::{single_skin_spec, spec, viewport};
+use crate::translate::spec;
 use crate::worker::{JobPayload, RenderJob, RenderWorkerPool};
 
 pub struct AppState {
@@ -175,8 +175,8 @@ pub async fn render_get_handler(
     let format = query.resolve_format()?;
     let auto_skin_type = query.auto_skin_type();
     let overrides = query.to_overrides()?;
-    let vp = viewport(query.width.unwrap_or(512), query.height.unwrap_or(512));
-    let spec = single_skin_spec(texture, vp).with_overrides(overrides);
+    let vp = Viewport::new(query.width.unwrap_or(512), query.height.unwrap_or(512));
+    let spec = SceneSpec::single_skin(texture, vp).with_overrides(overrides);
 
     render_spec(state, spec, vec![auto_skin_type], format, true).await
 }

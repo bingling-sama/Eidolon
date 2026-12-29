@@ -231,7 +231,7 @@ fn panorama_ignores_camera_translation() {
             Camera {
                 yaw: 195.0,
                 pitch: 75.0,
-                scale: 1.0,
+                zoom: 1.0,
                 target,
                 projection: Default::default(),
             },

@@ -66,7 +66,7 @@ fn bench_render_resolutions(c: &mut Criterion) {
     let camera = Camera {
         yaw: 180.0,
         pitch: 80.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -107,7 +107,7 @@ fn bench_render_scenes(c: &mut Criterion) {
     let camera = Camera {
         yaw: 180.0,
         pitch: 80.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -160,7 +160,7 @@ fn bench_render_visibility_modes(c: &mut Criterion) {
     let camera = Camera {
         yaw: 180.0,
         pitch: 80.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -277,7 +277,7 @@ fn bench_encoding_static(c: &mut Criterion) {
     let camera = Camera {
         yaw: 180.0,
         pitch: 80.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -304,7 +304,7 @@ fn bench_animation_export(c: &mut Criterion) {
     let camera = Camera {
         yaw: 180.0,
         pitch: 80.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -394,7 +394,7 @@ fn bench_avif_export(c: &mut Criterion) {
     let camera = Camera {
         yaw: 180.0,
         pitch: 80.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -516,7 +516,7 @@ fn bench_gif_export(c: &mut Criterion) {
         let camera = Camera {
             yaw: 180.0,
             pitch: 80.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         };

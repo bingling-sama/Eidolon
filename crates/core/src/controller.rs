@@ -79,8 +79,8 @@ impl SceneController {
                 "factor must be finite",
             ));
         }
-        let scale = self.scene.camera.scale * factor;
-        self.scene.camera.scale = scale.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
+        let scale = self.scene.camera.zoom * factor;
+        self.scene.camera.zoom = scale.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
         Ok(())
     }
 
@@ -212,11 +212,11 @@ mod tests {
     fn zoom_clamps_to_range_and_rejects_non_finite() {
         let mut c = controller();
         c.zoom(2.0).unwrap();
-        assert_eq!(c.scene().camera.scale, 2.0);
+        assert_eq!(c.scene().camera.zoom, 2.0);
         c.zoom(1_000_000.0).unwrap();
-        assert_eq!(c.scene().camera.scale, 10.0);
+        assert_eq!(c.scene().camera.zoom, 10.0);
         c.zoom(0.0).unwrap();
-        assert_eq!(c.scene().camera.scale, 0.1);
+        assert_eq!(c.scene().camera.zoom, 0.1);
 
         for factor in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert!(matches!(

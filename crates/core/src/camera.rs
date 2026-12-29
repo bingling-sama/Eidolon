@@ -153,7 +153,7 @@ pub struct Camera {
     /// Orbit pitch (degrees). [`Camera::get_view_matrix`] uses `(pitch - 90°)` as polar angle from horizontal.
     pub pitch: f32,
     /// Magnification at the target plane. The orbit radius stays fixed.
-    pub scale: f32,
+    pub zoom: f32,
     /// Look-at target center in world coordinates. Defaults to (0.0, 1.0, 0.0).
     pub target: [f32; 3],
     /// Lens mode. Existing manual orbit cameras use the default Perspective.
@@ -165,7 +165,7 @@ impl Default for Camera {
         Self {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Projection::Perspective,
         }
@@ -210,7 +210,7 @@ impl Camera {
     /// [`MIN_FOVY_DEG`, `MAX_FOVY_DEG`] clamp. Shared by the projection and the pixel→world
     /// conversion so both agree at every zoom level.
     fn fov_half_angle(&self) -> f32 {
-        let half_angle = ((DEFAULT_FOVY_DEG * 0.5).to_radians().tan() / self.scale).atan();
+        let half_angle = ((DEFAULT_FOVY_DEG * 0.5).to_radians().tan() / self.zoom).atan();
         half_angle.clamp(
             (MIN_FOVY_DEG * 0.5).to_radians(),
             (MAX_FOVY_DEG * 0.5).to_radians(),
@@ -354,12 +354,12 @@ mod tests {
             assert_eq!(name.parse(), Ok(preset));
             let mut camera = Camera {
                 target: [8.0, 1.0, 8.0],
-                scale: 1.75,
+                zoom: 1.75,
                 ..Camera::default()
             };
             camera.set_view_preset(preset);
             assert_eq!(camera.target, [8.0, 1.0, 8.0]);
-            assert_eq!(camera.scale, 1.75);
+            assert_eq!(camera.zoom, 1.75);
             assert_eq!(camera.yaw, yaw);
             assert!((camera.pitch - pitch).abs() < 1.0e-4);
             assert_eq!(camera.projection, Projection::Orthographic);
@@ -408,7 +408,7 @@ mod tests {
         assert!(camera.target[2].abs() < 1.0e-6);
         assert_eq!(camera.yaw, 180.0);
         assert_eq!(camera.pitch, 90.0);
-        assert_eq!(camera.scale, 1.0);
+        assert_eq!(camera.zoom, 1.0);
         let after_view = camera.get_view_matrix();
         // Only the translation column moves; the rotation rows stay the same
         // up to the floating-point rounding of `eye - center` at the new target.
@@ -456,7 +456,7 @@ mod tests {
             assert!((squared_screen_length(axis) - squared_screen_length(axes[0])).abs() < 1.0e-6);
         }
         let mut zoomed = camera;
-        zoomed.scale = 2.0;
+        zoomed.zoom = 2.0;
         let wide = camera.get_projection_matrix(800, 600);
         let narrow = zoomed.get_projection_matrix(800, 600);
         assert!((narrow[1][1] / wide[1][1] - 2.0).abs() < 1.0e-5);
@@ -469,7 +469,7 @@ mod tests {
         let camera = Camera {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         };
@@ -484,11 +484,11 @@ mod tests {
 
     #[test]
     fn zoom_keeps_the_field_of_view_within_bounds() {
-        let fovy = |scale: f32| {
+        let fovy = |zoom: f32| {
             let proj = Camera {
                 yaw: 0.0,
                 pitch: 90.0,
-                scale,
+                zoom,
                 target: [0.0, 1.0, 0.0],
                 projection: Default::default(),
             }
@@ -519,14 +519,14 @@ mod tests {
         let zoomed = Camera {
             yaw: 0.0,
             pitch: 90.0,
-            scale: 2.0,
+            zoom: 2.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         };
         let wide = Camera {
             yaw: 0.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         };
@@ -578,15 +578,15 @@ mod tests {
         let mut camera = Camera::default();
         let base = camera.world_units_per_pixel(600, 4.0);
 
-        camera.scale = 2.0;
+        camera.zoom = 2.0;
         assert!((camera.world_units_per_pixel(600, 4.0) - base / 2.0).abs() < 1.0e-6);
 
         // tan30°/0.25 exceeds tan60°, so the lens clamps to a 60° half angle.
-        camera.scale = 0.25;
+        camera.zoom = 0.25;
         assert!((camera.world_units_per_pixel(600, 4.0) - 0.023094011).abs() < 1.0e-6);
 
         // Extreme zoom clamps to the 0.5° half-angle floor instead of collapsing.
-        camera.scale = 10_000.0;
+        camera.zoom = 10_000.0;
         assert!((camera.world_units_per_pixel(600, 4.0) - 0.000116358).abs() < 1.0e-8);
     }
 

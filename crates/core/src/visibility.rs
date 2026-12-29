@@ -79,6 +79,11 @@ impl FromStr for BodyPartId {
 
 /// Visibility of a body's inner and outer mesh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct PartVisibility {
     pub inner: bool,
     pub outer: bool,
@@ -95,6 +100,11 @@ impl Default for PartVisibility {
 
 /// Visibility state for all six body parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields, rename_all = "camelCase"))]
 pub struct BodyVisibility {
     pub head: PartVisibility,
     pub body: PartVisibility,

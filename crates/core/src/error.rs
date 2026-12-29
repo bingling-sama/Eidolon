@@ -3,6 +3,7 @@
 use std::fmt;
 
 /// All errors the library can surface.
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum EidolonError {
     /// Wrapped I/O error (file not found, permission denied, etc.).
@@ -13,7 +14,7 @@ pub enum EidolonError {
     Gpu(String),
     /// OBJ model missing required named objects.
     Model(String),
-    /// Skin texture load or conversion failure.
+    /// Skin load or conversion failure.
     Texture(String),
     /// Single→double layer conversion failure.
     Conversion(String),

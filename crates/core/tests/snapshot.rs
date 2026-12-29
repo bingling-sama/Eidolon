@@ -69,7 +69,7 @@ fn snapshot_classic_standing_front() {
     let camera = Camera {
         yaw: 180.0,
         pitch: 90.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };

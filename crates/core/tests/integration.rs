@@ -49,7 +49,7 @@ fn camera_default() -> Camera {
     Camera {
         yaw: 180.0,
         pitch: 90.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     }
@@ -627,7 +627,7 @@ fn nametag_see_through_only_reveals_occluded_pixels() {
     let back_camera = Camera {
         yaw: 0.0,
         pitch: 30.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -669,7 +669,7 @@ fn different_camera_angle_produces_different_output() {
             &Camera {
                 yaw: 90.0,
                 pitch: 90.0,
-                scale: 1.0,
+                zoom: 1.0,
                 target: [0.0, 1.0, 0.0],
                 projection: Default::default(),
             },
@@ -683,7 +683,7 @@ fn different_camera_angle_produces_different_output() {
             &Camera {
                 yaw: 270.0,
                 pitch: 90.0,
-                scale: 1.0,
+                zoom: 1.0,
                 target: [0.0, 1.0, 0.0],
                 projection: Default::default(),
             },
@@ -704,7 +704,7 @@ fn enabling_elytra_changes_the_back_view() {
     let back_camera = Camera {
         yaw: 0.0,
         pitch: 90.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -731,7 +731,7 @@ fn flying_posture_changes_the_elytra_back_view() {
     let back_camera = Camera {
         yaw: 0.0,
         pitch: 90.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -855,28 +855,28 @@ fn camera_extreme_values_produce_finite_matrices() {
         Camera {
             yaw: 0.0,
             pitch: 0.0,
-            scale: 0.1,
+            zoom: 0.1,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
         Camera {
             yaw: 720.0,
             pitch: -180.0,
-            scale: 10.0,
+            zoom: 10.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
         Camera {
             yaw: 360.0,
             pitch: 180.0,
-            scale: 0.5,
+            zoom: 0.5,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
         Camera {
             yaw: -90.0,
             pitch: 45.0,
-            scale: 2.0,
+            zoom: 2.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
@@ -890,7 +890,7 @@ fn camera_extreme_values_produce_finite_matrices() {
                     "non-finite view value at yaw={} pitch={} scale={}",
                     cam.yaw,
                     cam.pitch,
-                    cam.scale
+                    cam.zoom
                 );
             }
         }
@@ -902,7 +902,7 @@ fn camera_extreme_values_produce_finite_matrices() {
                     "non-finite proj value at yaw={} pitch={} scale={}",
                     cam.yaw,
                     cam.pitch,
-                    cam.scale
+                    cam.zoom
                 );
             }
         }
@@ -1181,7 +1181,7 @@ fn scene_model_hybrid_classic_and_slim() {
     let camera = Camera {
         yaw: 180.0,
         pitch: 90.0,
-        scale: 0.8,
+        zoom: 0.8,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -1230,7 +1230,7 @@ fn scene_equipment_diversity() {
         Camera {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 0.6,
+            zoom: 0.6,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
@@ -1260,7 +1260,7 @@ fn scene_buffer_scaling_and_chunking() {
             Camera {
                 yaw: 180.0,
                 pitch: 90.0,
-                scale: 0.5,
+                zoom: 0.5,
                 target: [0.0, 1.0, 0.0],
                 projection: Default::default(),
             },
@@ -1299,7 +1299,7 @@ fn scene_multi_nametag_rendering() {
         Camera {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
@@ -1315,7 +1315,7 @@ fn scene_multi_nametag_rendering() {
         Camera {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },

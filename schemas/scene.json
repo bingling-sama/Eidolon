@@ -169,7 +169,7 @@
       },
       "additionalProperties": false
     },
-    "BodyVisibilitySpec": {
+    "BodyVisibility": {
       "description": "Visibility state for all six body parts.",
       "type": "object",
       "required": [
@@ -182,22 +182,22 @@
       ],
       "properties": {
         "body": {
-          "$ref": "#/definitions/PartVisibilitySpec"
+          "$ref": "#/definitions/PartVisibility"
         },
         "head": {
-          "$ref": "#/definitions/PartVisibilitySpec"
+          "$ref": "#/definitions/PartVisibility"
         },
         "leftArm": {
-          "$ref": "#/definitions/PartVisibilitySpec"
+          "$ref": "#/definitions/PartVisibility"
         },
         "leftLeg": {
-          "$ref": "#/definitions/PartVisibilitySpec"
+          "$ref": "#/definitions/PartVisibility"
         },
         "rightArm": {
-          "$ref": "#/definitions/PartVisibilitySpec"
+          "$ref": "#/definitions/PartVisibility"
         },
         "rightLeg": {
-          "$ref": "#/definitions/PartVisibilitySpec"
+          "$ref": "#/definitions/PartVisibility"
         }
       },
       "additionalProperties": false
@@ -303,7 +303,7 @@
           ]
         },
         "nametag": {
-          "description": "Optional player name rendered above the model.",
+          "description": "Optional player name rendered above the character.",
           "default": null,
           "type": [
             "string",
@@ -347,14 +347,14 @@
           ]
         },
         "texture": {
-          "description": "The skin atlas texture.",
+          "description": "The skin atlas.",
           "type": "string"
         },
         "visibility": {
           "description": "Per-part inner/outer mesh visibility.",
           "allOf": [
             {
-              "$ref": "#/definitions/BodyVisibilitySpec"
+              "$ref": "#/definitions/BodyVisibility"
             }
           ]
         }
@@ -380,8 +380,8 @@
         }
       ]
     },
-    "PartVisibilitySpec": {
-      "description": "Visibility of a body part's inner and outer mesh.",
+    "PartVisibility": {
+      "description": "Visibility of a body's inner and outer mesh.",
       "type": "object",
       "required": [
         "inner",

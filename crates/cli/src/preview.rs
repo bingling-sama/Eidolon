@@ -564,13 +564,13 @@ mod tests {
         let mut controller = make_controller(Camera::default());
 
         interaction.scroll(&mut controller, 1.0);
-        assert!(controller.scene().camera.scale > 1.0);
+        assert!(controller.scene().camera.zoom > 1.0);
 
         interaction.scroll(&mut controller, -1000.0);
-        assert_eq!(controller.scene().camera.scale, 0.1);
+        assert_eq!(controller.scene().camera.zoom, 0.1);
 
         interaction.scroll(&mut controller, 1000.0);
-        assert_eq!(controller.scene().camera.scale, 10.0);
+        assert_eq!(controller.scene().camera.zoom, 10.0);
     }
 
     #[test]

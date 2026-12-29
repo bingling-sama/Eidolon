@@ -17,10 +17,7 @@ use eidolon_core::{
     output::{encode_static_image, StaticFormat},
     renderer::Renderer,
     scene::Scene,
-    spec::{
-        BackgroundSpec, BodyVisibilitySpec, CameraSpec, CharacterSpec, SceneSpec, TextureResolver,
-    },
-    visibility::{BodyPartId, BodyVisibility},
+    spec::{BackgroundSpec, CameraSpec, CharacterSpec, SceneSpec, TextureResolver},
 };
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -255,7 +252,7 @@ fn camera_from_spec(spec: &CameraSpec) -> Camera {
     }
     camera.yaw = spec.yaw;
     camera.pitch = spec.pitch;
-    camera.scale = spec.zoom;
+    camera.zoom = spec.zoom;
     camera.target = spec.target;
     camera.projection = spec.projection;
     camera
@@ -272,7 +269,7 @@ fn character_from_spec(
     character.nametag = spec.nametag.clone();
     character.position = spec.position;
     character.rotation = spec.rotation;
-    character.body_visibility = body_visibility_from_spec(&spec.visibility);
+    character.body_visibility = spec.visibility;
     if let Some(back_equipment) = &spec.back_equipment {
         let atlas_bytes = resolver.resolve(&back_equipment.texture)?;
         let atlas = renderer.load_back_equipment_atlas_from_memory(&atlas_bytes)?;
@@ -302,21 +299,6 @@ fn background_from_spec(
     Err(EidolonError::invalid_value(
         "background must have exactly one of color, image, or panorama",
     ))
-}
-
-fn body_visibility_from_spec(spec: &BodyVisibilitySpec) -> BodyVisibility {
-    let mut visibility = BodyVisibility::default();
-    for (part, value) in [
-        (BodyPartId::Head, &spec.head),
-        (BodyPartId::Body, &spec.body),
-        (BodyPartId::RightArm, &spec.right_arm),
-        (BodyPartId::LeftArm, &spec.left_arm),
-        (BodyPartId::RightLeg, &spec.right_leg),
-        (BodyPartId::LeftLeg, &spec.left_leg),
-    ] {
-        visibility.set_part(part, value.inner, value.outer);
-    }
-    visibility
 }
 
 // ── Native render (/render, /scene/render) ──
@@ -393,7 +375,7 @@ fn skinrendermc_camera(job: &SkinRenderMcJob, back: bool) -> Camera {
         None => default_yaw,
     };
     camera.pitch = job.pitch.unwrap_or(default_pitch);
-    camera.scale = job.zoom.unwrap_or(1.0).max(0.01);
+    camera.zoom = job.zoom.unwrap_or(1.0).max(0.01);
     camera.target = [0.0, 1.0, 0.0];
     camera
 }
@@ -597,9 +579,9 @@ mod tests {
     #[test]
     fn test_skinrendermc_camera_uses_view_preset_angles_and_overrides() {
         let job = SkinRenderMcJob {
-            spec: crate::translate::single_skin_spec(
+            spec: eidolon_core::spec::SceneSpec::single_skin(
                 "skin:a",
-                crate::translate::viewport(700, 670),
+                eidolon_core::spec::Viewport::new(700, 670),
             ),
             textures: ResolvedTextures::empty_for_test(),
             mode: SkinRenderMcMode::Front,
@@ -631,9 +613,9 @@ mod tests {
         let (responder, _) = oneshot::channel();
         RenderJob {
             payload: JobPayload::Scene {
-                spec: crate::translate::single_skin_spec(
+                spec: eidolon_core::spec::SceneSpec::single_skin(
                     "skin:a",
-                    crate::translate::viewport(64, 64),
+                    eidolon_core::spec::Viewport::new(64, 64),
                 ),
                 textures: ResolvedTextures::empty_for_test(),
                 format: StaticFormat::Png,
@@ -694,7 +676,7 @@ mod tests {
         let results = ["first", "second"].map(|nametag| {
             let (responder, result) = oneshot::channel();
             let mut spec =
-                crate::translate::single_skin_spec("skin:a", crate::translate::viewport(64, 64));
+                eidolon_core::spec::SceneSpec::single_skin("skin:a", eidolon_core::spec::Viewport::new(64, 64));
             spec.characters[0].nametag = Some(nametag.to_string());
             let skin = encode_png(&image::DynamicImage::new_rgba8(64, 64));
             let payload = JobPayload::Scene {

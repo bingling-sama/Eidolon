@@ -21,6 +21,7 @@ use crate::body::SkinType;
 use crate::camera::{Projection, ViewPreset};
 use crate::error::EidolonError;
 use crate::limits::{MAX_ANIMATION_DIMENSION, ZOOM_RANGE};
+use crate::visibility::BodyVisibility;
 
 /// An opaque reference to a texture. The entry point resolves it to bytes via
 /// [`TextureResolver`]; core never interprets the key itself.
@@ -42,6 +43,12 @@ pub trait TextureResolver {
 pub struct Viewport {
     pub width: u32,
     pub height: u32,
+}
+
+impl Viewport {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
 }
 
 /// The camera framing a scene. `None` on [`SceneSpec`] means "auto-frame".
@@ -202,51 +209,6 @@ impl BackEquipmentSpec {
     }
 }
 
-/// Visibility of a body part's inner and outer mesh.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-#[non_exhaustive]
-pub struct PartVisibilitySpec {
-    pub inner: bool,
-    pub outer: bool,
-}
-
-impl Default for PartVisibilitySpec {
-    fn default() -> Self {
-        Self {
-            inner: true,
-            outer: true,
-        }
-    }
-}
-
-/// Visibility state for all six body parts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-#[non_exhaustive]
-pub struct BodyVisibilitySpec {
-    pub head: PartVisibilitySpec,
-    pub body: PartVisibilitySpec,
-    pub right_arm: PartVisibilitySpec,
-    pub left_arm: PartVisibilitySpec,
-    pub right_leg: PartVisibilitySpec,
-    pub left_leg: PartVisibilitySpec,
-}
-
-impl Default for BodyVisibilitySpec {
-    fn default() -> Self {
-        let visible = PartVisibilitySpec::default();
-        Self {
-            head: visible,
-            body: visible,
-            right_arm: visible,
-            left_arm: visible,
-            right_leg: visible,
-            left_leg: visible,
-        }
-    }
-}
-
 /// One character's appearance and scene state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -255,7 +217,7 @@ pub struct CharacterSpec {
     /// Stable, caller-chosen identifier. Must be unique within a scene when set.
     #[serde(default)]
     pub id: Option<String>,
-    /// The skin atlas texture.
+    /// The skin atlas.
     pub texture: TextureRef,
     /// Arm geometry selection.
     pub skin_type: SkinType,
@@ -264,11 +226,11 @@ pub struct CharacterSpec {
     /// Whether the animation repeats or holds its last pose.
     pub loop_mode: LoopMode,
     /// Per-part inner/outer mesh visibility.
-    pub visibility: BodyVisibilitySpec,
+    pub visibility: BodyVisibility,
     /// Optional cape or elytra atlas.
     #[serde(default)]
     pub back_equipment: Option<BackEquipmentSpec>,
-    /// Optional player name rendered above the model.
+    /// Optional player name rendered above the character.
     #[serde(default)]
     pub nametag: Option<String>,
     /// World-space translation.
@@ -278,6 +240,22 @@ pub struct CharacterSpec {
 }
 
 impl CharacterSpec {
+    /// A character with all-defaults except its skin texture, ready to be refined.
+    pub fn new(texture: impl Into<TextureRef>) -> Self {
+        Self {
+            id: None,
+            texture: texture.into(),
+            skin_type: SkinType::Classic,
+            posture: AnimationPreset::Idle,
+            loop_mode: LoopMode::Loop,
+            visibility: BodyVisibility::default(),
+            back_equipment: None,
+            nametag: None,
+            position: [0.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0],
+        }
+    }
+
     fn apply_overrides(&mut self, overrides: CharacterSpecOverrides) {
         if let Some(texture) = overrides.texture {
             self.texture = texture;
@@ -360,6 +338,16 @@ pub struct SceneSpec {
 }
 
 impl SceneSpec {
+    /// A single-character scene with default framing, background, and character state.
+    pub fn single_skin(texture: impl Into<TextureRef>, viewport: Viewport) -> Self {
+        Self {
+            viewport,
+            camera: None,
+            background: None,
+            characters: vec![CharacterSpec::new(texture)],
+        }
+    }
+
     /// Validate ranges, finiteness, mutual exclusions, and referential integrity.
     ///
     /// Texture bytes themselves are not resolved here (that needs a
@@ -500,7 +488,7 @@ pub struct CharacterSpecOverrides {
     pub skin_type: Option<SkinType>,
     pub posture: Option<AnimationPreset>,
     pub loop_mode: Option<LoopMode>,
-    pub visibility: Option<BodyVisibilitySpec>,
+    pub visibility: Option<BodyVisibility>,
     pub back_equipment: Option<BackEquipmentSpec>,
     pub nametag: Option<String>,
     pub position: Option<[f32; 3]>,
@@ -524,7 +512,7 @@ mod tests {
     use super::*;
     use crate::check::{CheckKind, Severity};
     use crate::output::{AnimationFormat, StaticFormat};
-    use crate::visibility::BodyPartId;
+    use crate::visibility::{BodyPartId, PartVisibility};
 
     fn character(texture: &str) -> CharacterSpec {
         CharacterSpec {
@@ -533,7 +521,7 @@ mod tests {
             skin_type: SkinType::Classic,
             posture: AnimationPreset::Idle,
             loop_mode: LoopMode::Loop,
-            visibility: BodyVisibilitySpec::default(),
+            visibility: BodyVisibility::default(),
             back_equipment: None,
             nametag: None,
             position: [0.0, 0.0, 0.0],
@@ -590,12 +578,12 @@ mod tests {
                     skin_type: SkinType::Slim,
                     posture: AnimationPreset::Fly,
                     loop_mode: LoopMode::Once,
-                    visibility: BodyVisibilitySpec {
-                        head: PartVisibilitySpec {
+                    visibility: BodyVisibility {
+                        head: PartVisibility {
                             inner: false,
                             outer: true,
                         },
-                        ..BodyVisibilitySpec::default()
+                        ..BodyVisibility::default()
                     },
                     back_equipment: Some(BackEquipmentSpec {
                         texture: "cape:turtle".to_owned(),

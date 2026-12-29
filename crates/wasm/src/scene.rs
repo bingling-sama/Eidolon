@@ -674,7 +674,7 @@ mod tests {
         let camera = scene.choose_camera();
         camera.yaw = 180.0;
         camera.pitch = 90.0;
-        camera.scale = 1.0;
+        camera.zoom = 1.0;
 
         let before = scene.character_position(id).unwrap();
         let center = cgmath::Vector3::new(before[0], before[1] + 1.1, before[2]);

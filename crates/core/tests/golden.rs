@@ -44,7 +44,7 @@ fn camera_from_spec(spec: &CameraSpec) -> Camera {
     }
     camera.yaw = spec.yaw;
     camera.pitch = spec.pitch;
-    camera.scale = spec.zoom;
+    camera.zoom = spec.zoom;
     camera.target = spec.target;
     camera.projection = spec.projection;
     camera
