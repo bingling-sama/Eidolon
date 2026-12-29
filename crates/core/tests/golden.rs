@@ -18,14 +18,9 @@ mod common;
 
 use std::path::Path;
 
-use eidolon_core::animation::LoopMode;
-use eidolon_core::background::Background;
-use eidolon_core::camera::Camera;
-use eidolon_core::character::Character;
+use eidolon_core::error::EidolonError;
 use eidolon_core::renderer::Renderer;
-use eidolon_core::scene::Scene;
-use eidolon_core::spec::{CameraSpec, CharacterSpec, SceneSpec};
-use eidolon_core::visibility::{BodyPartId, BodyVisibility};
+use eidolon_core::spec::{SceneSpec, TextureResolver};
 
 const CONTRACT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/contract");
 
@@ -36,79 +31,13 @@ fn golden_spec() -> SceneSpec {
     serde_json::from_str(&text).unwrap_or_else(|error| panic!("failed to parse {path}: {error}"))
 }
 
-/// Convert a [`CameraSpec`] to a core [`Camera`], mirroring the entry-point `build_scene`.
-fn camera_from_spec(spec: &CameraSpec) -> Camera {
-    let mut camera = Camera::default();
-    if let Some(preset) = spec.view_preset {
-        camera.set_view_preset(preset);
+/// Resolves a golden fixture `TextureRef` to the bundled repo resource.
+struct ResourceResolver;
+
+impl TextureResolver for ResourceResolver {
+    fn resolve(&self, key: &eidolon_core::spec::TextureRef) -> Result<Vec<u8>, EidolonError> {
+        std::fs::read(common::resource_str(key)).map_err(EidolonError::Io)
     }
-    camera.yaw = spec.yaw;
-    camera.pitch = spec.pitch;
-    camera.zoom = spec.zoom;
-    camera.target = spec.target;
-    camera.projection = spec.projection;
-    camera
-}
-
-fn body_visibility_from_spec(character: &CharacterSpec) -> BodyVisibility {
-    let mut visibility = BodyVisibility::default();
-    for (part, value) in [
-        (BodyPartId::Head, &character.visibility.head),
-        (BodyPartId::Body, &character.visibility.body),
-        (BodyPartId::RightArm, &character.visibility.right_arm),
-        (BodyPartId::LeftArm, &character.visibility.left_arm),
-        (BodyPartId::RightLeg, &character.visibility.right_leg),
-        (BodyPartId::LeftLeg, &character.visibility.left_leg),
-    ] {
-        visibility.set_part(part, value.inner, value.outer);
-    }
-    visibility
-}
-
-/// Build a [`Scene`] from a [`SceneSpec`] by core direct calls. This is the reference
-/// path the CLI/server/WASM entry points must stay pixel-identical to.
-fn build_scene(renderer: &Renderer, spec: &SceneSpec) -> Scene {
-    let camera = spec
-        .camera
-        .as_ref()
-        .map(camera_from_spec)
-        .unwrap_or_default();
-    let mut scene = Scene::new(camera);
-
-    for character in &spec.characters {
-        // The golden fixture resolves its `TextureRef` to a repo resource.
-        let skin_path = common::resource_str(&character.texture);
-        let mut built = Character::from_body(
-            renderer
-                .load_body(&skin_path, character.skin_type)
-                .expect("load golden skin"),
-        );
-        built.nametag = character.nametag.clone();
-        built.position = character.position;
-        built.rotation = character.rotation;
-        built.body_visibility = body_visibility_from_spec(character);
-
-        let time = character.posture.representative_time();
-        let id = scene.add_character(built);
-        scene
-            .switch(id, character.posture, time)
-            .expect("switch preset");
-        if character.loop_mode == LoopMode::Once {
-            scene
-                .set_loop_mode(id, LoopMode::Once)
-                .expect("set loop mode");
-        }
-    }
-
-    if let Some(background) = &spec.background {
-        // The golden fixture uses a solid color; the other forms are validated but not
-        // rendered here.
-        scene.background = Some(Background::Color(
-            background.color.expect("golden background is a color"),
-        ));
-    }
-
-    scene
 }
 
 #[test]
@@ -117,7 +46,8 @@ fn golden_scene_spec_renders_pixel_identically() {
     spec.validate().expect("golden.json must validate");
 
     let renderer = Renderer::new().expect("create headless renderer");
-    let scene = build_scene(&renderer, &spec);
+    let scene = eidolon_core::spec::build_scene(&spec, &renderer, &ResourceResolver)
+        .expect("build golden scene");
 
     let (width, height) = (spec.viewport.width, spec.viewport.height);
     let image = renderer

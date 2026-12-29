@@ -9,18 +9,15 @@ use std::path::Path;
 use std::time::Duration;
 
 use eidolon_core::{
-    animation::LoopMode,
-    back_equipment::{BackEquipment, BackEquipmentKind},
-    background::Background,
-    camera::{Camera, Projection},
-    character::{Character, Posture, SkinType},
+    back_equipment::BackEquipmentKind,
+    camera::Projection,
+    character::{Posture, SkinType},
     error::EidolonError,
-    limits::DEFAULT_FOV_DEG,
     renderer::Renderer,
     scene::Scene,
     spec::{
-        BackEquipmentSpec, BackgroundSpec, CameraSpec, CameraSpecOverrides,
-        CharacterSpec, CharacterSpecOverrides, SceneSpec, SpecOverrides, Viewport,
+        BackEquipmentSpec, BackgroundSpec, CameraSpecOverrides, CharacterSpecOverrides,
+        SceneSpec, SpecOverrides, Viewport,
     },
     visibility::{BodyPartId, BodyVisibility},
 };
@@ -76,7 +73,7 @@ pub fn load_scene(
         // character override stays empty and the config's characters are kept as-is.
         let spec = load_scene_spec(config_path)?.with_overrides(overrides);
         spec.validate()?;
-        let scene = build_scene(&spec, renderer, base_dir)?;
+        let scene = eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(base_dir))?;
         Ok(LoadedScene {
             scene,
             posture_overrides: PostureOverrides::default(),
@@ -85,7 +82,7 @@ pub fn load_scene(
         overrides.character = character_overrides_from_args(args);
         let spec = SceneSpec::single_skin(skin, Viewport::new(output_size.0, output_size.1)).with_overrides(overrides);
         spec.validate()?;
-        let mut scene = build_scene(&spec, renderer, Path::new("."))?;
+        let mut scene = eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(Path::new(".")))?;
         // The SceneSpec does not model nametag see-through, so apply it directly.
         let first = scene.ids().next();
         if let Some(id) = first {
@@ -124,110 +121,29 @@ fn load_scene_spec(path: &Path) -> Result<SceneSpec, EidolonError> {
     }
 }
 
-/// Build a [`Scene`] from a validated [`SceneSpec`], resolving texture references relative to
-/// `base_dir` (the config file's directory, or the current directory for a single skin).
-fn build_scene(
-    spec: &SceneSpec,
-    renderer: &Renderer,
-    base_dir: &Path,
-) -> Result<Scene, EidolonError> {
-    let camera = spec
-        .camera
-        .as_ref()
-        .map(camera_from_spec)
-        .unwrap_or_default();
-    let mut scene = Scene::new(camera);
-
-    for character in &spec.characters {
-        let mut built = character_from_spec(character, renderer, base_dir)?;
-        built.posture = character
-            .posture
-            .sample(character.posture.representative_time());
-        let id = scene.add_character(built);
-        scene.switch(
-            id,
-            character.posture,
-            character.posture.representative_time(),
-        )?;
-        if character.loop_mode == LoopMode::Once {
-            scene.set_loop_mode(id, LoopMode::Once)?;
-        }
-    }
-
-    if let Some(background) = &spec.background {
-        scene.background = Some(background_from_spec(background, renderer, base_dir)?);
-    }
-
-    if spec.camera.is_none() {
-        auto_frame(&mut scene, (spec.viewport.width, spec.viewport.height));
-    }
-
-    Ok(scene)
+/// Resolve a [`eidolon_core::spec::TextureRef`] to bytes, relative to the config file's
+/// directory (or the current directory for a single skin). Flag-provided textures are already
+/// absolute, so `Path::join` keeps them as-is.
+struct FileResolver<'a> {
+    base_dir: &'a Path,
 }
 
-/// Convert a [`CameraSpec`] into a core [`Camera`]. A named view preset is applied first, then the
-/// explicit yaw/pitch/zoom/target/projection win, matching the spec's documented order.
-fn camera_from_spec(spec: &CameraSpec) -> Camera {
-    let mut camera = Camera::default();
-    if let Some(preset) = spec.view_preset {
-        camera.set_view_preset(preset);
+impl<'a> FileResolver<'a> {
+    fn new(base_dir: &'a Path) -> Self {
+        Self { base_dir }
     }
-    camera.yaw = spec.yaw;
-    camera.pitch = spec.pitch;
-    camera.zoom = spec.zoom;
-    camera.target = spec.target;
-    camera.projection = spec.projection;
-    camera
 }
 
-fn character_from_spec(
-    spec: &CharacterSpec,
-    renderer: &Renderer,
-    base_dir: &Path,
-) -> Result<Character, EidolonError> {
-    let skin_path = resolve_texture_path(base_dir, &spec.texture)?;
-    let mut character = Character::from_body(renderer.load_body(&skin_path, spec.skin_type)?);
-    character.nametag = spec.nametag.clone();
-    character.position = spec.position;
-    character.rotation = spec.rotation;
-    character.body_visibility = spec.visibility;
-    if let Some(back_equipment) = &spec.back_equipment {
-        let atlas_path = resolve_texture_path(base_dir, &back_equipment.texture)?;
-        let atlas = renderer.load_back_equipment_atlas(&atlas_path)?;
-        character.equip(BackEquipment::new(atlas, back_equipment.kind));
+impl eidolon_core::spec::TextureResolver for FileResolver<'_> {
+    fn resolve(&self, key: &eidolon_core::spec::TextureRef) -> Result<Vec<u8>, EidolonError> {
+        let path = self.base_dir.join(key);
+        std::fs::read(&path).map_err(|e| {
+            EidolonError::Io(std::io::Error::new(
+                e.kind(),
+                format!("failed to read texture '{}': {e}", path.display()),
+            ))
+        })
     }
-    Ok(character)
-}
-
-fn background_from_spec(
-    spec: &BackgroundSpec,
-    renderer: &Renderer,
-    base_dir: &Path,
-) -> Result<Background, EidolonError> {
-    if let Some(color) = spec.color {
-        return Ok(Background::Color(color));
-    }
-    if let Some(image) = &spec.image {
-        let path = resolve_texture_path(base_dir, &image.texture)?;
-        return Ok(renderer.load_background_image(&path)?.with_fit(image.fit));
-    }
-    if let Some(panorama) = &spec.panorama {
-        let path = resolve_texture_path(base_dir, panorama)?;
-        return renderer.load_panorama(&path);
-    }
-    Err(EidolonError::invalid_value(
-        "background must have exactly one of color, image, or panorama",
-    ))
-}
-
-/// Resolve a [`eidolon_core::spec::TextureRef`] to a file path. Flag-provided textures are
-/// already absolute (so joining keeps them), and config-provided textures are relative to the
-/// config file.
-fn resolve_texture_path(base_dir: &Path, texture: &str) -> Result<String, EidolonError> {
-    let path = base_dir.join(texture);
-    path.to_str().map(str::to_owned).ok_or_else(|| {
-        EidolonError::invalid_path(format!("invalid unicode in path: {}", path.display()))
-    })
 }
 
 /// Resolve a CLI-provided texture path to an absolute path, so the merged spec never re-resolves
@@ -236,15 +152,6 @@ fn absolute_path(path: &str) -> String {
     std::path::absolute(path)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| path.to_owned())
-}
-
-fn auto_frame(scene: &mut Scene, (width, height): (u32, u32)) {
-    let aspect = if width > 0 && height > 0 {
-        width as f32 / height as f32
-    } else {
-        16.0 / 9.0
-    };
-    scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
 }
 
 // ── Flag → SceneSpec overrides ──
@@ -379,7 +286,7 @@ impl PostureOverrides {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eidolon_core::animation::AnimationPreset;
+    use eidolon_core::animation::{AnimationPreset, LoopMode};
     use clap::Parser;
 
     fn scene_args(flags: &[&str]) -> SceneArgs {

@@ -15,12 +15,15 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::animation::{AnimationPreset, LoopMode};
-use crate::back_equipment::BackEquipmentKind;
-use crate::background::BackgroundFit;
+use crate::back_equipment::{BackEquipment, BackEquipmentKind};
+use crate::background::{Background, BackgroundFit};
 use crate::body::SkinType;
-use crate::camera::{Projection, ViewPreset};
+use crate::camera::{Camera, Projection, ViewPreset};
+use crate::character::Character;
 use crate::error::EidolonError;
-use crate::limits::{MAX_ANIMATION_DIMENSION, ZOOM_RANGE};
+use crate::limits::{DEFAULT_FOV_DEG, MAX_ANIMATION_DIMENSION, ZOOM_RANGE};
+use crate::renderer::Renderer;
+use crate::scene::Scene;
 use crate::visibility::BodyVisibility;
 
 /// An opaque reference to a texture. The entry point resolves it to bytes via
@@ -413,6 +416,130 @@ impl SceneSpec {
         }
         self
     }
+}
+
+/// A [`Scene`] built from a [`SceneSpec`], retaining its source so it can be
+/// exported back via [`LoadedScene::to_spec`].
+pub struct LoadedScene {
+    pub scene: Scene,
+    source: SceneSpec,
+}
+
+impl LoadedScene {
+    /// Build a [`Scene`] from `spec`, resolving texture references through
+    /// `resolver` and uploading them through `renderer`. This is the single
+    /// spec→scene path shared by every entry point.
+    pub fn from_spec(
+        spec: SceneSpec,
+        renderer: &Renderer,
+        resolver: &dyn TextureResolver,
+    ) -> Result<Self, EidolonError> {
+        let scene = build_scene(&spec, renderer, resolver)?;
+        Ok(Self { scene, source: spec })
+    }
+
+    /// Export the loaded scene back to a [`SceneSpec`], reflecting the current
+    /// camera framing.
+    pub fn to_spec(&self) -> SceneSpec {
+        let mut spec = self.source.clone();
+        spec.camera = Some(camera_to_spec(&self.scene.camera));
+        spec
+    }
+}
+
+/// Materialize a [`SceneSpec`] into a [`Scene`]. Textures are resolved through
+/// `resolver` to raw bytes and uploaded through `renderer`.
+pub fn build_scene(
+    spec: &SceneSpec,
+    renderer: &Renderer,
+    resolver: &dyn TextureResolver,
+) -> Result<Scene, EidolonError> {
+    let camera = spec.camera.as_ref().map(camera_from_spec).unwrap_or_default();
+    let mut scene = Scene::new(camera);
+
+    for character in &spec.characters {
+        let skin = resolver.resolve(&character.texture)?;
+        let mut built = Character::from_body(renderer.load_body_from_memory(&skin, character.skin_type)?);
+        built.nametag = character.nametag.clone();
+        built.position = character.position;
+        built.rotation = character.rotation;
+        built.body_visibility = character.visibility;
+        if let Some(back_equipment) = &character.back_equipment {
+            let atlas = resolver.resolve(&back_equipment.texture)?;
+            let atlas = renderer.load_back_equipment_atlas_from_memory(&atlas)?;
+            built.equip(BackEquipment::new(atlas, back_equipment.kind));
+        }
+        let representative = character.posture.representative_time();
+        built.posture = character.posture.sample(representative);
+        let id = scene.add_character(built);
+        scene.switch(id, character.posture, representative)?;
+        if character.loop_mode == LoopMode::Once {
+            scene.set_loop_mode(id, LoopMode::Once)?;
+        }
+    }
+
+    if let Some(background) = &spec.background {
+        scene.background = Some(background_from_spec(background, renderer, resolver)?);
+    }
+
+    if spec.camera.is_none() {
+        let (width, height) = (spec.viewport.width, spec.viewport.height);
+        let aspect = if width > 0 && height > 0 {
+            width as f32 / height as f32
+        } else {
+            16.0 / 9.0
+        };
+        scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
+    }
+
+    Ok(scene)
+}
+
+/// Convert a [`CameraSpec`] into a core [`Camera`]. A named view preset is applied first, then the
+/// explicit yaw/pitch/zoom/target/projection win, matching the spec's documented order.
+fn camera_from_spec(spec: &CameraSpec) -> Camera {
+    let mut camera = Camera::default();
+    if let Some(preset) = spec.view_preset {
+        camera.set_view_preset(preset);
+    }
+    camera.yaw = spec.yaw;
+    camera.pitch = spec.pitch;
+    camera.zoom = spec.zoom;
+    camera.target = spec.target;
+    camera.projection = spec.projection;
+    camera
+}
+
+fn camera_to_spec(camera: &Camera) -> CameraSpec {
+    CameraSpec {
+        target: camera.target,
+        yaw: camera.yaw,
+        pitch: camera.pitch,
+        zoom: camera.zoom,
+        projection: camera.projection,
+        view_preset: None,
+    }
+}
+
+fn background_from_spec(
+    spec: &BackgroundSpec,
+    renderer: &Renderer,
+    resolver: &dyn TextureResolver,
+) -> Result<Background, EidolonError> {
+    if let Some(color) = spec.color {
+        return Ok(Background::Color(color));
+    }
+    if let Some(image) = &spec.image {
+        let bytes = resolver.resolve(&image.texture)?;
+        return Ok(renderer.load_background_image_from_memory(&bytes)?.with_fit(image.fit));
+    }
+    if let Some(panorama) = &spec.panorama {
+        let bytes = resolver.resolve(panorama)?;
+        return renderer.load_panorama_from_memory(&bytes);
+    }
+    Err(EidolonError::invalid_value(
+        "background must have exactly one of color, image, or panorama",
+    ))
 }
 
 fn apply_camera_overrides(
