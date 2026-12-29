@@ -1,18 +1,39 @@
 use std::path::{Path, PathBuf};
 
 use eidolon_core::check::{self, CheckKind, CheckOptions, Report, Severity};
+use eidolon_core::error::{EidolonError, ErrorKind};
 use eidolon_core::{
     assets::RawSkin,
     output::{write_output, AnimationFormat, OutputIntent},
     renderer::Renderer,
 };
-use log::{error, info};
+use log::info;
 use winit::dpi::PhysicalSize;
 use winit::event_loop::EventLoop;
 
 use crate::args::{resolve_render_output, RenderAnimationArgs, SceneArgs, ViewportArgs};
 use crate::preview::PreviewApp;
 use crate::scene::load_scene;
+
+/// Translate an [`EidolonError`] into the CLI process exit code, from the single error-mapping
+/// table shared by every entry point.
+pub fn exit_code(error: &EidolonError) -> u8 {
+    exit_code_kind(error.kind())
+}
+
+fn exit_code_kind(kind: ErrorKind) -> u8 {
+    match kind {
+        ErrorKind::InvalidValue
+        | ErrorKind::Texture
+        | ErrorKind::Conversion
+        | ErrorKind::NotFound
+        | ErrorKind::Image => 2,
+        ErrorKind::InvalidState => 1,
+        ErrorKind::Io | ErrorKind::InvalidPath => 3,
+        ErrorKind::Gpu | ErrorKind::Surface | ErrorKind::Model => 4,
+        ErrorKind::Output => 5,
+    }
+}
 
 pub fn run_render(
     skin: Option<String>,
@@ -21,25 +42,18 @@ pub fn run_render(
     viewport: ViewportArgs,
     scene: SceneArgs,
     animation: RenderAnimationArgs,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), EidolonError> {
     // The positional `skin` is never reused as the output path, even when `--scene-config` is
     // given: only `-o/--output` (or the documented default) names the output. This stops
     // `render --scene-config cfg.toml skin.png` from overwriting the source skin.
-    let output = match resolve_render_output(output, &viewport, &animation) {
-        Ok(resolved) => resolved,
-        Err(message) => {
-            error!("{message}");
-            return Err(message.into());
-        }
-    };
+    let output = resolve_render_output(output, &viewport, &animation)?;
 
     // Reject output paths that attempt directory traversal.
     if Path::new(&output)
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        error!("Output path must not contain '..' components");
-        return Err(Box::from(
+        return Err(EidolonError::invalid_path(
             "output path must not contain '..' (directory traversal)",
         ));
     }
@@ -69,15 +83,12 @@ pub fn run_render(
         &scene,
         size,
     )?;
-    info!(
-        "Scene loaded with {} characters",
-        loaded.scene.characters.len()
-    );
+    info!("Scene loaded with {} characters", loaded.scene.len());
 
     let output_intent = if animation.animate {
         OutputIntent::animation_from_path(
             &output_path,
-            loaded.animation.cycle_duration(),
+            loaded.scene.cycle_duration(),
             animation.fps,
             animation.speed,
             animation.loop_count,
@@ -102,37 +113,31 @@ pub fn run_preview(
     viewport: ViewportArgs,
     scene: SceneArgs,
     transparent: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let event_loop = EventLoop::new()?;
+) -> Result<(), EidolonError> {
+    let event_loop = EventLoop::new()
+        .map_err(|e| EidolonError::gpu(format!("failed to create event loop: {e}")))?;
     let initial_size = PhysicalSize::new(viewport.width, viewport.height);
     let mut app = PreviewApp::new(skin, scene_config, scene, initial_size, transparent);
-    event_loop.run_app(&mut app)?;
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| EidolonError::gpu(format!("failed to run preview event loop: {e}")))?;
     app.finish()
 }
 
-pub fn run_convert(input: PathBuf, output: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
-    match RawSkin::convert_file(&input, &output) {
-        Ok(()) => {
-            info!("Conversion OK. Double-layer skin saved to: {:?}", output);
-            Ok(())
-        }
-        Err(e) => {
-            error!("Conversion failed: {}", e);
-            Err(Box::new(std::io::Error::other(e.to_string())))
-        }
-    }
+pub fn run_convert(input: PathBuf, output: PathBuf) -> Result<(), EidolonError> {
+    RawSkin::convert_file(&input, &output)?;
+    info!("Conversion OK. Double-layer skin saved to: {:?}", output);
+    Ok(())
 }
 
-pub fn run_identify(texture: PathBuf, json: bool) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run_identify(texture: PathBuf, json: bool) -> Result<(), EidolonError> {
     let bytes = std::fs::read(&texture).map_err(|e| {
-        Box::new(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
+        EidolonError::Io(std::io::Error::new(
+            e.kind(),
             format!("failed to read '{}': {}", texture.display(), e),
-        )) as Box<dyn std::error::Error>
+        ))
     })?;
-    let report = eidolon_core::classifier::inspect_texture(&bytes).map_err(|e| {
-        Box::new(std::io::Error::other(e.to_string())) as Box<dyn std::error::Error>
-    })?;
+    let report = eidolon_core::classifier::inspect_texture(&bytes)?;
 
     if json {
         println!(
@@ -175,7 +180,7 @@ pub fn run_check(
     let bytes = match std::fs::read(&texture) {
         Ok(bytes) => bytes,
         Err(e) => {
-            error!("Failed to read '{}': {}", texture.display(), e);
+            log::error!("Failed to read '{}': {}", texture.display(), e);
             return 2;
         }
     };
@@ -183,7 +188,7 @@ pub fn run_check(
     let report = match check::check_bytes(&bytes, kind, &opts) {
         Ok(report) => report,
         Err(e) => {
-            error!("Failed to decode '{}': {}", texture.display(), e);
+            log::error!("Failed to decode '{}': {}", texture.display(), e);
             return 2;
         }
     };
@@ -268,9 +273,36 @@ pub(crate) fn report_to_json(report: &Report) -> String {
 mod tests {
     use super::*;
     use eidolon_core::check::{CheckOptions, PixelRef, Severity as CheckSeverity};
+    use eidolon_core::error::SurfaceError;
 
     fn sample_path(name: &str) -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/")).join(name)
+    }
+
+    // ── exit code mapping ──
+
+    #[test]
+    fn exit_codes_follow_the_shared_mapping_table() {
+        // `EidolonError::Image` also maps to 2, but the `image` crate is not a direct CLI
+        // dependency, so that variant is exercised through `ErrorKind::Image` below.
+        let cases: [(EidolonError, u8); 11] = [
+            (EidolonError::invalid_value("bad"), 2),
+            (EidolonError::texture("decode failed"), 2),
+            (EidolonError::conversion("bad aspect"), 2),
+            (EidolonError::not_found("character 3"), 2),
+            (EidolonError::invalid_state("no characters"), 1),
+            (EidolonError::Io(std::io::Error::other("io")), 3),
+            (EidolonError::invalid_path("nul byte"), 3),
+            (EidolonError::gpu("no adapter"), 4),
+            (EidolonError::Surface(SurfaceError::Lost), 4),
+            (EidolonError::model("missing part"), 4),
+            (EidolonError::output("write failed"), 5),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(exit_code(&error), expected, "{error}");
+        }
+        // The image kind (decode failures) is an input error, like texture/conversion.
+        assert_eq!(exit_code_kind(ErrorKind::Image), 2);
     }
 
     // ── run_check exit codes against the acceptance-matrix samples ──

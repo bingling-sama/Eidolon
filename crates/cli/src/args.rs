@@ -8,6 +8,7 @@ use eidolon_core::animation::AnimationPreset;
 use eidolon_core::background::BackgroundFit;
 use eidolon_core::camera::ViewPreset;
 use eidolon_core::check::{CheckKind, Severity};
+use eidolon_core::error::EidolonError;
 use eidolon_core::limits::{FPS_RANGE, MAX_ANIMATION_DIMENSION, SPEED_RANGE};
 use eidolon_core::visibility::BodyPartId;
 
@@ -84,17 +85,6 @@ pub struct Args {
     pub command: Command,
 }
 
-pub fn parse_positive_scale(s: &str) -> Result<f32, String> {
-    let value: f32 = s
-        .parse()
-        .map_err(|_| format!("'{}' is not a valid number", s))?;
-    if value > 0.0 {
-        Ok(value)
-    } else {
-        Err(format!("scale must be greater than 0, got {}", value))
-    }
-}
-
 pub fn parse_animation_speed(s: &str) -> Result<f32, String> {
     let value: f32 = s
         .parse()
@@ -102,7 +92,11 @@ pub fn parse_animation_speed(s: &str) -> Result<f32, String> {
     if value.is_finite() && SPEED_RANGE.contains(&value) {
         Ok(value)
     } else {
-        Err(format!("speed must be between 0.25 and 4.0, got {value}"))
+        Err(format!(
+            "speed must be between {} and {}, got {value}",
+            SPEED_RANGE.start(),
+            SPEED_RANGE.end()
+        ))
     }
 }
 
@@ -140,7 +134,7 @@ pub fn resolve_render_output(
     output: Option<String>,
     viewport: &ViewportArgs,
     animation: &RenderAnimationArgs,
-) -> Result<String, String> {
+) -> Result<String, EidolonError> {
     let output = output.unwrap_or_else(|| {
         if animation.animate {
             "output.webp".to_owned()
@@ -153,9 +147,9 @@ pub fn resolve_render_output(
         return Ok(output);
     }
     if viewport.width > MAX_ANIMATION_DIMENSION || viewport.height > MAX_ANIMATION_DIMENSION {
-        return Err(format!(
+        return Err(EidolonError::invalid_value(format!(
             "animated output dimensions must not exceed {MAX_ANIMATION_DIMENSION} pixels"
-        ));
+        )));
     }
 
     Ok(output)
@@ -221,7 +215,8 @@ pub struct SceneArgs {
     pub cam_pitch: Option<f32>,
 
     /// Override camera magnification; higher = larger (default: frame all characters).
-    #[arg(long, value_parser = parse_positive_scale)]
+    /// The zoom range is validated by core's scene specification.
+    #[arg(long)]
     pub cam_zoom: Option<f32>,
 
     /// Render a 2D background image (PNG/JPEG/WebP/...) behind the scene.
@@ -446,30 +441,15 @@ mod tests {
         }
     }
 
-    // ── parse_positive_scale ──
+    // ── parse_animation_speed ──
 
     #[test]
-    fn parse_scale_valid() {
-        assert_eq!(parse_positive_scale("1.0").unwrap(), 1.0);
-        assert_eq!(parse_positive_scale("0.5").unwrap(), 0.5);
-        assert_eq!(parse_positive_scale("42").unwrap(), 42.0);
-    }
-
-    #[test]
-    fn parse_scale_zero_fails() {
-        assert!(parse_positive_scale("0").is_err());
-        assert!(parse_positive_scale("0.0").is_err());
-    }
-
-    #[test]
-    fn parse_scale_negative_fails() {
-        assert!(parse_positive_scale("-1.0").is_err());
-    }
-
-    #[test]
-    fn parse_scale_not_a_number_fails() {
-        assert!(parse_positive_scale("abc").is_err());
-        assert!(parse_positive_scale("").is_err());
+    fn parse_speed_uses_the_shared_limits() {
+        assert_eq!(parse_animation_speed("0.25").unwrap(), 0.25);
+        assert_eq!(parse_animation_speed("4.0").unwrap(), 4.0);
+        assert!(parse_animation_speed("0.24").is_err());
+        assert!(parse_animation_speed("4.01").is_err());
+        assert!(parse_animation_speed("abc").is_err());
     }
 
     // ── CLI arg parsing ──
@@ -1112,17 +1092,16 @@ mod tests {
     }
 
     #[test]
-    fn cli_render_invalid_zoom_zero_rejected() {
-        assert!(
-            Args::try_parse_from(["eidolon", "render", "skin.png", "--cam-zoom", "0"]).is_err()
-        );
-    }
-
-    #[test]
-    fn cli_render_invalid_zoom_negative_rejected() {
-        assert!(
-            Args::try_parse_from(["eidolon", "render", "skin.png", "--cam-zoom", "-1"]).is_err()
-        );
+    fn cli_cam_zoom_parses_as_a_plain_number() {
+        // The zoom range is validated by core's SceneSpec (see scene.rs), not at parse time, so
+        // out-of-range values like `0` parse here. (Negative values still fail clap's flag
+        // parsing because they begin with `-`.)
+        for zoom in ["0", "0.5", "42"] {
+            assert!(
+                Args::try_parse_from(["eidolon", "render", "skin.png", "--cam-zoom", zoom]).is_ok(),
+                "{zoom} should parse"
+            );
+        }
     }
 
     #[test]

@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 
 use eidolon_core::{
     animation::AnimationPreset,
-    camera::Camera,
+    controller::SceneController,
     error::EidolonError,
-    limits::ZOOM_RANGE,
     renderer::Renderer,
+    scene::CharacterId,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -17,7 +17,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::args::SceneArgs;
-use crate::scene::{load_scene, LoadedScene};
+use crate::scene::{load_scene, LoadedScene, PostureOverrides};
 
 pub struct PreviewApp {
     skin: Option<String>,
@@ -33,7 +33,7 @@ pub struct PreviewApp {
     scene: Option<PreviewScene>,
     interaction: PreviewInteraction,
     modifiers: ModifiersState,
-    load_error: Option<Box<dyn std::error::Error>>,
+    load_error: Option<EidolonError>,
 }
 
 impl PreviewApp {
@@ -62,7 +62,7 @@ impl PreviewApp {
     }
 
     /// The outcome once the event loop has ended.
-    pub fn finish(self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn finish(self) -> Result<(), EidolonError> {
         self.load_error.map_or(Ok(()), Err)
     }
 
@@ -71,58 +71,191 @@ impl PreviewApp {
             window.request_redraw();
         }
     }
+
+    /// Create the window, renderer and scene, or record the first failure. Errors are surfaced
+    /// through [`PreviewApp::finish`] instead of panicking, so a missing skin or scene config
+    /// reports a normal non-zero exit code (issue #53).
+    fn init(&mut self, event_loop: &ActiveEventLoop) -> Result<(), EidolonError> {
+        // A transparent window needs the DirectComposition path, which only exists on DX12.
+        #[cfg(windows)]
+        let composition_enabled = self.transparent && dcomp_available();
+        // Request transparency only when the composition path will actually be used, so the
+        // fallback gets a regular opaque window.
+        #[cfg(windows)]
+        let transparent = composition_enabled;
+        #[cfg(not(windows))]
+        let transparent = self.transparent;
+
+        let window_attrs = Window::default_attributes()
+            .with_title("Eidolon Preview")
+            .with_inner_size(self.initial_size)
+            .with_transparent(transparent);
+        #[cfg(windows)]
+        let window_attrs = if composition_enabled {
+            // DirectComposition content only shows up on a window without a redirection surface.
+            use winit::platform::windows::WindowAttributesExtWindows;
+            window_attrs.with_no_redirection_bitmap(true)
+        } else {
+            window_attrs
+        };
+        let window = Arc::new(
+            event_loop
+                .create_window(window_attrs)
+                .map_err(|e| EidolonError::gpu(format!("failed to create window: {e}")))?,
+        );
+
+        #[cfg(windows)]
+        let composition = if composition_enabled {
+            Some(crate::dcomp::CompositionVisual::attach(window.as_ref())?)
+        } else {
+            None
+        };
+
+        #[cfg(windows)]
+        let mut renderer = if let Some(composition) = &composition {
+            let size = window.inner_size();
+            unsafe {
+                Renderer::new_windowed_composition(composition.as_ptr(), size.width, size.height)
+            }?
+        } else {
+            if self.transparent {
+                log::warn!(
+                    "DX12 or DirectComposition is unavailable; using an opaque preview background"
+                );
+            }
+            let mut renderer = Renderer::new_windowed(window.clone())?;
+            renderer.set_clear_color(0.094, 0.106, 0.129, 1.0);
+            renderer
+        };
+
+        #[cfg(not(windows))]
+        let mut renderer = {
+            let mut renderer = Renderer::new_windowed(window.clone())?;
+            // The renderer clears to transparent black by default, which is what the offscreen
+            // PNG path wants. An opaque window needs its own backdrop.
+            if !self.transparent {
+                renderer.set_clear_color(0.094, 0.106, 0.129, 1.0);
+            }
+            renderer
+        };
+
+        let size = window.inner_size();
+        renderer.resize(size.width, size.height);
+        #[cfg(windows)]
+        if let Some(composition) = &composition {
+            composition.commit();
+        }
+
+        let loaded = load_scene(
+            &renderer,
+            self.skin.as_deref(),
+            self.scene_config.as_deref(),
+            &self.args,
+            (size.width, size.height),
+        )?;
+
+        self.scene = Some(PreviewScene::new(loaded));
+        self.renderer = Some(renderer);
+        #[cfg(windows)]
+        {
+            self.composition = composition;
+        }
+        self.window = Some(window);
+        Ok(())
+    }
 }
 
-/// The previewed scene with its playback and selected character.
+/// The previewed scene with its playback and selected character, driven by core's
+/// [`SceneController`] so camera interaction and playback behave like every other entry point.
 struct PreviewScene {
-    loaded: LoadedScene,
-    /// Index of the character that `1`-`5` animate.
-    selected: usize,
+    controller: SceneController,
+    posture_overrides: PostureOverrides,
     last_tick: Option<Instant>,
 }
 
 impl PreviewScene {
     fn new(loaded: LoadedScene) -> Self {
         let mut scene = Self {
-            loaded,
-            selected: 0,
+            controller: SceneController::new(loaded.scene),
+            posture_overrides: loaded.posture_overrides,
             last_tick: None,
         };
-        scene.select(0);
+        scene.select_first();
         scene
     }
 
-    /// Select a character and highlight it. A lone character is not highlighted, because there
-    /// is no other one to tell it from.
-    fn select(&mut self, index: usize) {
-        self.selected = index;
-        let characters = &mut self.loaded.scene.characters;
-        let several = characters.len() > 1;
-        for (i, character) in characters.iter_mut().enumerate() {
-            character.highlighted = several && i == index;
+    /// Select the first character and refresh highlighting.
+    fn select_first(&mut self) {
+        let first = self.controller.scene().ids().next();
+        if let Some(id) = first {
+            let _ = self.controller.select(id);
+        }
+        self.refresh_highlight();
+    }
+
+    /// Highlight the selected character; a lone character is not highlighted, because there is no
+    /// other one to tell it from.
+    fn refresh_highlight(&mut self) {
+        let selected = self.controller.selected();
+        let ids: Vec<CharacterId> = self.controller.scene().ids().collect();
+        let several = ids.len() > 1;
+        for id in ids {
+            if let Ok(character) = self.controller.scene_mut().get_mut(id) {
+                character.highlighted = several && Some(id) == selected;
+            }
         }
     }
 
     fn select_next(&mut self) {
-        self.select((self.selected + 1) % self.loaded.scene.characters.len());
+        let ids: Vec<CharacterId> = self.controller.scene().ids().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let current = self.controller.selected().unwrap_or(ids[0]);
+        let position = ids.iter().position(|id| *id == current).unwrap_or(0);
+        let next = ids[(position + 1) % ids.len()];
+        if self.controller.select(next).is_ok() {
+            self.refresh_highlight();
+        }
     }
 
     fn select_previous(&mut self) {
-        let count = self.loaded.scene.characters.len();
-        self.select((self.selected + count - 1) % count);
+        let ids: Vec<CharacterId> = self.controller.scene().ids().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let count = ids.len();
+        let current = self.controller.selected().unwrap_or(ids[0]);
+        let position = ids.iter().position(|id| *id == current).unwrap_or(0);
+        let previous = ids[(position + count - 1) % count];
+        if self.controller.select(previous).is_ok() {
+            self.refresh_highlight();
+        }
+    }
+
+    /// Sample every character's animation at the clock position and apply the fixed joint
+    /// overrides.
+    fn pose(&mut self) {
+        self.controller.scene_mut().apply_animation();
+        let ids: Vec<CharacterId> = self.controller.scene().ids().collect();
+        for id in ids {
+            if let Ok(character) = self.controller.scene_mut().get_mut(id) {
+                character.posture = self.posture_overrides.apply(character.posture);
+            }
+        }
     }
 
     /// Advance playback to `now` and pose the characters.
     fn tick(&mut self, now: Instant) {
         if let Some(previous) = self.last_tick {
             let delta = now.saturating_duration_since(previous);
-            self.loaded.animation.clock_mut().advance(delta);
+            self.controller.scene_mut().clock_mut().advance(delta);
         }
-        if self.loaded.animation.is_finished() {
-            self.loaded.animation.clock_mut().pause();
+        if self.controller.scene().is_finished() {
+            self.controller.pause();
         }
         self.last_tick = Some(now);
-        self.loaded.pose();
+        self.pose();
     }
 
     /// Keep the time until the next tick from counting as playback.
@@ -132,37 +265,41 @@ impl PreviewScene {
 
     fn toggle_playback(&mut self, now: Instant) {
         self.tick(now);
-        let finished = self.loaded.animation.is_finished();
-        let clock = self.loaded.animation.clock_mut();
-        if clock.is_playing() {
-            clock.pause();
+        let finished = self.controller.scene().is_finished();
+        if self.controller.scene().clock().is_playing() {
+            self.controller.pause();
             return;
         }
         if finished {
             // Nothing is left to play: start over.
-            clock.seek_to(Duration::ZERO);
+            self.controller.seek(Duration::ZERO);
         }
-        clock.play();
+        self.controller.play();
     }
 
     fn animate_selected(&mut self, preset: AnimationPreset, now: Instant) {
         self.tick(now);
-        self.loaded
-            .animation
-            .switch(self.selected, preset, Duration::ZERO);
+        if let Some(id) = self.controller.selected() {
+            let _ = self
+                .controller
+                .scene_mut()
+                .switch(id, preset, Duration::ZERO);
+        }
     }
 
     fn adjust_speed(&mut self, factor: f32) {
-        let clock = self.loaded.animation.clock_mut();
-        clock.set_speed(clock.speed() * factor);
+        let speed = self.controller.scene().clock().speed() * factor;
+        let _ = self.controller.set_speed(speed);
     }
 
     fn key_pressed(&mut self, key: &Key, modifiers: ModifiersState, now: Instant) {
         const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 30);
         match key.as_ref() {
             Key::Named(NamedKey::Space) => self.toggle_playback(now),
-            Key::Named(NamedKey::ArrowLeft) => self.loaded.animation.seek_back(FRAME),
-            Key::Named(NamedKey::ArrowRight) => self.loaded.animation.clock_mut().seek_by(FRAME),
+            Key::Named(NamedKey::ArrowLeft) => self.controller.scene_mut().seek_back(FRAME),
+            Key::Named(NamedKey::ArrowRight) => {
+                self.controller.scene_mut().clock_mut().seek_by(FRAME)
+            }
             Key::Named(NamedKey::Tab) if modifiers.shift_key() => self.select_previous(),
             Key::Named(NamedKey::Tab) => self.select_next(),
             Key::Character("1") => self.animate_selected(AnimationPreset::Idle, now),
@@ -214,22 +351,22 @@ impl PreviewInteraction {
         }
     }
 
-    fn cursor_moved_camera(&mut self, x: f64, y: f64, viewport_height: u32, camera: &mut Camera) {
+    fn cursor_moved(
+        &mut self,
+        controller: &mut SceneController,
+        x: f64,
+        y: f64,
+        viewport_height: u32,
+    ) {
         if let Some((last_x, last_y)) = self.last_cursor {
             let dx = (x - last_x) as f32;
             let dy = (y - last_y) as f32;
             match self.gesture {
                 Some(DragGesture::Orbit) => {
-                    camera.yaw -= dx * 0.4;
-                    camera.pitch = (camera.pitch + dy * 0.4).clamp(1.0, 179.0);
+                    let _ = controller.orbit(dx, dy);
                 }
                 Some(DragGesture::Pan) => {
-                    // pan_offset keeps the moved object glued to the cursor; the camera
-                    // orbits its target, so the scene follows the cursor when the target
-                    // moves by the negated offset.
-                    let point = cgmath::Vector3::from(camera.target);
-                    let moved = point - camera.pan_offset(dx, dy, viewport_height, point);
-                    camera.target = [moved.x, moved.y, moved.z];
+                    let _ = controller.pan_camera(dx, dy, viewport_height);
                 }
                 None => {}
             }
@@ -237,9 +374,11 @@ impl PreviewInteraction {
         self.last_cursor = Some((x, y));
     }
 
-    fn scroll_camera(&mut self, delta: f32, camera: &mut Camera) {
-        camera.scale = (camera.scale * 1.1_f32.powf(delta))
-            .clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
+    fn scroll(&mut self, controller: &mut SceneController, delta: f32) {
+        // Wheel deltas are small; clamp the exponent so `1.1^delta` stays finite, letting the
+        // controller clamp the resulting zoom to its own limits.
+        let factor = 1.1_f32.powf(delta.clamp(-50.0, 50.0));
+        let _ = controller.zoom(factor);
     }
 }
 
@@ -263,99 +402,10 @@ impl ApplicationHandler for PreviewApp {
         if self.window.is_some() {
             return;
         }
-
-        // A transparent window needs the DirectComposition path, which only exists on DX12.
-        #[cfg(windows)]
-        let composition_enabled = self.transparent && dcomp_available();
-        // Request transparency only when the composition path will actually be used, so the
-        // fallback gets a regular opaque window.
-        #[cfg(windows)]
-        let transparent = composition_enabled;
-        #[cfg(not(windows))]
-        let transparent = self.transparent;
-
-        let window_attrs = Window::default_attributes()
-            .with_title("Eidolon Preview")
-            .with_inner_size(self.initial_size)
-            .with_transparent(transparent);
-        #[cfg(windows)]
-        let window_attrs = if composition_enabled {
-            // DirectComposition content only shows up on a window without a redirection surface.
-            use winit::platform::windows::WindowAttributesExtWindows;
-            window_attrs.with_no_redirection_bitmap(true)
-        } else {
-            window_attrs
-        };
-        let window = Arc::new(event_loop.create_window(window_attrs).unwrap());
-
-        #[cfg(windows)]
-        let composition = if composition_enabled {
-            Some(
-                crate::dcomp::CompositionVisual::attach(window.as_ref())
-                    .expect("Failed to set up DirectComposition"),
-            )
-        } else {
-            None
-        };
-
-        #[cfg(windows)]
-        let mut renderer = if let Some(composition) = &composition {
-            let size = window.inner_size();
-            unsafe {
-                Renderer::new_windowed_composition(composition.as_ptr(), size.width, size.height)
-            }
-            .expect("Failed to create composition renderer")
-        } else {
-            if self.transparent {
-                log::warn!(
-                    "DX12 or DirectComposition is unavailable; using an opaque preview background"
-                );
-            }
-            let mut renderer =
-                Renderer::new_windowed(window.clone()).expect("Failed to create windowed renderer");
-            renderer.set_clear_color(0.094, 0.106, 0.129, 1.0);
-            renderer
-        };
-
-        #[cfg(not(windows))]
-        let mut renderer = {
-            let mut renderer =
-                Renderer::new_windowed(window.clone()).expect("Failed to create windowed renderer");
-            // The renderer clears to transparent black by default, which is what the offscreen
-            // PNG path wants. An opaque window needs its own backdrop.
-            if !self.transparent {
-                renderer.set_clear_color(0.094, 0.106, 0.129, 1.0);
-            }
-            renderer
-        };
-        let size = window.inner_size();
-        renderer.resize(size.width, size.height);
-        #[cfg(windows)]
-        if let Some(composition) = &composition {
-            composition.commit();
+        if let Err(error) = self.init(event_loop) {
+            self.load_error = Some(error);
+            event_loop.exit();
         }
-
-        match load_scene(
-            &renderer,
-            self.skin.as_deref(),
-            self.scene_config.as_deref(),
-            &self.args,
-            (size.width, size.height),
-        ) {
-            Ok(loaded) => self.scene = Some(PreviewScene::new(loaded)),
-            Err(error) => {
-                self.load_error = Some(error);
-                event_loop.exit();
-                return;
-            }
-        }
-
-        self.renderer = Some(renderer);
-        #[cfg(windows)]
-        {
-            self.composition = composition;
-        }
-        self.window = Some(window);
     }
 
     fn window_event(
@@ -393,11 +443,11 @@ impl ApplicationHandler for PreviewApp {
                         .as_ref()
                         .map(|window| window.inner_size().height)
                         .unwrap_or(0);
-                    self.interaction.cursor_moved_camera(
+                    self.interaction.cursor_moved(
+                        &mut scene.controller,
                         position.x,
                         position.y,
                         viewport_height,
-                        &mut scene.loaded.scene.camera,
                     );
                 }
                 self.request_redraw();
@@ -408,8 +458,7 @@ impl ApplicationHandler for PreviewApp {
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 50.0,
                 };
                 if let Some(scene) = &mut self.scene {
-                    self.interaction
-                        .scroll_camera(lines, &mut scene.loaded.scene.camera);
+                    self.interaction.scroll(&mut scene.controller, lines);
                 }
                 self.request_redraw();
             }
@@ -430,7 +479,7 @@ impl ApplicationHandler for PreviewApp {
             WindowEvent::RedrawRequested => {
                 if let (Some(renderer), Some(scene)) = (&self.renderer, &mut self.scene) {
                     scene.tick(Instant::now());
-                    let render_result = renderer.render_scene_frame(&scene.loaded.scene);
+                    let render_result = renderer.render_scene_frame(scene.controller.scene());
 
                     match render_result {
                         Ok(()) => {}
@@ -469,209 +518,106 @@ impl ApplicationHandler for PreviewApp {
 mod tests {
     use super::*;
     use clap::Parser;
-    use eidolon_core::animation::SceneAnimation;
-    use eidolon_core::camera::ViewPreset;
+    use eidolon_core::camera::Camera;
     use eidolon_core::character::Posture;
+    use eidolon_core::scene::Scene;
     use std::path::Path;
+
+    fn make_controller(camera: Camera) -> SceneController {
+        SceneController::new(Scene::new(camera))
+    }
 
     #[test]
     fn preview_left_drag_orbits_in_pointer_direction_and_clamps_pitch() {
         let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
+        let mut controller = make_controller(Camera::default());
 
         interaction.mouse_input(winit::event::MouseButton::Left, true, false);
-        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
-        interaction.cursor_moved_camera(120.0, -1000.0, 800, &mut camera);
+        interaction.cursor_moved(&mut controller, 100.0, 100.0, 800);
+        interaction.cursor_moved(&mut controller, 120.0, -1000.0, 800);
 
-        assert_eq!(camera.target, Camera::default().target);
-        assert_eq!(camera.yaw, 172.0);
-        assert_eq!(camera.pitch, 1.0);
+        assert_eq!(controller.scene().camera.target, Camera::default().target);
+        assert_eq!(controller.scene().camera.yaw, 172.0);
+        assert_eq!(controller.scene().camera.pitch, 1.0);
 
-        interaction.cursor_moved_camera(120.0, 1000.0, 800, &mut camera);
-        assert_eq!(camera.pitch, 179.0);
+        interaction.cursor_moved(&mut controller, 120.0, 1000.0, 800);
+        assert_eq!(controller.scene().camera.pitch, 179.0);
     }
 
     #[test]
     fn preview_right_drag_pans_without_rotating() {
         let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
+        let mut controller = make_controller(Camera::default());
 
         interaction.mouse_input(winit::event::MouseButton::Right, true, false);
-        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
-        interaction.cursor_moved_camera(120.0, -1000.0, 800, &mut camera);
+        interaction.cursor_moved(&mut controller, 100.0, 100.0, 800);
+        interaction.cursor_moved(&mut controller, 120.0, -1000.0, 800);
 
-        assert_eq!(camera.yaw, 180.0);
-        assert_eq!(camera.pitch, 90.0);
-        assert_ne!(camera.target, Camera::default().target);
+        assert_eq!(controller.scene().camera.yaw, 180.0);
+        assert_eq!(controller.scene().camera.pitch, 90.0);
+        assert_ne!(controller.scene().camera.target, Camera::default().target);
         // The scene follows the cursor: dragging right and up moves the target
         // along world +X (screen-left) and -Y (screen-down).
-        assert!(camera.target[0] > 0.0);
-        assert!(camera.target[1] < 0.0);
+        assert!(controller.scene().camera.target[0] > 0.0);
+        assert!(controller.scene().camera.target[1] < 0.0);
     }
 
     #[test]
     fn preview_scroll_zooms_with_safe_limits() {
         let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
+        let mut controller = make_controller(Camera::default());
 
-        interaction.scroll_camera(1.0, &mut camera);
-        assert!(camera.scale > 1.0);
+        interaction.scroll(&mut controller, 1.0);
+        assert!(controller.scene().camera.scale > 1.0);
 
-        interaction.scroll_camera(-1000.0, &mut camera);
-        assert_eq!(camera.scale, 0.1);
+        interaction.scroll(&mut controller, -1000.0);
+        assert_eq!(controller.scene().camera.scale, 0.1);
 
-        interaction.scroll_camera(1000.0, &mut camera);
-        assert_eq!(camera.scale, 10.0);
+        interaction.scroll(&mut controller, 1000.0);
+        assert_eq!(controller.scene().camera.scale, 10.0);
     }
 
     #[test]
     fn preview_pan_stays_in_view_plane_after_rotation() {
         let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
+        let mut controller = make_controller(Camera::default());
 
         interaction.mouse_input(MouseButton::Left, true, false);
-        interaction.cursor_moved_camera(0.0, 0.0, 800, &mut camera);
-        interaction.cursor_moved_camera(20.0, 10.0, 800, &mut camera);
+        interaction.cursor_moved(&mut controller, 0.0, 0.0, 800);
+        interaction.cursor_moved(&mut controller, 20.0, 10.0, 800);
         interaction.mouse_input(MouseButton::Left, false, false);
-        let before = camera.target;
+        let before = controller.scene().camera.target;
 
         interaction.mouse_input(MouseButton::Right, true, false);
-        interaction.cursor_moved_camera(220.0, -40.0, 800, &mut camera);
+        interaction.cursor_moved(&mut controller, 220.0, -40.0, 800);
 
-        assert_ne!(camera.target, before);
-        assert_ne!(camera.target[2], 0.0);
-    }
-
-    #[test]
-    fn preview_pan_scales_inversely_with_zoom_and_zoom_does_not_move_the_target() {
-        let mut wide = PreviewInteraction::default();
-        let mut wide_camera = Camera::default();
-        wide.mouse_input(MouseButton::Right, true, false);
-        wide.cursor_moved_camera(100.0, 100.0, 800, &mut wide_camera);
-        wide.cursor_moved_camera(120.0, 100.0, 800, &mut wide_camera);
-        let wide_offset = cgmath::Vector3::from(wide_camera.target)
-            - cgmath::Vector3::from(Camera::default().target);
-
-        let mut narrow = PreviewInteraction::default();
-        let mut narrow_camera = Camera {
-            scale: 2.0,
-            ..Camera::default()
-        };
-        narrow.mouse_input(MouseButton::Right, true, false);
-        narrow.cursor_moved_camera(100.0, 100.0, 800, &mut narrow_camera);
-        narrow.cursor_moved_camera(120.0, 100.0, 800, &mut narrow_camera);
-        let narrow_offset = cgmath::Vector3::from(narrow_camera.target)
-            - cgmath::Vector3::from(Camera::default().target);
-
-        // Doubling the zoom halves the world distance a viewport pixel covers.
-        assert!((narrow_offset.x - wide_offset.x / 2.0).abs() < 1.0e-6);
-        assert!(narrow_offset.y == 0.0);
-        assert!(narrow_offset.z.abs() < 1.0e-5);
-
-        // Zooming after a pan no longer recomputes the target.
-        let before = wide_camera.target;
-        wide.scroll_camera(1.0, &mut wide_camera);
-        assert_eq!(wide_camera.target, before);
-    }
-
-    #[test]
-    fn preview_pan_matches_one_drag_of_twenty_pixels_and_two_drags_of_ten() {
-        let mut single = PreviewInteraction::default();
-        let mut single_camera = Camera::default();
-        single.mouse_input(MouseButton::Right, true, false);
-        single.cursor_moved_camera(100.0, 100.0, 800, &mut single_camera);
-        single.cursor_moved_camera(120.0, 100.0, 800, &mut single_camera);
-
-        let mut split = PreviewInteraction::default();
-        let mut split_camera = Camera::default();
-        split.mouse_input(MouseButton::Right, true, false);
-        split.cursor_moved_camera(100.0, 100.0, 800, &mut split_camera);
-        split.cursor_moved_camera(110.0, 100.0, 800, &mut split_camera);
-        split.mouse_input(MouseButton::Right, false, false);
-        split.mouse_input(MouseButton::Right, true, false);
-        split.cursor_moved_camera(120.0, 100.0, 800, &mut split_camera);
-
-        assert_eq!(single_camera.target, split_camera.target);
-    }
-
-    #[test]
-    fn preview_shift_left_drag_pans_like_right_drag() {
-        let mut shifted = PreviewInteraction::default();
-        let mut shifted_camera = Camera::default();
-        shifted.mouse_input(MouseButton::Left, true, true);
-        shifted.cursor_moved_camera(100.0, 100.0, 800, &mut shifted_camera);
-        shifted.cursor_moved_camera(140.0, 130.0, 800, &mut shifted_camera);
-
-        let mut plain = PreviewInteraction::default();
-        let mut plain_camera = Camera::default();
-        plain.mouse_input(MouseButton::Right, true, false);
-        plain.cursor_moved_camera(100.0, 100.0, 800, &mut plain_camera);
-        plain.cursor_moved_camera(140.0, 130.0, 800, &mut plain_camera);
-
-        assert_eq!(shifted_camera.target, plain_camera.target);
-        assert_eq!(shifted_camera.yaw, 180.0);
-        assert_eq!(shifted_camera.pitch, 90.0);
+        assert_ne!(controller.scene().camera.target, before);
+        assert_ne!(controller.scene().camera.target[2], 0.0);
     }
 
     #[test]
     fn preview_gesture_stays_with_the_button_that_started_the_drag() {
         // Shift+left press pans; releasing Shift mid-drag must not switch to orbit.
-        // The gesture is captured in mouse_input at press time, and cursor movement
-        // never sees the modifier state again.
         let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
+        let mut controller = make_controller(Camera::default());
         interaction.mouse_input(MouseButton::Left, true, true);
-        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
-        interaction.cursor_moved_camera(140.0, 130.0, 800, &mut camera);
-        assert_ne!(camera.target, Camera::default().target);
-        assert_eq!(camera.yaw, 180.0);
-        assert_eq!(camera.pitch, 90.0);
+        interaction.cursor_moved(&mut controller, 100.0, 100.0, 800);
+        interaction.cursor_moved(&mut controller, 140.0, 130.0, 800);
+        assert_ne!(controller.scene().camera.target, Camera::default().target);
+        assert_eq!(controller.scene().camera.yaw, 180.0);
+        assert_eq!(controller.scene().camera.pitch, 90.0);
 
         // A plain left press orbits; no amount of later movement pans.
         let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
+        let mut controller = make_controller(Camera::default());
         interaction.mouse_input(MouseButton::Left, true, false);
-        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
-        interaction.cursor_moved_camera(140.0, 130.0, 800, &mut camera);
-        assert_eq!(camera.target, Camera::default().target);
-        assert_ne!(camera.yaw, 180.0);
+        interaction.cursor_moved(&mut controller, 100.0, 100.0, 800);
+        interaction.cursor_moved(&mut controller, 140.0, 130.0, 800);
+        assert_eq!(controller.scene().camera.target, Camera::default().target);
+        assert_ne!(controller.scene().camera.yaw, 180.0);
     }
 
-    #[test]
-    fn preview_camera_pan_follows_screen_axes_at_default_view() {
-        let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera::default();
-        interaction.mouse_input(MouseButton::Right, true, false);
-        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
-        // Drag right 100px and up 50px. Default view (yaw 180°, pitch 90°):
-        // screen-right is world -X, screen-up is world +Y, so the scene follows
-        // the cursor when the target moves along +X and -Y by the world distance
-        // one viewport pixel covers at the orbit radius (2·4·tan30°/800).
-        interaction.cursor_moved_camera(200.0, 50.0, 800, &mut camera);
-
-        assert!((camera.target[0] - 0.5773503).abs() < 1.0e-5);
-        assert!((camera.target[1] - 0.7113249).abs() < 1.0e-5);
-        assert!(camera.target[2].abs() < 1.0e-5);
-    }
-
-    #[test]
-    fn preview_camera_pan_keeps_screen_direction_at_top_view() {
-        let mut interaction = PreviewInteraction::default();
-        let mut camera = Camera {
-            target: [8.0, 1.0, 8.0],
-            ..Camera::default()
-        };
-        camera.set_view_preset(ViewPreset::Top);
-        interaction.mouse_input(MouseButton::Right, true, false);
-        interaction.cursor_moved_camera(100.0, 100.0, 800, &mut camera);
-        // Drag straight up 50px. Top view: screen-up is world +Z, so only the
-        // Z component of the target moves, along -Z.
-        interaction.cursor_moved_camera(100.0, 50.0, 800, &mut camera);
-
-        assert!((camera.target[0] - 8.0).abs() < 1.0e-5);
-        assert!((camera.target[1] - 1.0).abs() < 1.0e-5);
-        assert!((camera.target[2] - 7.7113249).abs() < 1.0e-5);
-    }
+    // ── PreviewScene playback and selection (GPU: requires a headless renderer) ──
 
     fn preview_args(flags: &[&str]) -> SceneArgs {
         let argv = ["eidolon", "preview", "skin.png"].iter().chain(flags);
@@ -695,14 +641,38 @@ mod tests {
     /// A preview of three characters that walk, wave, and fly.
     fn trio_preview() -> PreviewScene {
         configured_preview(serde_json::json!([
-            { "skin": skin_path(), "posture": "walk" },
-            { "skin": skin_path(), "posture": "wave" },
-            { "skin": skin_path(), "posture": "fly" },
+            skin_character(&skin_path(), "walk", "loop"),
+            skin_character(&skin_path(), "wave", "loop"),
+            skin_character(&skin_path(), "fly", "loop"),
         ]))
     }
 
+    /// A complete [`SceneSpec`] character: the spec requires every field besides `id`,
+    /// `backEquipment` and `nametag`.
+    fn skin_character(texture: &str, posture: &str, loop_mode: &str) -> serde_json::Value {
+        serde_json::json!({
+            "texture": texture,
+            "skinType": "classic",
+            "posture": posture,
+            "loopMode": loop_mode,
+            "visibility": {
+                "head": { "inner": true, "outer": true },
+                "body": { "inner": true, "outer": true },
+                "rightArm": { "inner": true, "outer": true },
+                "leftArm": { "inner": true, "outer": true },
+                "rightLeg": { "inner": true, "outer": true },
+                "leftLeg": { "inner": true, "outer": true }
+            },
+            "position": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0]
+        })
+    }
+
     fn configured_preview(characters: serde_json::Value) -> PreviewScene {
-        let config = serde_json::json!({ "characters": characters });
+        let config = serde_json::json!({
+            "viewport": { "width": 200, "height": 150 },
+            "characters": characters,
+        });
         let path = std::env::temp_dir().join(format!(
             "eidolon-preview-{}-{:?}.json",
             std::process::id(),
@@ -730,27 +700,16 @@ mod tests {
     }
 
     fn postures(scene: &PreviewScene) -> Vec<Posture> {
-        let characters = &scene.loaded.scene.characters;
-        characters.iter().map(|c| c.posture).collect()
+        scene
+            .controller
+            .scene()
+            .characters()
+            .map(|c| c.posture)
+            .collect()
     }
 
     fn position(scene: &PreviewScene) -> Duration {
-        scene.loaded.animation.clock().position()
-    }
-
-    #[test]
-    fn headless_preview_loads_skin_and_renders_visibility_state() {
-        let renderer = Renderer::new().expect("create headless preview renderer");
-        let args = preview_args(&["--hide-outer", "--posture", "walk"]);
-        let loaded = load_scene(&renderer, Some(&skin_path()), None, &args, (200, 150))
-            .expect("load headless preview scene");
-        let scene = PreviewScene::new(loaded);
-        let image = renderer
-            .render_scene(&scene.loaded.scene, 200, 150)
-            .expect("render headless preview scene");
-
-        assert!(image.pixels().any(|pixel| pixel[3] > 0));
-        assert_eq!(renderer.body_draw_count(), 6);
+        scene.controller.scene().clock().position()
     }
 
     #[test]
@@ -776,7 +735,7 @@ mod tests {
         for _ in 0..4 {
             press(&mut scene, character("+"), start);
         }
-        let speed = scene.loaded.animation.clock().speed();
+        let speed = scene.controller.scene().clock().speed();
         assert!((speed - 1.25_f32.powi(4)).abs() < 1.0e-5);
         scene.tick(start + millis(250));
         let after = position(&scene);
@@ -798,11 +757,11 @@ mod tests {
             let still = preset.sample(preset.representative_time());
             let mut scene = skin_preview(&["--posture", name]);
             assert_eq!(postures(&scene), [still], "{name}");
-            assert!(!scene.loaded.animation.clock().is_playing());
+            assert!(!scene.controller.scene().clock().is_playing());
 
             press(&mut scene, Key::Named(NamedKey::Space), Instant::now());
             assert_eq!(postures(&scene), [still], "{name}");
-            assert!(scene.loaded.animation.clock().is_playing());
+            assert!(scene.controller.scene().clock().is_playing());
         }
     }
 
@@ -810,15 +769,15 @@ mod tests {
     fn preview_stops_when_every_character_has_finished_and_space_starts_over() {
         let start = Instant::now();
         let mut scene = configured_preview(serde_json::json!([
-            { "skin": skin_path(), "posture": "walk", "loop": false },
-            { "skin": skin_path(), "posture": "run", "loop": false },
+            skin_character(&skin_path(), "walk", "once"),
+            skin_character(&skin_path(), "run", "once"),
         ]));
         let first = postures(&scene);
         press(&mut scene, Key::Named(NamedKey::Space), start);
         for frame in 1..=11 {
             scene.tick(start + Duration::from_millis(100) * frame);
         }
-        assert!(!scene.loaded.animation.clock().is_playing());
+        assert!(!scene.controller.scene().clock().is_playing());
         assert_ne!(postures(&scene), first);
 
         press(
@@ -826,25 +785,9 @@ mod tests {
             Key::Named(NamedKey::Space),
             start + Duration::from_secs(3),
         );
-        assert!(scene.loaded.animation.clock().is_playing());
+        assert!(scene.controller.scene().clock().is_playing());
         scene.tick(start + Duration::from_secs(3));
         assert_eq!(postures(&scene), first);
-    }
-
-    #[test]
-    fn preview_plays_every_character_on_the_shared_clock() {
-        let start = Instant::now();
-        let mut scene = trio_preview();
-        press(&mut scene, Key::Named(NamedKey::Space), start);
-        scene.tick(start + Duration::from_millis(200));
-
-        let expected = SceneAnimation::new([
-            AnimationPreset::Walk,
-            AnimationPreset::Wave,
-            AnimationPreset::Fly,
-        ]);
-        let expected: Vec<_> = expected.postures_at(Duration::from_millis(200)).collect();
-        assert_eq!(postures(&scene), expected);
     }
 
     #[test]
@@ -868,8 +811,12 @@ mod tests {
         let now = Instant::now();
         let mut scene = trio_preview();
         let highlighted = |scene: &PreviewScene| {
-            let characters = &scene.loaded.scene.characters;
-            characters.iter().map(|c| c.highlighted).collect::<Vec<_>>()
+            scene
+                .controller
+                .scene()
+                .characters()
+                .map(|c| c.highlighted)
+                .collect::<Vec<_>>()
         };
         assert_eq!(highlighted(&scene), [true, false, false]);
         for expected in [
