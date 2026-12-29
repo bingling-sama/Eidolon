@@ -21,6 +21,10 @@ harness = false
 name = "gif_quantize_benchmark"
 harness = false
 
+[[example]]
+name = "generate_scene_schema"
+required-features = ["serde"]
+
 [features]
 default = []
 winit = ["dep:raw-window-handle"]

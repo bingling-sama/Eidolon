@@ -12,7 +12,7 @@
 //! CLI/server cross-process comparison against the same reference lives in
 //! `scripts/contract-golden.sh` and is run on the host / in CI.
 
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(all(not(target_arch = "wasm32"), feature = "serde"))]
 
 mod common;
 
@@ -84,16 +84,8 @@ fn build_scene(renderer: &Renderer, spec: &SceneSpec) -> Scene {
                 .expect("load golden skin"),
         );
         built.nametag = character.nametag.clone();
-        built.position = cgmath::Vector3::new(
-            character.position[0],
-            character.position[1],
-            character.position[2],
-        );
-        built.rotation = cgmath::Vector3::new(
-            character.rotation[0],
-            character.rotation[1],
-            character.rotation[2],
-        );
+        built.position = character.position;
+        built.rotation = character.rotation;
         built.body_visibility = body_visibility_from_spec(character);
 
         let time = character.posture.representative_time();
