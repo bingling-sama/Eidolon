@@ -223,9 +223,10 @@ impl CanvasRenderer {
         for entry in scene.iter() {
             let id = entry.id();
             let character = entry.character();
-            let skin_key = self.skin_keys.get(&id).cloned().ok_or_else(|| {
-                EidolonError::invalid_state("character has no registered skin")
-            })?;
+            let skin_key =
+                self.skin_keys.get(&id).cloned().ok_or_else(|| {
+                    EidolonError::invalid_state("character has no registered skin")
+                })?;
             let body = character
                 .body()
                 .ok_or_else(|| EidolonError::invalid_state("character has no body"))?;

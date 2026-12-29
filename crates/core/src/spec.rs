@@ -435,7 +435,10 @@ impl LoadedScene {
         resolver: &dyn TextureResolver,
     ) -> Result<Self, EidolonError> {
         let scene = build_scene(&spec, renderer, resolver)?;
-        Ok(Self { scene, source: spec })
+        Ok(Self {
+            scene,
+            source: spec,
+        })
     }
 
     /// Export the loaded scene back to a [`SceneSpec`], reflecting the current
@@ -454,12 +457,17 @@ pub fn build_scene(
     renderer: &Renderer,
     resolver: &dyn TextureResolver,
 ) -> Result<Scene, EidolonError> {
-    let camera = spec.camera.as_ref().map(camera_from_spec).unwrap_or_default();
+    let camera = spec
+        .camera
+        .as_ref()
+        .map(camera_from_spec)
+        .unwrap_or_default();
     let mut scene = Scene::new(camera);
 
     for character in &spec.characters {
         let skin = resolver.resolve(&character.texture)?;
-        let mut built = Character::from_body(renderer.load_body_from_memory(&skin, character.skin_type)?);
+        let mut built =
+            Character::from_body(renderer.load_body_from_memory(&skin, character.skin_type)?);
         built.nametag = character.nametag.clone();
         built.position = character.position;
         built.rotation = character.rotation;
@@ -531,7 +539,9 @@ fn background_from_spec(
     }
     if let Some(image) = &spec.image {
         let bytes = resolver.resolve(&image.texture)?;
-        return Ok(renderer.load_background_image_from_memory(&bytes)?.with_fit(image.fit));
+        return Ok(renderer
+            .load_background_image_from_memory(&bytes)?
+            .with_fit(image.fit));
     }
     if let Some(panorama) = &spec.panorama {
         let bytes = resolver.resolve(panorama)?;

@@ -104,7 +104,10 @@ impl Default for PartVisibility {
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
 )]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields, rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(deny_unknown_fields, rename_all = "camelCase")
+)]
 pub struct BodyVisibility {
     pub head: PartVisibility,
     pub body: PartVisibility,

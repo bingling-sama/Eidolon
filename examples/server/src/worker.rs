@@ -675,8 +675,10 @@ mod tests {
         let (sender, jobs) = bounded(2);
         let results = ["first", "second"].map(|nametag| {
             let (responder, result) = oneshot::channel();
-            let mut spec =
-                eidolon_core::spec::SceneSpec::single_skin("skin:a", eidolon_core::spec::Viewport::new(64, 64));
+            let mut spec = eidolon_core::spec::SceneSpec::single_skin(
+                "skin:a",
+                eidolon_core::spec::Viewport::new(64, 64),
+            );
             spec.characters[0].nametag = Some(nametag.to_string());
             let skin = encode_png(&image::DynamicImage::new_rgba8(64, 64));
             let payload = JobPayload::Scene {

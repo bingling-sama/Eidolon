@@ -16,8 +16,8 @@ use eidolon_core::{
     renderer::Renderer,
     scene::Scene,
     spec::{
-        BackEquipmentSpec, BackgroundSpec, CameraSpecOverrides, CharacterSpecOverrides,
-        SceneSpec, SpecOverrides, Viewport,
+        BackEquipmentSpec, BackgroundSpec, CameraSpecOverrides, CharacterSpecOverrides, SceneSpec,
+        SpecOverrides, Viewport,
     },
     visibility::{BodyPartId, BodyVisibility},
 };
@@ -80,9 +80,11 @@ pub fn load_scene(
         })
     } else if let Some(skin) = skin {
         overrides.character = character_overrides_from_args(args);
-        let spec = SceneSpec::single_skin(skin, Viewport::new(output_size.0, output_size.1)).with_overrides(overrides);
+        let spec = SceneSpec::single_skin(skin, Viewport::new(output_size.0, output_size.1))
+            .with_overrides(overrides);
         spec.validate()?;
-        let mut scene = eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(Path::new(".")))?;
+        let mut scene =
+            eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(Path::new(".")))?;
         // The SceneSpec does not model nametag see-through, so apply it directly.
         let first = scene.ids().next();
         if let Some(id) = first {
@@ -286,8 +288,8 @@ impl PostureOverrides {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eidolon_core::animation::{AnimationPreset, LoopMode};
     use clap::Parser;
+    use eidolon_core::animation::{AnimationPreset, LoopMode};
 
     fn scene_args(flags: &[&str]) -> SceneArgs {
         let mut argv = vec!["eidolon", "render", "skin.png"];
@@ -454,7 +456,8 @@ leftLeg = { inner = true, outer = true }
         ]);
         let mut overrides = SpecOverrides::default();
         overrides.character = character_overrides_from_args(&args);
-        let spec = SceneSpec::single_skin("skin.png", Viewport::new(800, 600)).with_overrides(overrides);
+        let spec =
+            SceneSpec::single_skin("skin.png", Viewport::new(800, 600)).with_overrides(overrides);
         let character = &spec.characters[0];
         assert_eq!(character.skin_type, SkinType::Slim);
         assert_eq!(character.nametag.as_deref(), Some("Steve"));
