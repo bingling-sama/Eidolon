@@ -20,7 +20,7 @@ async function loadSkin(page) {
 async function renderAndShot(page) {
   return page.evaluate(async () => {
     window.__eidolon_suspend_raf = true;
-    window.__eidolon_renderer.render_frame();
+    window.__eidolon_renderer.renderFrame();
     await new Promise((resolve) => requestAnimationFrame(resolve));
     return document.querySelector("canvas").toDataURL();
   });
@@ -34,36 +34,36 @@ test("character visibility setters change rendered output", async ({ page }) => 
   const skinBytes = Array.from(fs.readFileSync(skinPath));
   const id = await page.evaluate((bytes) => {
     const renderer = window.__eidolon_renderer;
-    const id = renderer.add_character(new Uint8Array(bytes), "classic");
-    renderer.set_character_outer_layers_visible(id, false);
+    const id = renderer.addCharacter(new Uint8Array(bytes), "classic");
+    renderer.setCharacterOuterLayersVisible(id, false);
     return id;
   }, skinBytes);
   const baseOnly = await renderAndShot(page);
 
   await page.evaluate((id) => {
-    window.__eidolon_renderer.set_character_all_parts_visible(id, false);
-    window.__eidolon_renderer.set_character_part_visibility(id, "head", true, true);
+    window.__eidolon_renderer.setCharacterAllPartsVisible(id, false);
+    window.__eidolon_renderer.setCharacterPartVisibility(id, "head", true, true);
   }, id);
   const headOnly = await renderAndShot(page);
   expect(headOnly).not.toBe(baseOnly);
   expect(
     await page.evaluate(async () => {
-      const bytes = await window.__eidolon_renderer.capture_frame(128, 128, "png");
+      const bytes = await window.__eidolon_renderer.captureFrame(128, 128, "png");
       return bytes.length;
     }),
   ).toBeGreaterThan(100);
 
   const slimBytes = Array.from(fs.readFileSync(slimSkinPath));
   const slimHeadOnly = await page.evaluate(({ id, bytes }) => {
-    window.__eidolon_renderer.set_character_skin(id, new Uint8Array(bytes), "slim");
-    window.__eidolon_renderer.set_character_animation(id, "walk");
-    window.__eidolon_renderer.advance_animation(0.1);
+    window.__eidolon_renderer.setCharacterSkin(id, new Uint8Array(bytes), "slim");
+    window.__eidolon_renderer.setCharacterAnimation(id, "walk");
+    window.__eidolon_renderer.advanceAnimation(0.1);
   }, { id, bytes: slimBytes }).then(() => renderAndShot(page));
   expect(slimHeadOnly).not.toBe(headOnly);
 
   await expect(page.evaluate((id) => {
     try {
-      window.__eidolon_renderer.set_character_part_visibility(id, "right_arm", true, true);
+      window.__eidolon_renderer.setCharacterPartVisibility(id, "right_arm", true, true);
       return null;
     } catch (error) {
       return String(error);
@@ -96,19 +96,19 @@ test("visibility setters are available for scene character IDs", async ({ page }
     const input = document.querySelector("#file-input");
     const bytes = new Uint8Array(await input.files[0].arrayBuffer());
     const renderer = window.__eidolon_renderer;
-    const id = renderer.add_character(bytes, "classic");
-    const secondId = renderer.add_character(bytes, "classic");
-    renderer.set_character_all_parts_visible(id, false);
-    renderer.set_character_part_visibility(id, "head", true, true);
-    renderer.set_character_outer_layers_visible(secondId, false);
-    renderer.render_frame();
+    const id = renderer.addCharacter(bytes, "classic");
+    const secondId = renderer.addCharacter(bytes, "classic");
+    renderer.setCharacterAllPartsVisible(id, false);
+    renderer.setCharacterPartVisibility(id, "head", true, true);
+    renderer.setCharacterOuterLayersVisible(secondId, false);
+    renderer.renderFrame();
     try {
-      renderer.set_character_part_visibility(id, "torso", true, true);
+      renderer.setCharacterPartVisibility(id, "torso", true, true);
       return false;
     } catch {
-      renderer.remove_character(secondId);
+      renderer.removeCharacter(secondId);
       try {
-        renderer.set_character_all_parts_visible(secondId, true);
+        renderer.setCharacterAllPartsVisible(secondId, true);
         return false;
       } catch {
         return true;
@@ -125,7 +125,7 @@ test("studio visibility controls are wired to the canvas renderer", async ({ pag
     "#input-hide-inner",
     "#input-hide-outer",
     "[data-body-part=\"head\"]",
-    "[data-body-part=\"rightArm\"]",
+    "[data-body-part=\"right-arm\"]",
   ]) {
     await expect(page.locator(selector)).toBeVisible();
   }

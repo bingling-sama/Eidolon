@@ -19,36 +19,36 @@ async function withRenderer(page, body) {
     window.__pan_test = {
       renderer,
       skin: new Uint8Array(skinBytes),
-      capture: async () => (await renderer.capture_frame(120, 90, "png")).join(),
+      capture: async () => (await renderer.captureFrame(120, 90, "png")).join(),
     };
   }, Array.from(fs.readFileSync(skinPath)));
   return page.evaluate(body);
 }
 
-test("pan_character moves a character along the camera view plane and the capture follows", async ({ page }) => {
+test("panCharacter moves a character along the camera view plane and the capture follows", async ({ page }) => {
   const result = await withRenderer(page, async () => {
     const { renderer, skin, capture } = window.__pan_test;
-    const id = renderer.add_character(skin, "classic");
-    renderer.set_camera(180, 90, 1);
-    renderer.set_perspective_view();
-    const before = Array.from(renderer.character_position(id));
+    const id = renderer.addCharacter(skin, "classic");
+    renderer.setCamera(180, 90, 1);
+    renderer.setPerspectiveView();
+    const before = Array.from(renderer.characterPosition(id));
     const imageBefore = await capture();
 
-    renderer.pan_character(id, 40, 0, 300);
-    const afterRight = Array.from(renderer.character_position(id));
-    renderer.pan_character(id, 0, 25, 300);
-    const afterDown = Array.from(renderer.character_position(id));
+    renderer.panCharacter(id, 40, 0, 300);
+    const afterRight = Array.from(renderer.characterPosition(id));
+    renderer.panCharacter(id, 0, 25, 300);
+    const afterDown = Array.from(renderer.characterPosition(id));
     const imageAfter = await capture();
 
-    renderer.reset_character_position(id);
-    renderer.set_character_rotation(id, 10, 20, 30);
-    renderer.reset_character_rotation(id);
+    renderer.resetCharacterPosition(id);
+    renderer.setCharacterRotation(id, 10, 20, 30);
+    renderer.resetCharacterRotation(id);
     return {
       before,
       afterRight,
       afterDown,
-      reset: Array.from(renderer.character_position(id)),
-      resetRotation: Array.from(renderer.character_rotation(id)),
+      reset: Array.from(renderer.characterPosition(id)),
+      resetRotation: Array.from(renderer.characterRotation(id)),
       moved: imageBefore !== imageAfter,
     };
   });
@@ -68,18 +68,18 @@ test("pan_character moves a character along the camera view plane and the captur
 test("non-finite position, rotation and pan values are rejected without moving the character", async ({ page }) => {
   const result = await withRenderer(page, async () => {
     const { renderer, skin } = window.__pan_test;
-    const id = renderer.add_character(skin, "classic");
-    renderer.set_camera(180, 90, 1);
-    renderer.set_character_position(id, 1, 2, 3);
+    const id = renderer.addCharacter(skin, "classic");
+    renderer.setCamera(180, 90, 1);
+    renderer.setCharacterPosition(id, 1, 2, 3);
 
     const errors = [];
     for (const call of [
-      () => renderer.set_character_position(id, NaN, 0, 0),
-      () => renderer.set_character_position(id, 0, Infinity, 0),
-      () => renderer.set_character_rotation(id, -Infinity, 0, 0),
-      () => renderer.pan_character(id, NaN, 0, 300),
-      () => renderer.pan_character(id, 0, Infinity, 300),
-      () => renderer.pan_character(id, 1, 0, 0),
+      () => renderer.setCharacterPosition(id, NaN, 0, 0),
+      () => renderer.setCharacterPosition(id, 0, Infinity, 0),
+      () => renderer.setCharacterRotation(id, -Infinity, 0, 0),
+      () => renderer.panCharacter(id, NaN, 0, 300),
+      () => renderer.panCharacter(id, 0, Infinity, 300),
+      () => renderer.panCharacter(id, 1, 0, 0),
     ]) {
       try {
         call();
@@ -89,8 +89,8 @@ test("non-finite position, rotation and pan values are rejected without moving t
       }
     }
     return {
-      position: Array.from(renderer.character_position(id)),
-      rotation: Array.from(renderer.character_rotation(id)),
+      position: Array.from(renderer.characterPosition(id)),
+      rotation: Array.from(renderer.characterRotation(id)),
       errors,
     };
   });
@@ -108,14 +108,14 @@ test("non-finite position, rotation and pan values are rejected without moving t
 test("replacing a character's skin keeps its position and rotation", async ({ page }) => {
   const result = await withRenderer(page, async () => {
     const { renderer, skin } = window.__pan_test;
-    const id = renderer.add_character(skin, "classic");
-    renderer.set_character_position(id, 4, 5, 6);
-    renderer.set_character_rotation(id, 10, 20, 30);
-    renderer.set_character_skin(id, skin, "slim");
-    renderer.clear_character_cape(id);
+    const id = renderer.addCharacter(skin, "classic");
+    renderer.setCharacterPosition(id, 4, 5, 6);
+    renderer.setCharacterRotation(id, 10, 20, 30);
+    renderer.setCharacterSkin(id, skin, "slim");
+    renderer.clearCharacterCape(id);
     return {
-      position: Array.from(renderer.character_position(id)),
-      rotation: Array.from(renderer.character_rotation(id)),
+      position: Array.from(renderer.characterPosition(id)),
+      rotation: Array.from(renderer.characterRotation(id)),
     };
   });
 
@@ -142,8 +142,8 @@ test("right drag pans the character, updates pixels, and suppresses the context 
     window.__eidolon_suspend_raf = true;
     try {
       return [
-        Array.from(renderer.character_position(0)),
-        Array.from(await renderer.capture_frame(128, 128, "png")),
+        Array.from(renderer.characterPosition(0)),
+        Array.from(await renderer.captureFrame(128, 128, "png")),
       ];
     } finally {
       window.__eidolon_suspend_raf = false;
@@ -165,7 +165,7 @@ test("right drag pans the character, updates pixels, and suppresses the context 
   // world offset equals the pixel delta times the world distance one CSS pixel
   // covers (2·4·tan(half-angle)/height, half-angle clamped like the projection).
   const lens = await page.evaluate(() => ({
-    scale: window.__eidolon_renderer.camera_scale(),
+    scale: window.__eidolon_renderer.cameraScale(),
     height: document.querySelector("#result canvas").clientHeight,
   }));
   const tanHalf = Math.min(
@@ -208,10 +208,10 @@ test("Shift+left drag pans, changes pixels, and double-click resets the pan", as
       window.__eidolon_suspend_raf = true;
       try {
         return {
-          position: Array.from(renderer.character_position(0)),
-          rotation: Array.from(renderer.character_rotation(0)),
-          angles: Array.from(renderer.camera_angles()),
-          image: (await renderer.capture_frame(96, 96, "png")).join(),
+          position: Array.from(renderer.characterPosition(0)),
+          rotation: Array.from(renderer.characterRotation(0)),
+          angles: Array.from(renderer.cameraAngles()),
+          image: (await renderer.captureFrame(96, 96, "png")).join(),
         };
       } finally {
         window.__eidolon_suspend_raf = false;
@@ -280,26 +280,26 @@ test("re-uploading a skin in the demo keeps the pan while the camera resets", as
   await page.locator("#file-input").setInputFiles(skinPath);
   await expect(page.locator("#btn-export")).toBeEnabled();
 
-  await page.evaluate(() => window.__eidolon_renderer.pan_character(0, 40, 20, 300));
+  await page.evaluate(() => window.__eidolon_renderer.panCharacter(0, 40, 20, 300));
   const panned = await page.evaluate(() =>
-    Array.from(window.__eidolon_renderer.character_position(0))
+    Array.from(window.__eidolon_renderer.characterPosition(0))
   );
   expect(panned).not.toEqual([0, 0, 0]);
 
-  // A second upload goes through set_character_skin on the same character id.
+  // A second upload goes through setCharacterSkin on the same character id.
   await page.locator("#file-input").setInputFiles(skinPath);
   await page.waitForFunction(
     (previous) => {
       const renderer = window.__eidolon_renderer;
       return (
         renderer
-        && renderer.get_character_count() === 1
-        && JSON.stringify(Array.from(renderer.character_position(0))) === JSON.stringify(previous)
+        && renderer.getCharacterCount() === 1
+        && JSON.stringify(Array.from(renderer.characterPosition(0))) === JSON.stringify(previous)
       );
     },
     panned,
   );
   expect(
-    await page.evaluate(() => Array.from(window.__eidolon_renderer.character_position(0))),
+    await page.evaluate(() => Array.from(window.__eidolon_renderer.characterPosition(0))),
   ).toEqual(panned);
 });

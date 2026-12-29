@@ -38,17 +38,17 @@ test.describe("Eidolon WASM Performance Benchmarks", () => {
 
       // 2. Measure Skin upload & mesh pipeline setup
       const t1 = performance.now();
-      const id = benchRenderer.add_character(new Uint8Array(skinBytes), "classic");
+      const id = benchRenderer.addCharacter(new Uint8Array(skinBytes), "classic");
       const skinLoadDuration = performance.now() - t1;
 
       // 3. Measure Accessory upload & configuration
       const t2 = performance.now();
-      benchRenderer.set_character_cape(id, new Uint8Array(capeBytes));
+      benchRenderer.setCharacterCape(id, new Uint8Array(capeBytes));
       const accessoryLoadDuration = performance.now() - t2;
 
       // 4. Measure initial frame presentation
       const t3 = performance.now();
-      benchRenderer.render_frame();
+      benchRenderer.renderFrame();
       const firstFrameDuration = performance.now() - t3;
 
       return {
@@ -144,7 +144,7 @@ test.describe("Eidolon WASM Performance Benchmarks", () => {
     expect(stats.avgMs).toBeGreaterThan(0);
   });
 
-  test("benchmark: capture_frame offscreen render and encode throughput", async ({ page }) => {
+  test("benchmark: captureFrame offscreen render and encode throughput", async ({ page }) => {
     await loadSkin(page);
 
     const resolutions = [
@@ -160,7 +160,7 @@ test.describe("Eidolon WASM Performance Benchmarks", () => {
 
       try {
         // Warm-up run
-        await renderer.capture_frame(400, 300, "png");
+        await renderer.captureFrame(400, 300, "png");
 
         const records = [];
         const ITERATIONS = 3;
@@ -172,7 +172,7 @@ test.describe("Eidolon WASM Performance Benchmarks", () => {
 
             for (let i = 0; i < ITERATIONS; i++) {
               const t0 = performance.now();
-              const bytes = await renderer.capture_frame(res.w, res.h, fmt);
+              const bytes = await renderer.captureFrame(res.w, res.h, fmt);
               const duration = performance.now() - t0;
               times.push(duration);
               byteSize = bytes.length;
@@ -232,7 +232,7 @@ test.describe("Eidolon WASM Performance Benchmarks", () => {
 
         // Perform 10 consecutive capture operations across formats
         for (let i = 0; i < 10; i++) {
-          await renderer.capture_frame(400, 300, i % 2 === 0 ? "png" : "webp");
+          await renderer.captureFrame(400, 300, i % 2 === 0 ? "png" : "webp");
         }
 
         const postMem = performance.memory ? performance.memory.usedJSHeapSize : null;
