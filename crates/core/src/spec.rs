@@ -54,6 +54,15 @@ impl Viewport {
     }
 }
 
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            width: 800,
+            height: 600,
+        }
+    }
+}
+
 /// The camera framing a scene. `None` on [`SceneSpec`] means "auto-frame".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -223,12 +232,16 @@ pub struct CharacterSpec {
     /// The skin atlas.
     pub texture: TextureRef,
     /// Arm geometry selection.
+    #[serde(default)]
     pub skin_type: SkinType,
     /// The procedural animation to play.
+    #[serde(default)]
     pub animation: AnimationPreset,
     /// Whether the animation repeats or holds its last pose.
+    #[serde(default)]
     pub loop_mode: LoopMode,
     /// Per-part inner/outer mesh visibility.
+    #[serde(default)]
     pub visibility: BodyVisibility,
     /// Optional cape or elytra atlas.
     #[serde(default)]
@@ -237,8 +250,10 @@ pub struct CharacterSpec {
     #[serde(default)]
     pub nametag: Option<String>,
     /// World-space translation.
+    #[serde(default)]
     pub position: [f32; 3],
     /// World-space rotation in degrees (Euler X, then Y, then Z).
+    #[serde(default)]
     pub rotation: [f32; 3],
 }
 
@@ -329,6 +344,7 @@ impl CharacterSpec {
 #[non_exhaustive]
 pub struct SceneSpec {
     /// Output image dimensions.
+    #[serde(default)]
     pub viewport: Viewport,
     /// Camera framing. `None` means auto-frame from the characters.
     #[serde(default)]

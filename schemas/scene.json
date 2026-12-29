@@ -4,8 +4,7 @@
   "description": "The single serializable scene description shared by every entry point.",
   "type": "object",
   "required": [
-    "characters",
-    "viewport"
+    "characters"
   ],
   "properties": {
     "background": {
@@ -41,6 +40,10 @@
     },
     "viewport": {
       "description": "Output image dimensions.",
+      "default": {
+        "height": 600,
+        "width": 800
+      },
       "allOf": [
         {
           "$ref": "#/definitions/Viewport"
@@ -265,17 +268,12 @@
       "description": "One character's appearance and scene state.",
       "type": "object",
       "required": [
-        "animation",
-        "loopMode",
-        "position",
-        "rotation",
-        "skinType",
-        "texture",
-        "visibility"
+        "texture"
       ],
       "properties": {
         "animation": {
           "description": "The procedural animation to play.",
+          "default": "idle",
           "allOf": [
             {
               "$ref": "#/definitions/AnimationPreset"
@@ -304,6 +302,7 @@
         },
         "loopMode": {
           "description": "Whether the animation repeats or holds its last pose.",
+          "default": "loop",
           "allOf": [
             {
               "$ref": "#/definitions/LoopMode"
@@ -320,6 +319,11 @@
         },
         "position": {
           "description": "World-space translation.",
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
           "type": "array",
           "items": {
             "type": "number",
@@ -330,6 +334,11 @@
         },
         "rotation": {
           "description": "World-space rotation in degrees (Euler X, then Y, then Z).",
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
           "type": "array",
           "items": {
             "type": "number",
@@ -340,6 +349,7 @@
         },
         "skinType": {
           "description": "Arm geometry selection.",
+          "default": "classic",
           "allOf": [
             {
               "$ref": "#/definitions/SkinType"
@@ -352,6 +362,32 @@
         },
         "visibility": {
           "description": "Per-part inner/outer mesh visibility.",
+          "default": {
+            "body": {
+              "inner": true,
+              "outer": true
+            },
+            "head": {
+              "inner": true,
+              "outer": true
+            },
+            "leftArm": {
+              "inner": true,
+              "outer": true
+            },
+            "leftLeg": {
+              "inner": true,
+              "outer": true
+            },
+            "rightArm": {
+              "inner": true,
+              "outer": true
+            },
+            "rightLeg": {
+              "inner": true,
+              "outer": true
+            }
+          },
           "allOf": [
             {
               "$ref": "#/definitions/BodyVisibility"

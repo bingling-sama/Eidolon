@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::texture::Texture;
 
 /// Arm width variant used by a visible body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
@@ -13,6 +13,7 @@ use crate::texture::Texture;
 #[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum SkinType {
     /// Steve-style wide arms (`classic.obj`).
+    #[default]
     Classic,
     /// Alex-style slim arms (`slim.obj`).
     Slim,

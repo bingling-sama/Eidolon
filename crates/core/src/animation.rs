@@ -8,13 +8,14 @@ use std::str::FromStr;
 use std::time::Duration;
 
 /// A built-in seamless procedural animation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
 )]
 #[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum AnimationPreset {
+    #[default]
     Idle,
     Walk,
     Run,
