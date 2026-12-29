@@ -3,16 +3,15 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Json,
 };
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::oneshot;
 
-use crate::error::AppError;
+use crate::error::{AppError, Json, Query};
 use crate::fetcher::{acquire_slot, download_slots, ByteBudget, TextureFetcher};
 use crate::model::{RenderQuery, SceneCharacterQuery, SceneRenderQuery};
 use crate::worker::{JobPayload, RenderJob, RenderMode, RenderWorkerPool, SceneCharacterTextures};
@@ -25,7 +24,7 @@ pub struct AppState {
 }
 
 pub async fn root_handler() -> impl IntoResponse {
-    Json(json!({
+    axum::Json(json!({
         "status": 200,
         "msg": "SkinRenderMC"
     }))
@@ -414,7 +413,7 @@ pub async fn health_handler(State(state): State<Arc<AppState>>) -> impl IntoResp
         // service as unavailable instead of claiming health (issue #50).
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
+            axum::Json(json!({
                 "status": "unavailable",
                 "reason": "no render workers available",
                 "workers": 0,
@@ -426,7 +425,7 @@ pub async fn health_handler(State(state): State<Arc<AppState>>) -> impl IntoResp
 
     (
         StatusCode::OK,
-        Json(json!({
+        axum::Json(json!({
             "status": "ok",
             "workers": alive,
             "uptime_secs": uptime_secs,

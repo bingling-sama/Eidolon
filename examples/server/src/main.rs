@@ -671,6 +671,57 @@ mod tests {
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
     }
 
+    /// Extractor rejections (bad query/JSON) must use the same JSON error body
+    /// as business errors instead of axum's plain-text rejection body.
+    #[tokio::test]
+    async fn test_extractor_rejections_use_json_error_body() {
+        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default());
+        let state = Arc::new(AppState {
+            fetcher,
+            worker_pool: RenderWorkerPool::new(0, 10),
+            scene_limits: SceneLimits::default(),
+            start_time: Instant::now(),
+        });
+        let app = create_app(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind server listener");
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+
+        // A query value that cannot deserialize into `RenderQuery` (u32 field).
+        let res = client
+            .get(format!("http://{addr}/render?width=abc"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+        let body_bytes = res.bytes().await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(body["code"], "bad_request");
+        assert!(body["message"].is_string());
+        assert!(body.get("error").is_none(), "legacy error field leaked");
+
+        // A syntactically invalid JSON body for the scene endpoint.
+        let res = client
+            .post(format!("http://{addr}/scene/render"))
+            .header("Content-Type", "application/json")
+            .body("{invalid-json}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+        let body_bytes = res.bytes().await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(body["code"], "bad_request");
+        assert!(body["message"].is_string());
+        assert!(body.get("error").is_none(), "legacy error field leaked");
+    }
+
     /// /health reports ok once at least one render worker has finished
     /// initializing. Skipped where a headless renderer cannot be created.
     #[tokio::test]
@@ -749,7 +800,7 @@ mod tests {
     async fn test_render_rejects_texture_amplification_attacks() {
         // Skip when a headless renderer cannot be initialized (no llvmpipe /
         // OSMesa), matching the sibling worker tests: otherwise the worker
-        // thread exits and every request would return 503 instead of 422.
+        // thread exits and every request would return 503 instead of 400.
         if eidolon_core::renderer::Renderer::new().is_err() {
             return;
         }
@@ -804,8 +855,8 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 res.status(),
-                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
-                "POST /render with {path} should fail decode with 422, got {}",
+                reqwest::StatusCode::BAD_REQUEST,
+                "POST /render with {path} should fail decode with 400, got {}",
                 res.status()
             );
 
@@ -818,14 +869,14 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 res.status(),
-                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
-                "POST /scene/render with {path} should fail decode with 422, got {}",
+                reqwest::StatusCode::BAD_REQUEST,
+                "POST /scene/render with {path} should fail decode with 400, got {}",
                 res.status()
             );
         }
 
         // Cape / elytra network paths run the same bounded decode: a valid
-        // skin combined with a malicious cape or elytra must still fail 422.
+        // skin combined with a malicious cape or elytra must still fail 400.
         for (param, path) in [("capeUrl", "skin-ico"), ("elytraUrl", "skin-amp")] {
             let accessory_url = format!("http://{fixture_addr}/{path}");
 
@@ -840,8 +891,8 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 res.status(),
-                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
-                "POST /render with {param}={path} should fail decode with 422, got {}",
+                reqwest::StatusCode::BAD_REQUEST,
+                "POST /render with {param}={path} should fail decode with 400, got {}",
                 res.status()
             );
 
@@ -856,8 +907,8 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 res.status(),
-                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
-                "POST /scene/render with {param}={path} should fail decode with 422, got {}",
+                reqwest::StatusCode::BAD_REQUEST,
+                "POST /scene/render with {param}={path} should fail decode with 400, got {}",
                 res.status()
             );
         }

@@ -21,7 +21,9 @@ use tokio::sync::oneshot;
 use tracing::{error, info};
 
 use crate::error::AppError;
-use crate::model::{apply_visibility, RenderQuery, SceneCharacterQuery, SceneRenderQuery};
+use crate::model::{
+    apply_visibility, validate_skin_type, RenderQuery, SceneCharacterQuery, SceneRenderQuery,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderMode {
@@ -221,19 +223,27 @@ fn execute_job(renderer: &Renderer, payload: JobPayload) -> RenderResult {
     }
 }
 
-fn resolve_preset_and_time(preset_str: Option<&str>) -> (AnimationPreset, Duration) {
-    match preset_str.map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("walk") => (
+fn resolve_preset_and_time(
+    preset_str: Option<&str>,
+) -> Result<(AnimationPreset, Duration), AppError> {
+    match preset_str.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("idle") => Ok((AnimationPreset::Idle, Duration::ZERO)),
+        Some("walk") => Ok((
             AnimationPreset::Walk,
             AnimationPreset::Walk.cycle_duration() / 4,
-        ),
-        Some("run") => (
+        )),
+        Some("run") => Ok((
             AnimationPreset::Run,
             AnimationPreset::Run.cycle_duration() / 4,
-        ),
-        Some("wave") => (AnimationPreset::Wave, Duration::ZERO),
-        Some("fly") => (AnimationPreset::Fly, Duration::ZERO),
-        _ => (AnimationPreset::Idle, Duration::ZERO),
+        )),
+        Some("wave") => Ok((AnimationPreset::Wave, Duration::ZERO)),
+        Some("fly") => Ok((AnimationPreset::Fly, Duration::ZERO)),
+        Some(other) => Err(AppError::Validation {
+            field: "posture",
+            message: format!(
+                "Invalid posture '{other}', expected one of idle, walk, run, wave, fly"
+            ),
+        }),
     }
 }
 
@@ -290,18 +300,18 @@ fn build_character_with_posture(
 
     let body = renderer
         .load_body_from_memory(skin_bytes, skin_type)
-        .map_err(|e| AppError::RenderError(format!("Failed to load skin image: {e}")))?;
+        .map_err(AppError::Core)?;
     let mut character = Character::from_body(body);
 
     if let Some(bytes) = cape_bytes {
         let atlas = renderer
             .load_back_equipment_atlas_from_memory(bytes)
-            .map_err(|e| AppError::RenderError(format!("Failed to load cape: {e}")))?;
+            .map_err(AppError::Core)?;
         character.equip(BackEquipment::new(atlas, BackEquipmentKind::Cape));
     } else if let Some(bytes) = elytra_bytes {
         let atlas = renderer
             .load_back_equipment_atlas_from_memory(bytes)
-            .map_err(|e| AppError::RenderError(format!("Failed to load elytra: {e}")))?;
+            .map_err(AppError::Core)?;
         character.equip(BackEquipment::new(atlas, BackEquipmentKind::Elytra));
     }
 
@@ -314,7 +324,7 @@ fn build_character_with_posture(
         query.hide_inner,
         query.hide_outer,
         query.hide_parts.as_deref(),
-    );
+    )?;
 
     character.position = cgmath::Vector3::new(
         query.pos_x.unwrap_or(0.0),
@@ -337,7 +347,7 @@ fn build_character(
     elytra_bytes: Option<&[u8]>,
     query: &RenderQuery,
 ) -> Result<Character, AppError> {
-    let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref());
+    let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref())?;
     let base_posture = preset.sample(sample_time);
     build_character_with_posture(
         renderer,
@@ -393,6 +403,7 @@ fn build_scene_character(
     elytra_bytes: Option<&[u8]>,
     char_q: &SceneCharacterQuery,
 ) -> Result<Character, AppError> {
+    validate_skin_type(char_q.skin_type.as_deref())?;
     let skin_type = if char_q.is_slim(skin_bytes) {
         SkinType::Slim
     } else {
@@ -401,22 +412,22 @@ fn build_scene_character(
 
     let body = renderer
         .load_body_from_memory(skin_bytes, skin_type)
-        .map_err(|e| AppError::RenderError(format!("Failed to load skin image: {e}")))?;
+        .map_err(AppError::Core)?;
     let mut character = Character::from_body(body);
 
     if let Some(bytes) = cape_bytes {
         let atlas = renderer
             .load_back_equipment_atlas_from_memory(bytes)
-            .map_err(|e| AppError::RenderError(format!("Failed to load cape: {e}")))?;
+            .map_err(AppError::Core)?;
         character.equip(BackEquipment::new(atlas, BackEquipmentKind::Cape));
     } else if let Some(bytes) = elytra_bytes {
         let atlas = renderer
             .load_back_equipment_atlas_from_memory(bytes)
-            .map_err(|e| AppError::RenderError(format!("Failed to load elytra: {e}")))?;
+            .map_err(AppError::Core)?;
         character.equip(BackEquipment::new(atlas, BackEquipmentKind::Elytra));
     }
 
-    let (preset, sample_time) = resolve_preset_and_time(char_q.posture.as_deref());
+    let (preset, sample_time) = resolve_preset_and_time(char_q.posture.as_deref())?;
     let base_posture = preset.sample(sample_time);
     character.posture = apply_scene_overrides(base_posture, char_q);
 
@@ -427,7 +438,7 @@ fn build_scene_character(
         char_q.hide_inner,
         char_q.hide_outer,
         char_q.hide_parts.as_deref(),
-    );
+    )?;
 
     let pos = char_q.resolved_position();
     character.position = cgmath::Vector3::new(pos[0], pos[1], pos[2]);
@@ -480,7 +491,7 @@ fn execute_render_scene(
 
     let mut frame = renderer
         .render_scene(&scene, width, height)
-        .map_err(|e| AppError::RenderError(format!("Scene rendering failed: {e}")))?;
+        .map_err(AppError::Core)?;
 
     if query.transparent == Some(false) {
         apply_opaque_background(&mut frame);
@@ -492,8 +503,7 @@ fn execute_render_scene(
         (StaticFormat::Png, "image/png")
     };
 
-    let encoded = encode_static_image(&frame, format)
-        .map_err(|e| AppError::Internal(format!("Failed to encode image: {e}")))?;
+    let encoded = encode_static_image(&frame, format).map_err(AppError::Core)?;
 
     Ok((encoded, content_type))
 }
@@ -524,7 +534,7 @@ fn execute_render(
     let (width, height) = query.dimensions();
     let frame = renderer
         .render(&character, &camera, width, height)
-        .map_err(|e| AppError::RenderError(format!("Rendering failed: {e}")))?;
+        .map_err(AppError::Core)?;
 
     let (format, content_type) = if query.is_webp() {
         (StaticFormat::WebP, "image/webp")
@@ -532,8 +542,7 @@ fn execute_render(
         (StaticFormat::Png, "image/png")
     };
 
-    let encoded = encode_static_image(&frame, format)
-        .map_err(|e| AppError::Internal(format!("Failed to encode image: {e}")))?;
+    let encoded = encode_static_image(&frame, format).map_err(AppError::Core)?;
 
     Ok((encoded, content_type))
 }
@@ -581,7 +590,7 @@ fn execute_render_single_view(
     is_back: bool,
 ) -> RenderResult {
     let posture = if query.posture.is_some() {
-        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref());
+        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref())?;
         preset.sample(sample_time)
     } else if is_back {
         skinrendermc_fake_animation(12.0, 0.0)
@@ -619,14 +628,13 @@ fn execute_render_single_view(
 
     let mut frame = renderer
         .render(&character, &camera, width, height)
-        .map_err(|e| AppError::RenderError(format!("Rendering view failed: {e}")))?;
+        .map_err(AppError::Core)?;
 
     if query.transparent == Some(false) {
         apply_opaque_background(&mut frame);
     }
 
-    let encoded = encode_static_image(&frame, StaticFormat::Png)
-        .map_err(|e| AppError::Internal(format!("Failed to encode image: {e}")))?;
+    let encoded = encode_static_image(&frame, StaticFormat::Png).map_err(AppError::Core)?;
 
     Ok((encoded, "image/png"))
 }
@@ -639,7 +647,7 @@ fn execute_render_both(
     query: &RenderQuery,
 ) -> RenderResult {
     let (front_posture, back_posture) = if query.posture.is_some() {
-        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref());
+        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref())?;
         let p = preset.sample(sample_time);
         (p, p)
     } else {
@@ -680,7 +688,7 @@ fn execute_render_both(
 
     let mut front_frame = renderer
         .render(&front_character, &front_camera, half_width, total_height)
-        .map_err(|e| AppError::RenderError(format!("Rendering front view failed: {e}")))?;
+        .map_err(AppError::Core)?;
 
     let back_camera = Camera {
         yaw: query
@@ -700,7 +708,7 @@ fn execute_render_both(
             total_width - half_width,
             total_height,
         )
-        .map_err(|e| AppError::RenderError(format!("Rendering back view failed: {e}")))?;
+        .map_err(AppError::Core)?;
 
     let mut combined = image::RgbaImage::new(total_width, total_height);
     if query.transparent == Some(false) {
@@ -711,8 +719,7 @@ fn execute_render_both(
     image::imageops::overlay(&mut combined, &front_frame, 0, 0);
     image::imageops::overlay(&mut combined, &back_frame, half_width as i64, 0);
 
-    let encoded = encode_static_image(&combined, StaticFormat::Png)
-        .map_err(|e| AppError::Internal(format!("Failed to encode image: {e}")))?;
+    let encoded = encode_static_image(&combined, StaticFormat::Png).map_err(AppError::Core)?;
 
     Ok((encoded, "image/png"))
 }
@@ -725,7 +732,7 @@ fn execute_render_json_all(
     query: &RenderQuery,
 ) -> RenderResult {
     let (front_posture, back_posture) = if query.posture.is_some() {
-        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref());
+        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref())?;
         let p = preset.sample(sample_time);
         (p, p)
     } else {
@@ -767,7 +774,7 @@ fn execute_render_json_all(
 
     let mut front_frame = renderer
         .render(&front_character, &front_camera, half_width, total_height)
-        .map_err(|e| AppError::RenderError(format!("Rendering front view failed: {e}")))?;
+        .map_err(AppError::Core)?;
 
     let back_camera = Camera {
         yaw: query
@@ -787,7 +794,7 @@ fn execute_render_json_all(
             total_width - half_width,
             total_height,
         )
-        .map_err(|e| AppError::RenderError(format!("Rendering back view failed: {e}")))?;
+        .map_err(AppError::Core)?;
 
     let mut combined = image::RgbaImage::new(total_width, total_height);
     if query.transparent == Some(false) {
@@ -798,12 +805,10 @@ fn execute_render_json_all(
     image::imageops::overlay(&mut combined, &front_frame, 0, 0);
     image::imageops::overlay(&mut combined, &back_frame, half_width as i64, 0);
 
-    let front_bytes = encode_static_image(&front_frame, StaticFormat::Png)
-        .map_err(|e| AppError::Internal(format!("Failed to encode front image: {e}")))?;
-    let back_bytes = encode_static_image(&back_frame, StaticFormat::Png)
-        .map_err(|e| AppError::Internal(format!("Failed to encode back image: {e}")))?;
-    let both_bytes = encode_static_image(&combined, StaticFormat::Png)
-        .map_err(|e| AppError::Internal(format!("Failed to encode both image: {e}")))?;
+    let front_bytes =
+        encode_static_image(&front_frame, StaticFormat::Png).map_err(AppError::Core)?;
+    let back_bytes = encode_static_image(&back_frame, StaticFormat::Png).map_err(AppError::Core)?;
+    let both_bytes = encode_static_image(&combined, StaticFormat::Png).map_err(AppError::Core)?;
 
     let b64 = &base64::engine::general_purpose::STANDARD;
     let now = js_date_string();
@@ -912,6 +917,27 @@ mod tests {
 
         let formatted = js_date_string();
         assert!(formatted.contains("GMT+0000 (Coordinated Universal Time)"));
+    }
+
+    #[test]
+    fn test_resolve_preset_and_time_rejects_invalid_posture() {
+        for valid in [
+            None,
+            Some("idle"),
+            Some("walk"),
+            Some("run"),
+            Some("wave"),
+            Some("fly"),
+        ] {
+            assert!(resolve_preset_and_time(valid).is_ok(), "{valid:?}");
+        }
+        match resolve_preset_and_time(Some("dance")).unwrap_err() {
+            AppError::Validation { field, message } => {
+                assert_eq!(field, "posture");
+                assert!(message.contains("dance"));
+            }
+            other => panic!("expected validation error, got {other:?}"),
+        }
     }
 
     #[test]

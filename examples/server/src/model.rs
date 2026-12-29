@@ -2,6 +2,8 @@ use eidolon_core::visibility::{BodyPartId, BodyVisibility};
 use image::{DynamicImage, GenericImageView};
 use serde::{de, Deserialize, Deserializer};
 
+use crate::error::AppError;
+
 /// Heuristic auto-detection for Alex (slim) skins based on arm transparency.
 pub fn is_slim_skin(image: &DynamicImage) -> bool {
     let (width, height) = image.dimensions();
@@ -83,20 +85,38 @@ where
     deserializer.deserialize_any(FlexibleBool)
 }
 
+/// Reject a `skinType` value other than the accepted `slim` / `classic`.
+///
+/// A missing value is fine (the renderer then auto-detects); any other value
+/// would otherwise be silently treated as `classic` by `is_slim`.
+pub fn validate_skin_type(skin_type: Option<&str>) -> Result<(), AppError> {
+    if let Some(st) = skin_type {
+        let normalized = st.trim().to_ascii_lowercase();
+        if normalized != "slim" && normalized != "classic" {
+            return Err(AppError::Validation {
+                field: "skin_type",
+                message: format!("Invalid skinType '{st}', expected 'slim' or 'classic'"),
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn apply_visibility(
     visibility: &mut BodyVisibility,
     hide_inner: Option<bool>,
     hide_outer: Option<bool>,
     hide_parts: Option<&str>,
-) {
+) -> Result<(), AppError> {
     if hide_inner.unwrap_or(false) {
         visibility.set_inner_layers(false);
     }
     if hide_outer.unwrap_or(false) {
         visibility.set_outer_layers(false);
     }
-    for part in hide_parts.unwrap_or_default().split(',') {
-        let part = match part.trim().to_ascii_lowercase().as_str() {
+    for raw in hide_parts.unwrap_or_default().split(',') {
+        let part = raw.trim();
+        let part_id = match part.to_ascii_lowercase().as_str() {
             "head" => Some(BodyPartId::Head),
             "body" => Some(BodyPartId::Body),
             "right-arm" | "right_arm" | "rightarm" => Some(BodyPartId::RightArm),
@@ -104,12 +124,18 @@ pub fn apply_visibility(
             "right-leg" | "right_leg" | "rightleg" => Some(BodyPartId::RightLeg),
             "left-leg" | "left_leg" | "leftleg" => Some(BodyPartId::LeftLeg),
             "" => None,
-            _ => None,
+            _ => {
+                return Err(AppError::Validation {
+                    field: "hide_parts",
+                    message: format!("Unknown hideParts value '{part}'"),
+                });
+            }
         };
-        if let Some(part) = part {
-            visibility.set_part(part, false, false);
+        if let Some(part_id) = part_id {
+            visibility.set_part(part_id, false, false);
         }
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -685,11 +711,48 @@ mod tests {
             query.hide_inner,
             query.hide_outer,
             query.hide_parts.as_deref(),
-        );
+        )
+        .unwrap();
         assert!(!visibility.head.inner);
         assert!(!visibility.head.outer);
         assert!(!visibility.right_arm.inner);
         assert!(!visibility.body.inner);
+    }
+
+    #[test]
+    fn test_apply_visibility_rejects_unknown_parts() {
+        let mut visibility = BodyVisibility::default();
+        // Known parts (with case and underscore aliases) are accepted.
+        assert!(
+            apply_visibility(&mut visibility, None, None, Some("head,Right_Arm,left-leg")).is_ok()
+        );
+        // An empty list and empty entries are accepted (trailing comma, blanks).
+        assert!(apply_visibility(&mut visibility, None, None, Some("")).is_ok());
+        assert!(apply_visibility(&mut visibility, None, None, Some("head,,")).is_ok());
+        // An unknown part is rejected instead of silently ignored.
+        let err = apply_visibility(&mut visibility, None, None, Some("head,torso")).unwrap_err();
+        match err {
+            AppError::Validation { field, message } => {
+                assert_eq!(field, "hide_parts");
+                assert!(message.contains("torso"));
+            }
+            other => panic!("expected validation error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_validate_skin_type() {
+        assert!(validate_skin_type(None).is_ok());
+        assert!(validate_skin_type(Some("slim")).is_ok());
+        assert!(validate_skin_type(Some("SLIM")).is_ok());
+        assert!(validate_skin_type(Some(" classic ")).is_ok());
+        match validate_skin_type(Some("wide")).unwrap_err() {
+            AppError::Validation { field, message } => {
+                assert_eq!(field, "skin_type");
+                assert!(message.contains("wide"));
+            }
+            other => panic!("expected validation error, got {other:?}"),
+        }
     }
 
     #[test]

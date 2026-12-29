@@ -1,44 +1,357 @@
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::http::request::Parts;
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
-    Json,
+    Json as AxumJson,
 };
-use serde_json::json;
+use eidolon_core::error::EidolonError;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use tracing::error;
 
+/// Stable message for 500 responses. Internal details go to the log instead.
+const INTERNAL_MESSAGE: &str = "Internal server error";
+/// Stable message for 503 responses caused by a core renderer failure.
+const UNAVAILABLE_MESSAGE: &str = "Render service temporarily unavailable";
+
+/// Errors the HTTP server can turn into a response.
 #[derive(Debug)]
 pub enum AppError {
+    /// Client sent a malformed request or an invalid value.
     BadRequest(String),
+    /// Client sent an invalid value for a specific field (e.g. `skin_type`).
+    Validation {
+        field: &'static str,
+        message: String,
+    },
     NotFound(String),
+    /// Upstream texture or profile fetch failed.
     FetchError(String),
-    RenderError(String),
+    /// A [`EidolonError`] surfaced by the core, mapped by variant to a status code.
+    Core(EidolonError),
+    /// The render queue is full; the client should retry later.
     QueueFull,
+    /// No render worker is currently available.
     WorkersUnavailable,
+    /// An unexpected internal failure. The detail is logged, not returned.
     Internal(String),
+}
+
+/// The uniform JSON error body returned for every failure.
+#[derive(Serialize)]
+struct ErrorBody {
+    code: &'static str,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<&'static str>,
+}
+
+impl AppError {
+    /// The HTTP status code for this error.
+    pub fn status(&self) -> StatusCode {
+        match self {
+            AppError::BadRequest(_) | AppError::Validation { .. } => StatusCode::BAD_REQUEST,
+            AppError::NotFound(_) => StatusCode::NOT_FOUND,
+            AppError::FetchError(_) => StatusCode::BAD_GATEWAY,
+            AppError::Core(e) => core_status(e),
+            AppError::QueueFull | AppError::WorkersUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    /// Turn `self` into the response body, logging 5xx detail so it never leaks.
+    fn into_body(self) -> ErrorBody {
+        match self {
+            AppError::BadRequest(message) => ErrorBody {
+                code: "bad_request",
+                message,
+                field: None,
+            },
+            AppError::Validation { field, message } => ErrorBody {
+                code: "invalid_value",
+                message,
+                field: Some(field),
+            },
+            AppError::NotFound(message) => ErrorBody {
+                code: "not_found",
+                message,
+                field: None,
+            },
+            AppError::FetchError(message) => ErrorBody {
+                code: "fetch_error",
+                message,
+                field: None,
+            },
+            AppError::Core(e) => core_body(e),
+            AppError::QueueFull => ErrorBody {
+                code: "queue_full",
+                message: "Server is busy, queue is full".to_string(),
+                field: None,
+            },
+            AppError::WorkersUnavailable => ErrorBody {
+                code: "workers_unavailable",
+                message: "No render workers available".to_string(),
+                field: None,
+            },
+            AppError::Internal(detail) => {
+                error!("Internal server error: {detail}");
+                ErrorBody {
+                    code: "internal",
+                    message: INTERNAL_MESSAGE.to_string(),
+                    field: None,
+                }
+            }
+        }
+    }
+}
+
+/// Map an [`EidolonError`] to its HTTP status code.
+fn core_status(e: &EidolonError) -> StatusCode {
+    match e {
+        // Client-supplied values or assets are wrong.
+        EidolonError::InvalidValue(_)
+        | EidolonError::InvalidPath(_)
+        | EidolonError::Texture(_)
+        | EidolonError::Conversion(_) => StatusCode::BAD_REQUEST,
+        EidolonError::NotFound(_) => StatusCode::NOT_FOUND,
+        EidolonError::InvalidState(_) => StatusCode::CONFLICT,
+        // The renderer itself cannot serve right now.
+        EidolonError::Gpu(_) | EidolonError::Surface(_) => StatusCode::SERVICE_UNAVAILABLE,
+        // Everything else is a server-side failure.
+        EidolonError::Output(_)
+        | EidolonError::Io(_)
+        | EidolonError::Image(_)
+        | EidolonError::Model(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+/// The snake_case kind string for an [`EidolonError`].
+fn core_code(e: &EidolonError) -> &'static str {
+    match e {
+        EidolonError::Io(_) => "io",
+        EidolonError::Image(_) => "image",
+        EidolonError::Gpu(_) => "gpu",
+        EidolonError::Model(_) => "model",
+        EidolonError::Texture(_) => "texture",
+        EidolonError::Conversion(_) => "conversion",
+        EidolonError::InvalidPath(_) => "invalid_path",
+        EidolonError::Output(_) => "output",
+        EidolonError::Surface(_) => "surface",
+        EidolonError::InvalidValue(_) => "invalid_value",
+        EidolonError::NotFound(_) => "not_found",
+        EidolonError::InvalidState(_) => "invalid_state",
+    }
+}
+
+/// Build the response body for a core error, hiding details for 5xx failures.
+fn core_body(e: EidolonError) -> ErrorBody {
+    let code = core_code(&e);
+    let status = core_status(&e);
+    let message = match status {
+        StatusCode::SERVICE_UNAVAILABLE => {
+            error!("Render service unavailable ({code}): {e}");
+            UNAVAILABLE_MESSAGE.to_string()
+        }
+        StatusCode::INTERNAL_SERVER_ERROR => {
+            error!("Internal server error ({code}): {e}");
+            INTERNAL_MESSAGE.to_string()
+        }
+        // 4xx messages describe the client's input and are safe to return.
+        _ => e.to_string(),
+    };
+    ErrorBody {
+        code,
+        message,
+        field: None,
+    }
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (status, message) = match self {
-            AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
-            AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
-            AppError::FetchError(msg) => (StatusCode::BAD_GATEWAY, msg),
-            AppError::RenderError(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg),
-            AppError::QueueFull => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Server is busy, queue is full".to_string(),
-            ),
-            AppError::WorkersUnavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "No render workers available".to_string(),
-            ),
-            AppError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
-        };
+        let status = self.status();
+        let body = self.into_body();
+        (status, AxumJson(body)).into_response()
+    }
+}
 
-        let body = Json(json!({
-            "error": message,
-            "status": status.as_u16(),
-        }));
+/// `Json` body extractor that turns `JsonRejection` into a JSON error body.
+pub struct Json<T>(pub T);
 
-        (status, body).into_response()
+impl<S, T> FromRequest<S> for Json<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = AppError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::Json::<T>::from_request(req, state).await {
+            Ok(axum::Json(value)) => Ok(Self(value)),
+            Err(rejection) => Err(json_rejection_error(rejection)),
+        }
+    }
+}
+
+/// `Query` extractor that turns `QueryRejection` into a JSON error body.
+pub struct Query<T>(pub T);
+
+impl<S, T> FromRequestParts<S> for Query<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::extract::Query::<T>::from_request_parts(parts, state).await {
+            Ok(axum::extract::Query(value)) => Ok(Self(value)),
+            Err(rejection) => Err(query_rejection_error(rejection)),
+        }
+    }
+}
+
+fn json_rejection_error(rejection: JsonRejection) -> AppError {
+    AppError::BadRequest(rejection.body_text())
+}
+
+fn query_rejection_error(rejection: QueryRejection) -> AppError {
+    AppError::BadRequest(rejection.body_text())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eidolon_core::error::SurfaceError;
+
+    fn io_error() -> std::io::Error {
+        std::io::Error::other("io")
+    }
+
+    fn image_error() -> image::ImageError {
+        image::ImageError::IoError(std::io::Error::other("image"))
+    }
+
+    #[test]
+    fn core_error_status_mapping() {
+        use EidolonError::*;
+        let errors = [
+            InvalidValue("v".into()),
+            InvalidPath("p".into()),
+            Texture("t".into()),
+            Conversion("c".into()),
+            NotFound("n".into()),
+            InvalidState("s".into()),
+            Gpu("g".into()),
+            Surface(SurfaceError::Lost),
+            Output("o".into()),
+            Io(io_error()),
+            Image(image_error()),
+            Model("m".into()),
+        ];
+        let expected = [
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
+            StatusCode::NOT_FOUND,
+            StatusCode::CONFLICT,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ];
+        for (index, (error, expected)) in errors.into_iter().zip(expected).enumerate() {
+            assert_eq!(AppError::Core(error).status(), expected, "case {index}");
+        }
+    }
+
+    #[test]
+    fn server_error_status_mapping() {
+        assert_eq!(
+            AppError::BadRequest("x".into()).status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            AppError::NotFound("x".into()).status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            AppError::FetchError("x".into()).status(),
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            AppError::QueueFull.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            AppError::WorkersUnavailable.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            AppError::Internal("x".into()).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    async fn body_of(error: AppError) -> serde_json::Value {
+        let response = error.into_response();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn validation_error_body_has_code_message_field() {
+        let body = body_of(AppError::Validation {
+            field: "skin_type",
+            message: "Invalid skinType 'wide'".to_string(),
+        })
+        .await;
+        assert_eq!(body["code"], "invalid_value");
+        assert_eq!(body["message"], "Invalid skinType 'wide'");
+        assert_eq!(body["field"], "skin_type");
+    }
+
+    #[tokio::test]
+    async fn internal_error_hides_details() {
+        let response = AppError::Internal("secret detail".to_string()).into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "internal");
+        assert_eq!(body["message"], INTERNAL_MESSAGE);
+        assert!(body.get("field").is_none());
+        assert!(!String::from_utf8_lossy(&bytes).contains("secret"));
+    }
+
+    #[tokio::test]
+    async fn core_5xx_hides_details() {
+        let body = body_of(AppError::Core(EidolonError::gpu("adapter not found"))).await;
+        assert_eq!(body["code"], "gpu");
+        assert_eq!(body["message"], UNAVAILABLE_MESSAGE);
+        assert!(body.get("field").is_none());
+
+        let body = body_of(AppError::Core(EidolonError::output("encoder failed"))).await;
+        assert_eq!(body["code"], "output");
+        assert_eq!(body["message"], INTERNAL_MESSAGE);
+        assert!(body.get("field").is_none());
+    }
+
+    #[tokio::test]
+    async fn core_4xx_returns_detail() {
+        let body = body_of(AppError::Core(EidolonError::invalid_value(
+            "unknown skin type",
+        )))
+        .await;
+        assert_eq!(body["code"], "invalid_value");
+        assert_eq!(body["message"], "Invalid value: unknown skin type");
+        assert!(body.get("field").is_none());
     }
 }
