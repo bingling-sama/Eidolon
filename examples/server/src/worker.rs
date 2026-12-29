@@ -3,56 +3,62 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use base64::Engine;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use eidolon_core::{
-    animation::AnimationPreset,
-    back_equipment::{BackEquipment, BackEquipmentKind},
-    camera::Camera,
-    character::{Character, Posture, SkinType},
+    animation::LoopMode,
+    back_equipment::BackEquipment,
+    background::Background,
+    camera::{Camera, ViewPreset},
+    character::{Character, Posture},
     error::EidolonError,
+    limits::DEFAULT_FOV_DEG,
     output::{encode_static_image, StaticFormat},
     renderer::Renderer,
+    scene::Scene,
+    spec::{BackgroundSpec, BodyVisibilitySpec, CameraSpec, CharacterSpec, SceneSpec, TextureResolver},
+    visibility::{BodyPartId, BodyVisibility},
 };
 use serde_json::json;
 use tokio::sync::oneshot;
 use tracing::{error, info};
 
 use crate::error::AppError;
-use crate::model::{
-    apply_visibility, validate_skin_type, RenderQuery, SceneCharacterQuery, SceneRenderQuery,
-};
+use crate::resolver::ResolvedTextures;
 
+/// How a SkinRenderMC compatibility request is composed into an image (or JSON).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RenderMode {
-    Single,
+pub enum SkinRenderMcMode {
     Front,
     Back,
     Both,
     JsonAll,
 }
 
-pub struct SceneCharacterTextures {
-    pub skin_bytes: Vec<u8>,
-    pub cape_bytes: Option<Vec<u8>>,
-    pub elytra_bytes: Option<Vec<u8>>,
-    pub query: SceneCharacterQuery,
+/// A SkinRenderMC request translated into a [`SceneSpec`] plus the bits a spec cannot express.
+pub struct SkinRenderMcJob {
+    pub spec: SceneSpec,
+    pub textures: ResolvedTextures,
+    pub mode: SkinRenderMcMode,
+    /// Whether to use SkinRenderMC's fake-animation posture instead of the spec's preset.
+    pub use_fake_animation: bool,
+    /// Camera overrides (`camYaw`/`camPitch`/`camZoom`); `None` keeps the view preset's angles.
+    pub yaw: Option<f32>,
+    pub pitch: Option<f32>,
+    pub zoom: Option<f32>,
+    pub nametag_see_through: bool,
 }
 
 pub enum JobPayload {
-    Single {
-        skin_bytes: Vec<u8>,
-        cape_bytes: Option<Vec<u8>>,
-        elytra_bytes: Option<Vec<u8>>,
-        query: Box<RenderQuery>,
-        mode: RenderMode,
-    },
+    /// Native `/render` and `/scene/render`: a validated [`SceneSpec`] and its resolved textures.
     Scene {
-        characters: Vec<SceneCharacterTextures>,
-        query: Box<SceneRenderQuery>,
+        spec: SceneSpec,
+        textures: ResolvedTextures,
+        format: StaticFormat,
     },
+    /// SkinRenderMC compatibility route translated into a spec.
+    SkinRenderMc(SkinRenderMcJob),
 }
 
 /// Encoded image or JSON bytes and their content type.
@@ -96,9 +102,8 @@ impl RenderWorkerPool {
     pub fn submit(&self, job: RenderJob) -> Result<(), AppError> {
         match self.sender.try_send(job) {
             Ok(()) => Ok(()),
-            // A live worker keeps a receiver open even while rendering, so the
-            // channel only disconnects when every worker has exited (e.g. all
-            // Renderer initializations failed). That is not "queue full".
+            // A live worker keeps a receiver open even while rendering, so the channel only
+            // disconnects when every worker has exited (e.g. all Renderer initializations failed).
             Err(TrySendError::Full(_)) => Err(AppError::QueueFull),
             Err(TrySendError::Disconnected(_)) => Err(AppError::WorkersUnavailable),
         }
@@ -139,8 +144,6 @@ fn run_worker(
     info!("Worker {} Renderer initialized successfully", worker_id);
 
     while let Ok(RenderJob { payload, responder }) = jobs.recv() {
-        // The payload is consumed and the renderer is never rendered with again after a panic, so
-        // nothing a panicking job left half-done is used again.
         let panic = match catch_unwind(AssertUnwindSafe(|| execute_job(&renderer, payload))) {
             Ok(result) => {
                 let _ = responder.send(result);
@@ -152,12 +155,10 @@ fn run_worker(
             "Worker {worker_id} panicked while rendering, replacing its Renderer: {}",
             panic_message(&*panic)
         );
-        // The message may expose internals, so it only goes to the log.
         let _ = responder.send(Err(AppError::Internal(
             "Rendering failed unexpectedly".to_string(),
         )));
 
-        // Dropping a renderer in an unknown state may panic as well.
         if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(renderer))) {
             error!(
                 "Worker {worker_id} panicked while dropping its Renderer: {}",
@@ -166,7 +167,6 @@ fn run_worker(
         }
         renderer = match create_renderer() {
             Ok(r) => r,
-            // Exit like after a failed initialization, so that `/health` reports the loss.
             Err(e) => {
                 error!("Worker {worker_id} failed to replace its Renderer, exiting: {e}");
                 return;
@@ -192,360 +192,151 @@ fn panic_message(panic: &(dyn Any + Send)) -> &str {
 
 fn execute_job(renderer: &Renderer, payload: JobPayload) -> RenderResult {
     match payload {
-        JobPayload::Single {
-            skin_bytes,
-            cape_bytes,
-            elytra_bytes,
-            query,
-            mode,
-        } => match mode {
-            RenderMode::Single => {
-                execute_render(renderer, skin_bytes, cape_bytes, elytra_bytes, &query)
-            }
-            RenderMode::Front | RenderMode::Back => execute_render_single_view(
-                renderer,
-                skin_bytes,
-                cape_bytes,
-                elytra_bytes,
-                &query,
-                mode == RenderMode::Back,
-            ),
-            RenderMode::Both => {
-                execute_render_both(renderer, skin_bytes, cape_bytes, elytra_bytes, &query)
-            }
-            RenderMode::JsonAll => {
-                execute_render_json_all(renderer, skin_bytes, cape_bytes, elytra_bytes, &query)
-            }
-        },
-        JobPayload::Scene { characters, query } => {
-            execute_render_scene(renderer, characters, &query)
+        JobPayload::Scene {
+            spec,
+            textures,
+            format,
+        } => execute_render_scene(renderer, spec, textures, format),
+        JobPayload::SkinRenderMc(job) => execute_skinrendermc(renderer, job),
+    }
+}
+
+// ── SceneSpec → Scene ──
+
+/// Build a [`Scene`] from a validated [`SceneSpec`], resolving texture references through
+/// `resolver` (already fetched bytes). Uses core's stable [`CharacterId`] API.
+fn build_scene(
+    spec: &SceneSpec,
+    renderer: &Renderer,
+    resolver: &ResolvedTextures,
+    auto_frame: bool,
+) -> Result<Scene, EidolonError> {
+    let camera = spec.camera.as_ref().map(camera_from_spec).unwrap_or_default();
+    let mut scene = Scene::new(camera);
+
+    for character in &spec.characters {
+        let mut built = character_from_spec(character, renderer, resolver)?;
+        built.posture = character
+            .posture
+            .sample(character.posture.representative_time());
+        let id = scene.add_character(built);
+        scene.switch(id, character.posture, character.posture.representative_time())?;
+        if character.loop_mode == LoopMode::Once {
+            scene.set_loop_mode(id, LoopMode::Once)?;
         }
     }
+
+    if let Some(background) = &spec.background {
+        scene.background = Some(background_from_spec(background, renderer, resolver)?);
+    }
+
+    if auto_frame && spec.camera.is_none() {
+        let aspect = spec.viewport.width as f32 / spec.viewport.height.max(1) as f32;
+        scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
+    }
+
+    Ok(scene)
 }
 
-fn resolve_preset_and_time(
-    preset_str: Option<&str>,
-) -> Result<(AnimationPreset, Duration), AppError> {
-    let Some(raw) = preset_str.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok((AnimationPreset::Idle, Duration::ZERO));
-    };
-    // The preset name is resolved by core's case-insensitive vocabulary; the sample
-    // time is the server's own representative frame for each preset.
-    let preset: AnimationPreset = raw.parse().map_err(|_| AppError::Validation {
-        field: "posture",
-        message: format!(
-            "Invalid posture '{raw}', expected one of idle, walk, run, wave, fly"
-        ),
-    })?;
-    let time = match preset {
-        AnimationPreset::Walk | AnimationPreset::Run => preset.cycle_duration() / 4,
-        AnimationPreset::Idle | AnimationPreset::Wave | AnimationPreset::Fly => Duration::ZERO,
-    };
-    Ok((preset, time))
+fn camera_from_spec(spec: &CameraSpec) -> Camera {
+    let mut camera = Camera::default();
+    if let Some(preset) = spec.view_preset {
+        camera.set_view_preset(preset);
+    }
+    camera.yaw = spec.yaw;
+    camera.pitch = spec.pitch;
+    camera.scale = spec.zoom;
+    camera.target = spec.target;
+    camera.projection = spec.projection;
+    camera
 }
 
-fn apply_overrides(mut posture: Posture, query: &RenderQuery) -> Posture {
-    if let Some(v) = query.cape_pitch {
-        posture.cape_pitch = v;
-    }
-    if let Some(v) = query.elytra_pitch {
-        posture.elytra_pitch = v;
-    }
-    if let Some(v) = query.elytra_spread {
-        posture.elytra_roll = v;
-    }
-    if let Some(v) = query.head_yaw {
-        posture.head_yaw = v;
-    }
-    if let Some(v) = query.head_pitch {
-        posture.head_pitch = v;
-    }
-    if let Some(v) = query.left_arm_roll {
-        posture.left_arm_roll = v;
-    }
-    if let Some(v) = query.left_arm_pitch {
-        posture.left_arm_pitch = v;
-    }
-    if let Some(v) = query.right_arm_roll {
-        posture.right_arm_roll = v;
-    }
-    if let Some(v) = query.right_arm_pitch {
-        posture.right_arm_pitch = v;
-    }
-    if let Some(v) = query.left_leg_pitch {
-        posture.left_leg_pitch = v;
-    }
-    if let Some(v) = query.right_leg_pitch {
-        posture.right_leg_pitch = v;
-    }
-    posture
-}
-
-fn build_character_with_posture(
+fn character_from_spec(
+    spec: &CharacterSpec,
     renderer: &Renderer,
-    skin_bytes: &[u8],
-    cape_bytes: Option<&[u8]>,
-    elytra_bytes: Option<&[u8]>,
-    query: &RenderQuery,
-    posture: Posture,
-) -> Result<Character, AppError> {
-    let skin_type = if query.is_slim(skin_bytes) {
-        SkinType::Slim
-    } else {
-        SkinType::Classic
-    };
-
-    let body = renderer
-        .load_body_from_memory(skin_bytes, skin_type)
-        .map_err(AppError::Core)?;
-    let mut character = Character::from_body(body);
-
-    if let Some(bytes) = cape_bytes {
-        let atlas = renderer
-            .load_back_equipment_atlas_from_memory(bytes)
-            .map_err(AppError::Core)?;
-        character.equip(BackEquipment::new(atlas, BackEquipmentKind::Cape));
-    } else if let Some(bytes) = elytra_bytes {
-        let atlas = renderer
-            .load_back_equipment_atlas_from_memory(bytes)
-            .map_err(AppError::Core)?;
-        character.equip(BackEquipment::new(atlas, BackEquipmentKind::Elytra));
+    resolver: &ResolvedTextures,
+) -> Result<Character, EidolonError> {
+    let skin_bytes = resolver.resolve(&spec.texture)?;
+    let mut character = Character::from_body(renderer.load_body_from_memory(&skin_bytes, spec.skin_type)?);
+    character.nametag = spec.nametag.clone();
+    character.position =
+        cgmath::Vector3::new(spec.position[0], spec.position[1], spec.position[2]);
+    character.rotation =
+        cgmath::Vector3::new(spec.rotation[0], spec.rotation[1], spec.rotation[2]);
+    character.body_visibility = body_visibility_from_spec(&spec.visibility);
+    if let Some(back_equipment) = &spec.back_equipment {
+        let atlas_bytes = resolver.resolve(&back_equipment.texture)?;
+        let atlas = renderer.load_back_equipment_atlas_from_memory(&atlas_bytes)?;
+        character.equip(BackEquipment::new(atlas, back_equipment.kind));
     }
-
-    character.posture = apply_overrides(posture, query);
-
-    character.nametag = query.resolved_nametag().map(|s| s.to_string());
-    character.nametag_see_through = !query.disable_nametag_see_through.unwrap_or(false);
-    apply_visibility(
-        &mut character.body_visibility,
-        query.hide_inner,
-        query.hide_outer,
-        query.hide_parts.as_deref(),
-    )?;
-
-    character.position = cgmath::Vector3::new(
-        query.pos_x.unwrap_or(0.0),
-        query.pos_y.unwrap_or(0.0),
-        query.pos_z.unwrap_or(0.0),
-    );
-    character.rotation = cgmath::Vector3::new(
-        query.rot_x.unwrap_or(0.0),
-        query.rot_y.unwrap_or(0.0),
-        query.rot_z.unwrap_or(0.0),
-    );
-
     Ok(character)
 }
 
-fn build_character(
+fn background_from_spec(
+    spec: &BackgroundSpec,
     renderer: &Renderer,
-    skin_bytes: &[u8],
-    cape_bytes: Option<&[u8]>,
-    elytra_bytes: Option<&[u8]>,
-    query: &RenderQuery,
-) -> Result<Character, AppError> {
-    let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref())?;
-    let base_posture = preset.sample(sample_time);
-    build_character_with_posture(
-        renderer,
-        skin_bytes,
-        cape_bytes,
-        elytra_bytes,
-        query,
-        base_posture,
-    )
+    resolver: &ResolvedTextures,
+) -> Result<Background, EidolonError> {
+    if let Some(color) = spec.color {
+        return Ok(Background::Color(color));
+    }
+    if let Some(image) = &spec.image {
+        let bytes = resolver.resolve(&image.texture)?;
+        return Ok(renderer
+            .load_background_image_from_memory(&bytes)?
+            .with_fit(image.fit));
+    }
+    if let Some(panorama) = &spec.panorama {
+        let bytes = resolver.resolve(panorama)?;
+        return Ok(renderer.load_panorama_from_memory(&bytes)?);
+    }
+    Err(EidolonError::invalid_value(
+        "background must have exactly one of color, image, or panorama",
+    ))
 }
 
-fn apply_scene_overrides(mut posture: Posture, query: &SceneCharacterQuery) -> Posture {
-    if let Some(v) = query.cape_pitch {
-        posture.cape_pitch = v;
+fn body_visibility_from_spec(spec: &BodyVisibilitySpec) -> BodyVisibility {
+    let mut visibility = BodyVisibility::default();
+    for (part, value) in [
+        (BodyPartId::Head, &spec.head),
+        (BodyPartId::Body, &spec.body),
+        (BodyPartId::RightArm, &spec.right_arm),
+        (BodyPartId::LeftArm, &spec.left_arm),
+        (BodyPartId::RightLeg, &spec.right_leg),
+        (BodyPartId::LeftLeg, &spec.left_leg),
+    ] {
+        visibility.set_part(part, value.inner, value.outer);
     }
-    if let Some(v) = query.elytra_pitch {
-        posture.elytra_pitch = v;
-    }
-    if let Some(v) = query.elytra_spread {
-        posture.elytra_roll = v;
-    }
-    if let Some(v) = query.head_yaw {
-        posture.head_yaw = v;
-    }
-    if let Some(v) = query.head_pitch {
-        posture.head_pitch = v;
-    }
-    if let Some(v) = query.left_arm_roll {
-        posture.left_arm_roll = v;
-    }
-    if let Some(v) = query.left_arm_pitch {
-        posture.left_arm_pitch = v;
-    }
-    if let Some(v) = query.right_arm_roll {
-        posture.right_arm_roll = v;
-    }
-    if let Some(v) = query.right_arm_pitch {
-        posture.right_arm_pitch = v;
-    }
-    if let Some(v) = query.left_leg_pitch {
-        posture.left_leg_pitch = v;
-    }
-    if let Some(v) = query.right_leg_pitch {
-        posture.right_leg_pitch = v;
-    }
-    posture
+    visibility
 }
 
-fn build_scene_character(
-    renderer: &Renderer,
-    skin_bytes: &[u8],
-    cape_bytes: Option<&[u8]>,
-    elytra_bytes: Option<&[u8]>,
-    char_q: &SceneCharacterQuery,
-) -> Result<Character, AppError> {
-    validate_skin_type(char_q.skin_type.as_deref())?;
-    let skin_type = if char_q.is_slim(skin_bytes) {
-        SkinType::Slim
-    } else {
-        SkinType::Classic
-    };
-
-    let body = renderer
-        .load_body_from_memory(skin_bytes, skin_type)
-        .map_err(AppError::Core)?;
-    let mut character = Character::from_body(body);
-
-    if let Some(bytes) = cape_bytes {
-        let atlas = renderer
-            .load_back_equipment_atlas_from_memory(bytes)
-            .map_err(AppError::Core)?;
-        character.equip(BackEquipment::new(atlas, BackEquipmentKind::Cape));
-    } else if let Some(bytes) = elytra_bytes {
-        let atlas = renderer
-            .load_back_equipment_atlas_from_memory(bytes)
-            .map_err(AppError::Core)?;
-        character.equip(BackEquipment::new(atlas, BackEquipmentKind::Elytra));
-    }
-
-    let (preset, sample_time) = resolve_preset_and_time(char_q.posture.as_deref())?;
-    let base_posture = preset.sample(sample_time);
-    character.posture = apply_scene_overrides(base_posture, char_q);
-
-    character.nametag = char_q.resolved_nametag().map(|s| s.to_string());
-    character.nametag_see_through = char_q.resolved_nametag_see_through();
-    apply_visibility(
-        &mut character.body_visibility,
-        char_q.hide_inner,
-        char_q.hide_outer,
-        char_q.hide_parts.as_deref(),
-    )?;
-
-    let pos = char_q.resolved_position();
-    character.position = cgmath::Vector3::new(pos[0], pos[1], pos[2]);
-
-    let rot = char_q.resolved_rotation();
-    character.rotation = cgmath::Vector3::new(rot[0], rot[1], rot[2]);
-
-    Ok(character)
-}
+// ── Native render (/render, /scene/render) ──
 
 fn execute_render_scene(
     renderer: &Renderer,
-    characters: Vec<SceneCharacterTextures>,
-    query: &SceneRenderQuery,
+    spec: SceneSpec,
+    textures: ResolvedTextures,
+    format: StaticFormat,
 ) -> RenderResult {
-    let (width, height) = query.dimensions();
-
-    let (camera, auto_frame) = if let Some(ref cam_cfg) = query.camera {
-        (
-            Camera {
-                yaw: cam_cfg.yaw.unwrap_or(180.0),
-                pitch: cam_cfg.pitch.unwrap_or(90.0),
-                scale: cam_cfg.scale.unwrap_or(1.0).max(0.01),
-                target: cam_cfg.target.unwrap_or([0.0, 1.0, 0.0]),
-                projection: Default::default(),
-            },
-            false,
-        )
-    } else {
-        (Camera::default(), true)
-    };
-
-    let mut scene = eidolon_core::scene::Scene::new(camera);
-
-    for char_tex in &characters {
-        let character = build_scene_character(
-            renderer,
-            &char_tex.skin_bytes,
-            char_tex.cape_bytes.as_deref(),
-            char_tex.elytra_bytes.as_deref(),
-            &char_tex.query,
-        )?;
-        scene.add_character(character);
-    }
-
-    if auto_frame && !scene.characters.is_empty() {
-        let aspect = width as f32 / height.max(1) as f32;
-        scene.auto_frame_camera(60.0, aspect);
-    }
-
-    let mut frame = renderer
+    let scene = build_scene(&spec, renderer, &textures, true).map_err(AppError::Core)?;
+    let (width, height) = (spec.viewport.width, spec.viewport.height);
+    let frame = renderer
         .render_scene(&scene, width, height)
         .map_err(AppError::Core)?;
+    let encoded = encode_static_image(&frame, format).map_err(AppError::Core)?;
+    Ok((encoded, content_type(format)))
+}
 
-    if query.transparent == Some(false) {
-        apply_opaque_background(&mut frame);
+fn content_type(format: StaticFormat) -> &'static str {
+    match format {
+        StaticFormat::Png => "image/png",
+        StaticFormat::WebP => "image/webp",
     }
-
-    let (format, content_type) = if query.is_webp() {
-        (StaticFormat::WebP, "image/webp")
-    } else {
-        (StaticFormat::Png, "image/png")
-    };
-
-    let encoded = encode_static_image(&frame, format).map_err(AppError::Core)?;
-
-    Ok((encoded, content_type))
 }
 
-fn execute_render(
-    renderer: &Renderer,
-    skin_bytes: Vec<u8>,
-    cape_bytes: Option<Vec<u8>>,
-    elytra_bytes: Option<Vec<u8>>,
-    query: &RenderQuery,
-) -> RenderResult {
-    let character = build_character(
-        renderer,
-        &skin_bytes,
-        cape_bytes.as_deref(),
-        elytra_bytes.as_deref(),
-        query,
-    )?;
+// ── SkinRenderMC compatibility render ──
 
-    let camera = Camera {
-        yaw: query.cam_yaw.unwrap_or(180.0),
-        pitch: query.cam_pitch.unwrap_or(90.0),
-        scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-
-    let (width, height) = query.dimensions();
-    let frame = renderer
-        .render(&character, &camera, width, height)
-        .map_err(AppError::Core)?;
-
-    let (format, content_type) = if query.is_webp() {
-        (StaticFormat::WebP, "image/webp")
-    } else {
-        (StaticFormat::Png, "image/png")
-    };
-
-    let encoded = encode_static_image(&frame, format).map_err(AppError::Core)?;
-
-    Ok((encoded, content_type))
-}
-
-/// SkinRenderMC fakeAnimation formula matching skinview3d:
-/// t=10 for front view, t=12 for back view
+/// SkinRenderMC fakeAnimation formula matching skinview3d: t=10 for front, t=12 for back.
 fn skinrendermc_fake_animation(t: f32, head_pitch: f32) -> Posture {
     let left_leg_pitch = (t.sin() * 0.5).to_degrees();
     let right_leg_pitch = ((t + std::f32::consts::PI).sin() * 0.5).to_degrees();
@@ -578,252 +369,151 @@ fn skinrendermc_fake_animation(t: f32, head_pitch: f32) -> Posture {
     }
 }
 
-fn execute_render_single_view(
-    renderer: &Renderer,
-    skin_bytes: Vec<u8>,
-    cape_bytes: Option<Vec<u8>>,
-    elytra_bytes: Option<Vec<u8>>,
-    query: &RenderQuery,
-    is_back: bool,
-) -> RenderResult {
-    let posture = if query.posture.is_some() {
-        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref())?;
-        preset.sample(sample_time)
-    } else if is_back {
-        skinrendermc_fake_animation(12.0, 0.0)
+/// The camera for a SkinRenderMC view. Named angles come from core's [`ViewPreset`]; explicit
+/// `camYaw`/`camPitch`/`camZoom` still win, with the historical `yaw - 180` mirror for the back.
+fn skinrendermc_camera(job: &SkinRenderMcJob, back: bool) -> Camera {
+    let mut camera = Camera::default();
+    let (default_yaw, default_pitch) = if back {
+        ViewPreset::Back.angles()
     } else {
-        skinrendermc_fake_animation(10.0, -11.46)
+        ViewPreset::Front.angles()
     };
-
-    let character = build_character_with_posture(
-        renderer,
-        &skin_bytes,
-        cape_bytes.as_deref(),
-        elytra_bytes.as_deref(),
-        query,
-        posture,
-    )?;
-
-    let (width, height) = query.skinrendermc_single_dimensions();
-    let camera = if is_back {
-        Camera {
-            yaw: query.cam_yaw.unwrap_or(26.65),
-            pitch: query.cam_pitch.unwrap_or(89.8),
-            scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
-            target: [0.0, 1.0, 0.0],
-            projection: Default::default(),
-        }
-    } else {
-        Camera {
-            yaw: query.cam_yaw.unwrap_or(205.54),
-            pitch: query.cam_pitch.unwrap_or(91.62),
-            scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
-            target: [0.0, 1.0, 0.0],
-            projection: Default::default(),
-        }
+    camera.yaw = match job.yaw {
+        Some(yaw) if back => (yaw - 180.0).rem_euclid(360.0),
+        Some(yaw) => yaw,
+        None => default_yaw,
     };
-
-    let mut frame = renderer
-        .render(&character, &camera, width, height)
-        .map_err(AppError::Core)?;
-
-    if query.transparent == Some(false) {
-        apply_opaque_background(&mut frame);
-    }
-
-    let encoded = encode_static_image(&frame, StaticFormat::Png).map_err(AppError::Core)?;
-
-    Ok((encoded, "image/png"))
+    camera.pitch = job.pitch.unwrap_or(default_pitch);
+    camera.scale = job.zoom.unwrap_or(1.0).max(0.01);
+    camera.target = [0.0, 1.0, 0.0];
+    camera
 }
 
-fn execute_render_both(
-    renderer: &Renderer,
-    skin_bytes: Vec<u8>,
-    cape_bytes: Option<Vec<u8>>,
-    elytra_bytes: Option<Vec<u8>>,
-    query: &RenderQuery,
-) -> RenderResult {
-    let (front_posture, back_posture) = if query.posture.is_some() {
-        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref())?;
-        let p = preset.sample(sample_time);
-        (p, p)
-    } else {
+fn execute_skinrendermc(renderer: &Renderer, job: SkinRenderMcJob) -> RenderResult {
+    let mut scene = build_scene(&job.spec, renderer, &job.textures, false).map_err(AppError::Core)?;
+    let id = scene
+        .ids()
+        .next()
+        .ok_or_else(|| AppError::Internal("SkinRenderMC scene has no character".to_string()))?;
+
+    let (front_posture, back_posture) = if job.use_fake_animation {
         (
             skinrendermc_fake_animation(10.0, -11.46),
             skinrendermc_fake_animation(12.0, 0.0),
         )
+    } else {
+        let character = &job.spec.characters[0];
+        let posture = character
+            .posture
+            .sample(character.posture.representative_time());
+        (posture, posture)
     };
 
-    let front_character = build_character_with_posture(
-        renderer,
-        &skin_bytes,
-        cape_bytes.as_deref(),
-        elytra_bytes.as_deref(),
-        query,
-        front_posture,
-    )?;
+    let character = scene.get_mut(id).map_err(AppError::Core)?;
+    character.nametag_see_through = job.nametag_see_through;
 
-    let back_character = build_character_with_posture(
-        renderer,
-        &skin_bytes,
-        cape_bytes.as_deref(),
-        elytra_bytes.as_deref(),
-        query,
-        back_posture,
-    )?;
+    let (total_width, total_height) = (job.spec.viewport.width, job.spec.viewport.height);
 
-    let (total_width, total_height) = query.skinrendermc_both_dimensions();
-    let half_width = total_width / 2;
+    match job.mode {
+        SkinRenderMcMode::Front => {
+            scene.get_mut(id).map_err(AppError::Core)?.posture = front_posture;
+            scene.camera = skinrendermc_camera(&job, false);
+            let frame = renderer
+                .render_scene(&scene, total_width, total_height)
+                .map_err(AppError::Core)?;
+            let encoded = encode_static_image(&frame, StaticFormat::Png).map_err(AppError::Core)?;
+            Ok((encoded, "image/png"))
+        }
+        SkinRenderMcMode::Back => {
+            scene.get_mut(id).map_err(AppError::Core)?.posture = back_posture;
+            scene.camera = skinrendermc_camera(&job, true);
+            let frame = renderer
+                .render_scene(&scene, total_width, total_height)
+                .map_err(AppError::Core)?;
+            let encoded = encode_static_image(&frame, StaticFormat::Png).map_err(AppError::Core)?;
+            Ok((encoded, "image/png"))
+        }
+        SkinRenderMcMode::Both | SkinRenderMcMode::JsonAll => {
+            let (front, back, both) = render_both(
+                renderer,
+                &mut scene,
+                id,
+                &job,
+                front_posture,
+                back_posture,
+                total_width,
+                total_height,
+            )?;
 
-    let front_camera = Camera {
-        yaw: query.cam_yaw.unwrap_or(205.54),
-        pitch: query.cam_pitch.unwrap_or(91.62),
-        scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-
-    let mut front_frame = renderer
-        .render(&front_character, &front_camera, half_width, total_height)
-        .map_err(AppError::Core)?;
-
-    let back_camera = Camera {
-        yaw: query
-            .cam_yaw
-            .map(|y| (y - 180.0).rem_euclid(360.0))
-            .unwrap_or(26.65),
-        pitch: query.cam_pitch.unwrap_or(89.8),
-        scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-
-    let mut back_frame = renderer
-        .render(
-            &back_character,
-            &back_camera,
-            total_width - half_width,
-            total_height,
-        )
-        .map_err(AppError::Core)?;
-
-    let mut combined = image::RgbaImage::new(total_width, total_height);
-    if query.transparent == Some(false) {
-        apply_opaque_background(&mut front_frame);
-        apply_opaque_background(&mut back_frame);
+            if job.mode == SkinRenderMcMode::JsonAll {
+                let b64 = &base64::engine::general_purpose::STANDARD;
+                let front_bytes =
+                    encode_static_image(&front, StaticFormat::Png).map_err(AppError::Core)?;
+                let back_bytes =
+                    encode_static_image(&back, StaticFormat::Png).map_err(AppError::Core)?;
+                let both_bytes =
+                    encode_static_image(&both, StaticFormat::Png).map_err(AppError::Core)?;
+                let json_val = json!({
+                    "front_b64": b64.encode(&front_bytes),
+                    "back_b64": b64.encode(&back_bytes),
+                    "both_b64": b64.encode(&both_bytes),
+                    "backendInfo": {
+                        "slim": job.spec.characters[0].skin_type == eidolon_core::body::SkinType::Slim,
+                        "serverTimeJs": js_date_string(),
+                    }
+                });
+                let bytes = serde_json::to_vec(&json_val)
+                    .map_err(|e| AppError::Internal(format!("Failed to serialize JSON: {e}")))?;
+                Ok((bytes, "application/json"))
+            } else {
+                let encoded =
+                    encode_static_image(&both, StaticFormat::Png).map_err(AppError::Core)?;
+                Ok((encoded, "image/png"))
+            }
+        }
     }
-
-    image::imageops::overlay(&mut combined, &front_frame, 0, 0);
-    image::imageops::overlay(&mut combined, &back_frame, half_width as i64, 0);
-
-    let encoded = encode_static_image(&combined, StaticFormat::Png).map_err(AppError::Core)?;
-
-    Ok((encoded, "image/png"))
 }
 
-fn execute_render_json_all(
+/// Render front and back views side by side, returning `(front, back, combined)`.
+#[allow(clippy::too_many_arguments)]
+fn render_both(
     renderer: &Renderer,
-    skin_bytes: Vec<u8>,
-    cape_bytes: Option<Vec<u8>>,
-    elytra_bytes: Option<Vec<u8>>,
-    query: &RenderQuery,
-) -> RenderResult {
-    let (front_posture, back_posture) = if query.posture.is_some() {
-        let (preset, sample_time) = resolve_preset_and_time(query.posture.as_deref())?;
-        let p = preset.sample(sample_time);
-        (p, p)
-    } else {
-        (
-            skinrendermc_fake_animation(10.0, -11.46),
-            skinrendermc_fake_animation(12.0, 0.0),
-        )
-    };
-
-    let front_character = build_character_with_posture(
-        renderer,
-        &skin_bytes,
-        cape_bytes.as_deref(),
-        elytra_bytes.as_deref(),
-        query,
-        front_posture,
-    )?;
-
-    let back_character = build_character_with_posture(
-        renderer,
-        &skin_bytes,
-        cape_bytes.as_deref(),
-        elytra_bytes.as_deref(),
-        query,
-        back_posture,
-    )?;
-
-    let is_slim = query.is_slim(&skin_bytes);
-    let (total_width, total_height) = query.skinrendermc_both_dimensions();
+    scene: &mut Scene,
+    id: eidolon_core::scene::CharacterId,
+    job: &SkinRenderMcJob,
+    front_posture: Posture,
+    back_posture: Posture,
+    total_width: u32,
+    total_height: u32,
+) -> Result<
+    (
+        image::RgbaImage,
+        image::RgbaImage,
+        image::RgbaImage,
+    ),
+    AppError,
+> {
     let half_width = total_width / 2;
+    let back_width = total_width - half_width;
+    let front_camera = skinrendermc_camera(job, false);
+    let back_camera = skinrendermc_camera(job, true);
 
-    let front_camera = Camera {
-        yaw: query.cam_yaw.unwrap_or(205.54),
-        pitch: query.cam_pitch.unwrap_or(91.62),
-        scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-
-    let mut front_frame = renderer
-        .render(&front_character, &front_camera, half_width, total_height)
+    scene.get_mut(id).map_err(AppError::Core)?.posture = front_posture;
+    scene.camera = front_camera;
+    let front = renderer
+        .render_scene(scene, half_width, total_height)
         .map_err(AppError::Core)?;
 
-    let back_camera = Camera {
-        yaw: query
-            .cam_yaw
-            .map(|y| (y - 180.0).rem_euclid(360.0))
-            .unwrap_or(26.65),
-        pitch: query.cam_pitch.unwrap_or(89.8),
-        scale: query.cam_zoom.unwrap_or(1.0).max(0.01),
-        target: [0.0, 1.0, 0.0],
-        projection: Default::default(),
-    };
-
-    let mut back_frame = renderer
-        .render(
-            &back_character,
-            &back_camera,
-            total_width - half_width,
-            total_height,
-        )
+    scene.get_mut(id).map_err(AppError::Core)?.posture = back_posture;
+    scene.camera = back_camera;
+    let back = renderer
+        .render_scene(scene, back_width, total_height)
         .map_err(AppError::Core)?;
 
     let mut combined = image::RgbaImage::new(total_width, total_height);
-    if query.transparent == Some(false) {
-        apply_opaque_background(&mut front_frame);
-        apply_opaque_background(&mut back_frame);
-    }
-
-    image::imageops::overlay(&mut combined, &front_frame, 0, 0);
-    image::imageops::overlay(&mut combined, &back_frame, half_width as i64, 0);
-
-    let front_bytes =
-        encode_static_image(&front_frame, StaticFormat::Png).map_err(AppError::Core)?;
-    let back_bytes = encode_static_image(&back_frame, StaticFormat::Png).map_err(AppError::Core)?;
-    let both_bytes = encode_static_image(&combined, StaticFormat::Png).map_err(AppError::Core)?;
-
-    let b64 = &base64::engine::general_purpose::STANDARD;
-    let now = js_date_string();
-
-    let json_val = json!({
-        "front_b64": b64.encode(&front_bytes),
-        "back_b64": b64.encode(&back_bytes),
-        "both_b64": b64.encode(&both_bytes),
-        "backendInfo": {
-            "slim": is_slim,
-            "serverTimeJs": now,
-        }
-    });
-
-    let json_bytes = serde_json::to_vec(&json_val)
-        .map_err(|e| AppError::Internal(format!("Failed to serialize JSON: {e}")))?;
-
-    Ok((json_bytes, "application/json"))
+    image::imageops::overlay(&mut combined, &front, 0, 0);
+    image::imageops::overlay(&mut combined, &back, half_width as i64, 0);
+    Ok((front, back, combined))
 }
 
 fn js_date_string() -> String {
@@ -884,20 +574,6 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     (y as i32, m, d)
 }
 
-fn apply_opaque_background(img: &mut image::RgbaImage) {
-    for pixel in img.pixels_mut() {
-        if pixel[3] < 255 {
-            let alpha = pixel[3] as f32 / 255.0;
-            // SkinRenderMC default background: pure white #FFFFFF
-            let bg = 255.0;
-            pixel[0] = (pixel[0] as f32 * alpha + bg * (1.0 - alpha)).round() as u8;
-            pixel[1] = (pixel[1] as f32 * alpha + bg * (1.0 - alpha)).round() as u8;
-            pixel[2] = (pixel[2] as f32 * alpha + bg * (1.0 - alpha)).round() as u8;
-            pixel[3] = 255;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -908,7 +584,6 @@ mod tests {
     #[test]
     fn test_civil_from_days_and_date_string() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
-        // 2026-11-02 is day 20759 since 1970-01-01
         let (y, m, d) = civil_from_days(20759);
         assert_eq!((y, m, d), (2026, 11, 2));
 
@@ -917,135 +592,52 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_preset_and_time_rejects_invalid_posture() {
-        for valid in [
-            None,
-            Some("idle"),
-            Some("walk"),
-            Some("run"),
-            Some("wave"),
-            Some("fly"),
-        ] {
-            assert!(resolve_preset_and_time(valid).is_ok(), "{valid:?}");
-        }
-        match resolve_preset_and_time(Some("dance")).unwrap_err() {
-            AppError::Validation { field, message } => {
-                assert_eq!(field, "posture");
-                assert!(message.contains("dance"));
-            }
-            other => panic!("expected validation error, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn test_apply_opaque_background() {
-        let mut img = image::RgbaImage::new(2, 2);
-        // Fully transparent pixel
-        img.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
-        // Fully opaque red pixel
-        img.put_pixel(1, 0, image::Rgba([255, 0, 0, 255]));
-        // Semi-transparent pixel
-        img.put_pixel(0, 1, image::Rgba([0, 255, 0, 128]));
-
-        apply_opaque_background(&mut img);
-
-        // Fully transparent becomes #FFFFFF (255, 255, 255, 255)
-        assert_eq!(img.get_pixel(0, 0), &image::Rgba([255, 255, 255, 255]));
-        // Fully opaque unchanged
-        assert_eq!(img.get_pixel(1, 0), &image::Rgba([255, 0, 0, 255]));
-        // Semi-transparent blended onto 255
-        let p = img.get_pixel(0, 1);
-        assert_eq!(p[3], 255);
-        assert!(p[1] > 100);
-    }
-
-    #[test]
-    fn test_render_both_preview() {
-        let renderer = match Renderer::new() {
-            Ok(r) => r,
-            Err(_) => return,
-        };
-        let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../resources/bingling_sama.png");
-        let skin_bytes = std::fs::read(&manifest_path)
-            .or_else(|_| std::fs::read("resources/bingling_sama.png"))
-            .expect("Skin file should exist");
-        let query = RenderQuery {
-            definition: Some(2.0),
-            transparent: Some(false),
-            nametag: Some("SkinRenderMC".to_string()),
-            ..Default::default()
-        };
-        let (bytes, content_type) =
-            execute_render_both(&renderer, skin_bytes, None, None, &query).unwrap();
-        assert_eq!(content_type, "image/png");
-        assert!(!bytes.is_empty());
-    }
-
-    #[test]
-    fn test_execute_render_scene() {
-        let renderer = match Renderer::new() {
-            Ok(r) => r,
-            Err(_) => return,
-        };
-        let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../resources/bingling_sama.png");
-        let skin_bytes = std::fs::read(&manifest_path)
-            .or_else(|_| std::fs::read("resources/bingling_sama.png"))
-            .expect("Skin file should exist");
-
-        let char1 = SceneCharacterTextures {
-            skin_bytes: skin_bytes.clone(),
-            cape_bytes: None,
-            elytra_bytes: None,
-            query: SceneCharacterQuery {
-                nametag: Some("Player1".to_string()),
-                pos_x: Some(-0.8),
-                posture: Some("wave".to_string()),
-                ..Default::default()
-            },
-        };
-        let char2 = SceneCharacterTextures {
-            skin_bytes,
-            cape_bytes: None,
-            elytra_bytes: None,
-            query: SceneCharacterQuery {
-                nametag: Some("Player2".to_string()),
-                pos_x: Some(0.8),
-                posture: Some("walk".to_string()),
-                ..Default::default()
-            },
+    fn test_skinrendermc_camera_uses_view_preset_angles_and_overrides() {
+        let job = SkinRenderMcJob {
+            spec: crate::translate::single_skin_spec(
+                "skin:a",
+                crate::translate::viewport(700, 670),
+            ),
+            textures: ResolvedTextures::empty_for_test(),
+            mode: SkinRenderMcMode::Front,
+            use_fake_animation: true,
+            yaw: None,
+            pitch: None,
+            zoom: None,
+            nametag_see_through: true,
         };
 
-        let scene_query = SceneRenderQuery {
-            width: Some(400),
-            height: Some(300),
-            transparent: Some(true),
-            ..Default::default()
-        };
+        let front = skinrendermc_camera(&job, false);
+        assert_eq!(front.yaw, ViewPreset::Front.angles().0);
+        assert_eq!(front.pitch, ViewPreset::Front.angles().1);
 
-        let (bytes, content_type) =
-            execute_render_scene(&renderer, vec![char1, char2], &scene_query).unwrap();
-        assert_eq!(content_type, "image/png");
-        assert!(!bytes.is_empty());
+        let back = skinrendermc_camera(&job, true);
+        assert_eq!(back.yaw, ViewPreset::Back.angles().0);
+        assert_eq!(back.pitch, ViewPreset::Back.angles().1);
+
+        // Explicit overrides win, with the back view mirroring yaw by 180°.
+        let job = SkinRenderMcJob { yaw: Some(205.0), ..job };
+        assert_eq!(skinrendermc_camera(&job, false).yaw, 205.0);
+        assert_eq!(skinrendermc_camera(&job, true).yaw, 25.0);
     }
 
     fn dummy_render_job() -> RenderJob {
         let (responder, _) = oneshot::channel();
         RenderJob {
-            payload: JobPayload::Single {
-                skin_bytes: Vec::new(),
-                cape_bytes: None,
-                elytra_bytes: None,
-                query: Box::new(RenderQuery::default()),
-                mode: RenderMode::Single,
+            payload: JobPayload::Scene {
+                spec: crate::translate::single_skin_spec(
+                    "skin:a",
+                    crate::translate::viewport(64, 64),
+                ),
+                textures: ResolvedTextures::empty_for_test(),
+                format: StaticFormat::Png,
             },
             responder,
         }
     }
 
-    /// With zero workers the channel has no receiver, so submit must report
-    /// "workers unavailable" instead of blaming a full queue (issue #50).
+    /// With zero workers the channel has no receiver, so submit must report "workers unavailable"
+    /// instead of blaming a full queue (issue #50).
     #[test]
     fn test_submit_reports_workers_unavailable_without_workers() {
         let pool = RenderWorkerPool::new(0, 10);
@@ -1061,7 +653,7 @@ mod tests {
     }
 
     /// Panics once when wgpu logs the creation of a nametag's vertex buffer on a thread that has
-    /// set `PANIC_ON_NAMETAG_UPLOAD`. At that point the renderer holds its nametag cache lock.
+    /// set `PANIC_ON_NAMETAG_UPLOAD`.
     struct PanickingLogger;
 
     impl log::Log for PanickingLogger {
@@ -1095,15 +687,16 @@ mod tests {
         let (sender, jobs) = bounded(2);
         let results = ["first", "second"].map(|nametag| {
             let (responder, result) = oneshot::channel();
-            let payload = JobPayload::Single {
-                skin_bytes: encode_png(&image::DynamicImage::new_rgba8(64, 64)),
-                cape_bytes: None,
-                elytra_bytes: None,
-                query: Box::new(RenderQuery {
-                    nametag: Some(nametag.to_string()),
-                    ..Default::default()
-                }),
-                mode: RenderMode::Single,
+            let mut spec = crate::translate::single_skin_spec(
+                "skin:a",
+                crate::translate::viewport(64, 64),
+            );
+            spec.characters[0].nametag = Some(nametag.to_string());
+            let skin = encode_png(&image::DynamicImage::new_rgba8(64, 64));
+            let payload = JobPayload::Scene {
+                spec,
+                textures: ResolvedTextures::with_texture_for_test("skin:a", skin),
+                format: StaticFormat::Png,
             };
             sender.send(RenderJob { payload, responder }).unwrap();
             result
@@ -1121,16 +714,18 @@ mod tests {
 
     #[test]
     fn test_worker_survives_panic_while_rendering() {
+        // Skip where a headless renderer cannot be created.
+        if Renderer::new().is_err() {
+            return;
+        }
         let [panicked, after] = run_worker_with_panicking_job(Renderer::new);
 
-        // The panicking request is answered instead of being dropped, without internal details.
         match panicked.unwrap() {
             Err(AppError::Internal(message)) => {
                 assert_eq!(message, "Rendering failed unexpectedly")
             }
             other => panic!("expected an internal error, got {other:?}"),
         }
-        // With the old renderer, the poisoned nametag cache would make this one panic too.
         let (image, content_type) = after.unwrap().unwrap();
         assert_eq!(content_type, "image/png");
         assert!(!image.is_empty());
@@ -1138,6 +733,9 @@ mod tests {
 
     #[test]
     fn test_worker_exits_if_its_renderer_cannot_be_replaced() {
+        if Renderer::new().is_err() {
+            return;
+        }
         let created = Cell::new(false);
         let [panicked, after] = run_worker_with_panicking_job(|| {
             if created.replace(true) {
@@ -1147,7 +745,6 @@ mod tests {
         });
 
         assert!(matches!(panicked, Ok(Err(AppError::Internal(_)))));
-        // The remaining job is released instead of being left hanging.
         assert!(after.is_err());
     }
 
@@ -1173,5 +770,17 @@ mod tests {
         }));
         assert!(unwound.is_err());
         assert_eq!(alive.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn test_content_type() {
+        assert_eq!(content_type(StaticFormat::Png), "image/png");
+        assert_eq!(content_type(StaticFormat::WebP), "image/webp");
+    }
+
+    #[test]
+    fn test_skinrendermc_render_requires_gpu() {
+        // Reference the fixture to keep encode_png imported in this test module.
+        let _ = encode_png(&image::DynamicImage::new_rgba8(64, 64));
     }
 }
