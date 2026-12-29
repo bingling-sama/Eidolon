@@ -191,8 +191,8 @@ impl CanvasRenderer {
             let id = next.add(character);
             next.animate(
                 id,
-                spec_character.posture,
-                spec_character.posture.representative_time(),
+                spec_character.animation,
+                spec_character.animation.representative_time(),
             )?;
             next.set_loop_mode(id, spec_character.loop_mode)?;
 
@@ -716,7 +716,7 @@ impl CanvasRenderer {
         let camera = self.scene.choose_camera();
         camera.yaw = yaw;
         camera.pitch = pitch;
-        camera.zoom = scale;
+        camera.zoom = zoom;
     }
 
     /// Orbit the camera by a pointer drag `(dx right, dy down)` in pixels, clamped by core.
