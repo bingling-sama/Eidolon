@@ -20,6 +20,7 @@ pub mod character;
 pub mod check;
 pub mod classifier;
 pub mod constants;
+pub mod controller;
 pub mod converter;
 pub mod error;
 pub mod limits;
