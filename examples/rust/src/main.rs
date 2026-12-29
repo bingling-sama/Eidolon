@@ -21,7 +21,12 @@ use eidolon_core::{
 /// A camera built from the default and a few explicit framing fields. The
 /// `..Camera::default()` keeps it robust to fields added later.
 fn camera(yaw: f32, pitch: f32, scale: f32) -> Camera {
-    Camera { yaw, pitch, scale, ..Camera::default() }
+    Camera {
+        yaw,
+        pitch,
+        scale,
+        ..Camera::default()
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -310,9 +310,13 @@ fn background_spec_from_args(args: &SceneArgs) -> Option<BackgroundSpec> {
         Some(spec(serde_json::json!({
             "image": { "texture": absolute_path(path), "fit": args.background_fit.as_str() }
         })))
-    } else { args.panorama.as_ref().map(|path| spec(serde_json::json!({
-            "panorama": absolute_path(path)
-        }))) }
+    } else {
+        args.panorama.as_ref().map(|path| {
+            spec(serde_json::json!({
+                "panorama": absolute_path(path)
+            }))
+        })
+    }
 }
 
 fn character_overrides_from_args(args: &SceneArgs) -> CharacterSpecOverrides {
