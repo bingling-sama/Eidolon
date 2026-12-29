@@ -18,14 +18,10 @@ use eidolon_core::{
     visibility::BodyPartId,
 };
 
-/// A camera built from the default and a few explicit framing fields, without
-/// constructing a `Camera` literal.
+/// A camera built from the default and a few explicit framing fields. The
+/// `..Camera::default()` keeps it robust to fields added later.
 fn camera(yaw: f32, pitch: f32, scale: f32) -> Camera {
-    let mut camera = Camera::default();
-    camera.yaw = yaw;
-    camera.pitch = pitch;
-    camera.scale = scale;
-    camera
+    Camera { yaw, pitch, scale, ..Camera::default() }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -40,9 +36,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         include_bytes!("../../../resources/bingling_sama.png"),
         SkinType::Classic,
     )?;
-    let back_equipment_atlas = renderer.load_back_equipment_atlas_from_memory(
-        include_bytes!("../../../resources/Turtle_Cape.png"),
-    )?;
+    let back_equipment_atlas = renderer.load_back_equipment_atlas_from_memory(include_bytes!(
+        "../../../resources/Turtle_Cape.png"
+    ))?;
 
     // ── helper: render + save ────────────────────────────────────────
     let save = |name: &str, character: &Character, camera: &Camera, format: StaticFormat| {

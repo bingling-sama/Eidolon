@@ -683,5 +683,4 @@ mod tests {
         let error = "walking".parse::<AnimationPreset>().unwrap_err();
         assert!(error.to_string().contains("'walking'"), "{error}");
     }
-
 }

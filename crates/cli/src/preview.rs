@@ -3,11 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eidolon_core::{
-    animation::AnimationPreset,
-    controller::SceneController,
-    error::EidolonError,
-    renderer::Renderer,
-    scene::CharacterId,
+    animation::AnimationPreset, controller::SceneController, error::EidolonError,
+    renderer::Renderer, scene::CharacterId,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;

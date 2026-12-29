@@ -566,9 +566,7 @@ const BYTES_PER_PERMIT: usize = 1024 * 1024;
 impl GlobalByteBudget {
     pub fn new(max_mb: NonZeroUsize) -> Self {
         Self {
-            permits: Arc::new(Semaphore::new(
-                max_mb.get().min(Semaphore::MAX_PERMITS).max(1),
-            )),
+            permits: Arc::new(Semaphore::new(max_mb.get().clamp(1, Semaphore::MAX_PERMITS))),
         }
     }
 

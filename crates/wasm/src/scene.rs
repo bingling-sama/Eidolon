@@ -203,7 +203,11 @@ impl CanvasScene {
     }
 
     /// Choose whether a character repeats its animation or holds the last pose.
-    pub fn set_loop_mode(&mut self, id: CharacterId, loop_mode: LoopMode) -> Result<(), EidolonError> {
+    pub fn set_loop_mode(
+        &mut self,
+        id: CharacterId,
+        loop_mode: LoopMode,
+    ) -> Result<(), EidolonError> {
         self.controller.scene_mut().set_loop_mode(id, loop_mode)?;
         self.loop_modes.insert(id, loop_mode);
         self.pose();
@@ -421,10 +425,7 @@ mod tests {
         let renderer = renderer();
         let mut scene = CanvasScene::new(CANVAS);
         let ids: Vec<_> = (0..3).map(|_| scene.add(character(&renderer))).collect();
-        assert_eq!(
-            ids,
-            [0, 1, 2].map(CharacterId::from_raw)
-        );
+        assert_eq!(ids, [0, 1, 2].map(CharacterId::from_raw));
         scene
             .character_mut(CharacterId::from_raw(2))
             .unwrap()
@@ -444,7 +445,10 @@ mod tests {
             Some("third")
         );
         assert_eq!(
-            scene.character_mut(CharacterId::from_raw(2)).unwrap().posture,
+            scene
+                .character_mut(CharacterId::from_raw(2))
+                .unwrap()
+                .posture,
             AnimationPreset::Walk.sample(millis(250))
         );
         for result in [
@@ -674,8 +678,12 @@ mod tests {
 
         let before = scene.character_position(id).unwrap();
         let center = cgmath::Vector3::new(before[0], before[1] + 1.1, before[2]);
-        let expected =
-            cgmath::Vector3::from(scene.camera().pan_offset(20.0, 10.0, CANVAS.1, center.into()));
+        let expected = cgmath::Vector3::from(scene.camera().pan_offset(
+            20.0,
+            10.0,
+            CANVAS.1,
+            center.into(),
+        ));
         scene.pan_character(id, 20.0, 10.0, CANVAS.1).unwrap();
         let after = scene.character_position(id).unwrap();
         assert!(
@@ -688,18 +696,21 @@ mod tests {
         let pitched = scene.choose_camera();
         pitched.pitch = 45.0;
         let center_after = cgmath::Vector3::new(after[0], after[1] + 1.1, after[2]);
-        let expected_pitched = cgmath::Vector3::from(
-            scene
-                .camera()
-                .pan_offset(20.0, 0.0, CANVAS.1, center_after.into()),
-        );
+        let expected_pitched = cgmath::Vector3::from(scene.camera().pan_offset(
+            20.0,
+            0.0,
+            CANVAS.1,
+            center_after.into(),
+        ));
         let feet_expected =
             cgmath::Vector3::from(scene.camera().pan_offset(20.0, 0.0, CANVAS.1, after));
         assert!((expected_pitched.x - feet_expected.x).abs() > 1.0e-4);
         scene.pan_character(id, 20.0, 0.0, CANVAS.1).unwrap();
         let after_pitched = scene.character_position(id).unwrap();
         assert!(
-            (cgmath::Vector3::from(after_pitched) - cgmath::Vector3::from(after) - expected_pitched)
+            (cgmath::Vector3::from(after_pitched)
+                - cgmath::Vector3::from(after)
+                - expected_pitched)
                 .magnitude()
                 < 1.0e-6
         );

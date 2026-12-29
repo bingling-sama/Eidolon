@@ -32,7 +32,9 @@ pub fn device_available() -> bool {
 
 impl CompositionVisual {
     /// Attach a composition visual to `window` and make it the window's root content.
-    pub fn attach(window: &impl HasWindowHandle) -> Result<Self, eidolon_core::error::EidolonError> {
+    pub fn attach(
+        window: &impl HasWindowHandle,
+    ) -> Result<Self, eidolon_core::error::EidolonError> {
         let handle = window
             .window_handle()
             .map_err(|e| eidolon_core::error::EidolonError::gpu(format!("no window handle: {e}")))?
@@ -46,20 +48,21 @@ impl CompositionVisual {
         let hwnd = HWND(win32.hwnd.get() as *mut c_void);
 
         unsafe {
-            let device: IDCompositionDevice = DCompositionCreateDevice2(None)
-                .map_err(|e| eidolon_core::error::EidolonError::gpu(format!("dcomp device: {e}")))?;
-            let target = device
-                .CreateTargetForHwnd(hwnd, true)
-                .map_err(|e| eidolon_core::error::EidolonError::gpu(format!("dcomp target: {e}")))?;
-            let visual = device
-                .CreateVisual()
-                .map_err(|e| eidolon_core::error::EidolonError::gpu(format!("dcomp visual: {e}")))?;
-            target
-                .SetRoot(&visual)
-                .map_err(|e| eidolon_core::error::EidolonError::gpu(format!("dcomp set root: {e}")))?;
-            device
-                .Commit()
-                .map_err(|e| eidolon_core::error::EidolonError::gpu(format!("dcomp commit: {e}")))?;
+            let device: IDCompositionDevice = DCompositionCreateDevice2(None).map_err(|e| {
+                eidolon_core::error::EidolonError::gpu(format!("dcomp device: {e}"))
+            })?;
+            let target = device.CreateTargetForHwnd(hwnd, true).map_err(|e| {
+                eidolon_core::error::EidolonError::gpu(format!("dcomp target: {e}"))
+            })?;
+            let visual = device.CreateVisual().map_err(|e| {
+                eidolon_core::error::EidolonError::gpu(format!("dcomp visual: {e}"))
+            })?;
+            target.SetRoot(&visual).map_err(|e| {
+                eidolon_core::error::EidolonError::gpu(format!("dcomp set root: {e}"))
+            })?;
+            device.Commit().map_err(|e| {
+                eidolon_core::error::EidolonError::gpu(format!("dcomp commit: {e}"))
+            })?;
             Ok(Self {
                 _device: device,
                 _target: target,

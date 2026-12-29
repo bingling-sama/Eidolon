@@ -14,10 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use eidolon_core::{
-    animation::AnimationPreset,
-    body::SkinType,
-    limits::MAX_ANIMATION_DIMENSION,
-    spec::SceneSpec,
+    animation::AnimationPreset, body::SkinType, limits::MAX_ANIMATION_DIMENSION, spec::SceneSpec,
 };
 use serde::{de, Deserialize, Deserializer};
 use serde_json::json;
@@ -61,7 +58,10 @@ where
             match value.to_ascii_lowercase().as_str() {
                 "true" | "1" | "yes" | "on" => Ok(Some(true)),
                 "false" | "0" | "no" | "off" => Ok(Some(false)),
-                _ => Err(de::Error::unknown_variant(value, &["true", "false", "1", "0"])),
+                _ => Err(de::Error::unknown_variant(
+                    value,
+                    &["true", "false", "1", "0"],
+                )),
             }
         }
 
@@ -206,13 +206,19 @@ fn resolved_definition(definition: Option<f32>) -> f32 {
 fn resolve_skin_type(params: &SkinRenderMcParams) -> Result<(Option<SkinType>, bool), AppError> {
     if let Some(slim) = params.slim {
         return Ok((
-            Some(if slim { SkinType::Slim } else { SkinType::Classic }),
+            Some(if slim {
+                SkinType::Slim
+            } else {
+                SkinType::Classic
+            }),
             false,
         ));
     }
     if let Some(value) = params.skin_type.as_deref() {
         let skin_type = SkinType::from_str(value.trim()).map_err(|_| {
-            AppError::BadRequest(format!("Invalid skinType '{value}', expected 'slim' or 'classic'"))
+            AppError::BadRequest(format!(
+                "Invalid skinType '{value}', expected 'slim' or 'classic'"
+            ))
         })?;
         return Ok((Some(skin_type), false));
     }
@@ -244,7 +250,11 @@ fn translate(params: &SkinRenderMcParams, mode: SkinRenderMcMode) -> Result<Tran
         None => (AnimationPreset::Idle, true),
     };
 
-    let visibility = body_visibility_spec(params.hide_inner, params.hide_outer, params.hide_parts.as_deref())?;
+    let visibility = body_visibility_spec(
+        params.hide_inner,
+        params.hide_outer,
+        params.hide_parts.as_deref(),
+    )?;
 
     let mut character = json!({
         "texture": skin_url,
@@ -393,7 +403,8 @@ pub async fn mojang_image_handler(
         .filter(|n| !n.trim().is_empty())
         .ok_or_else(|| AppError::BadRequest("Missing required 'name' parameter".to_string()))?;
 
-    let (skin_url, cape_url, official_name, is_slim) = state.fetcher.resolve_mojang_player(name).await?;
+    let (skin_url, cape_url, official_name, is_slim) =
+        state.fetcher.resolve_mojang_player(name).await?;
     apply_player_profile(&mut params, skin_url, cape_url, official_name, is_slim);
     render_skinrendermc(state, params, mode, true).await
 }
@@ -519,7 +530,10 @@ mod tests {
         assert_eq!(both_dimensions(2.0), (1400, 1340));
         assert_eq!(single_dimensions(1.0), (350, 670));
         // Clamped at the bottom and to core's animation ceiling.
-        assert_eq!(single_dimensions(resolved_definition(Some(0.1))), (280, 536));
+        assert_eq!(
+            single_dimensions(resolved_definition(Some(0.1))),
+            (280, 536)
+        );
         let (w, h) = single_dimensions(resolved_definition(Some(10.0)));
         assert!(w <= MAX_ANIMATION_DIMENSION);
         assert!(h <= MAX_ANIMATION_DIMENSION);

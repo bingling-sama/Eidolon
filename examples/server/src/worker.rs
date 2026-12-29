@@ -17,7 +17,9 @@ use eidolon_core::{
     output::{encode_static_image, StaticFormat},
     renderer::Renderer,
     scene::Scene,
-    spec::{BackgroundSpec, BodyVisibilitySpec, CameraSpec, CharacterSpec, SceneSpec, TextureResolver},
+    spec::{
+        BackgroundSpec, BodyVisibilitySpec, CameraSpec, CharacterSpec, SceneSpec, TextureResolver,
+    },
     visibility::{BodyPartId, BodyVisibility},
 };
 use serde_json::json;
@@ -211,7 +213,11 @@ fn build_scene(
     resolver: &ResolvedTextures,
     auto_frame: bool,
 ) -> Result<Scene, EidolonError> {
-    let camera = spec.camera.as_ref().map(camera_from_spec).unwrap_or_default();
+    let camera = spec
+        .camera
+        .as_ref()
+        .map(camera_from_spec)
+        .unwrap_or_default();
     let mut scene = Scene::new(camera);
 
     for character in &spec.characters {
@@ -220,7 +226,11 @@ fn build_scene(
             .posture
             .sample(character.posture.representative_time());
         let id = scene.add_character(built);
-        scene.switch(id, character.posture, character.posture.representative_time())?;
+        scene.switch(
+            id,
+            character.posture,
+            character.posture.representative_time(),
+        )?;
         if character.loop_mode == LoopMode::Once {
             scene.set_loop_mode(id, LoopMode::Once)?;
         }
@@ -257,7 +267,8 @@ fn character_from_spec(
     resolver: &ResolvedTextures,
 ) -> Result<Character, EidolonError> {
     let skin_bytes = resolver.resolve(&spec.texture)?;
-    let mut character = Character::from_body(renderer.load_body_from_memory(&skin_bytes, spec.skin_type)?);
+    let mut character =
+        Character::from_body(renderer.load_body_from_memory(&skin_bytes, spec.skin_type)?);
     character.nametag = spec.nametag.clone();
     character.position = spec.position;
     character.rotation = spec.rotation;
@@ -286,7 +297,7 @@ fn background_from_spec(
     }
     if let Some(panorama) = &spec.panorama {
         let bytes = resolver.resolve(panorama)?;
-        return Ok(renderer.load_panorama_from_memory(&bytes)?);
+        return renderer.load_panorama_from_memory(&bytes);
     }
     Err(EidolonError::invalid_value(
         "background must have exactly one of color, image, or panorama",
@@ -388,7 +399,8 @@ fn skinrendermc_camera(job: &SkinRenderMcJob, back: bool) -> Camera {
 }
 
 fn execute_skinrendermc(renderer: &Renderer, job: SkinRenderMcJob) -> RenderResult {
-    let mut scene = build_scene(&job.spec, renderer, &job.textures, false).map_err(AppError::Core)?;
+    let mut scene =
+        build_scene(&job.spec, renderer, &job.textures, false).map_err(AppError::Core)?;
     let id = scene
         .ids()
         .next()
@@ -483,14 +495,7 @@ fn render_both(
     back_posture: Posture,
     total_width: u32,
     total_height: u32,
-) -> Result<
-    (
-        image::RgbaImage,
-        image::RgbaImage,
-        image::RgbaImage,
-    ),
-    AppError,
-> {
+) -> Result<(image::RgbaImage, image::RgbaImage, image::RgbaImage), AppError> {
     let half_width = total_width / 2;
     let back_width = total_width - half_width;
     let front_camera = skinrendermc_camera(job, false);
@@ -614,7 +619,10 @@ mod tests {
         assert_eq!(back.pitch, ViewPreset::Back.angles().1);
 
         // Explicit overrides win, with the back view mirroring yaw by 180°.
-        let job = SkinRenderMcJob { yaw: Some(205.0), ..job };
+        let job = SkinRenderMcJob {
+            yaw: Some(205.0),
+            ..job
+        };
         assert_eq!(skinrendermc_camera(&job, false).yaw, 205.0);
         assert_eq!(skinrendermc_camera(&job, true).yaw, 25.0);
     }
@@ -685,10 +693,8 @@ mod tests {
         let (sender, jobs) = bounded(2);
         let results = ["first", "second"].map(|nametag| {
             let (responder, result) = oneshot::channel();
-            let mut spec = crate::translate::single_skin_spec(
-                "skin:a",
-                crate::translate::viewport(64, 64),
-            );
+            let mut spec =
+                crate::translate::single_skin_spec("skin:a", crate::translate::viewport(64, 64));
             spec.characters[0].nametag = Some(nametag.to_string());
             let skin = encode_png(&image::DynamicImage::new_rgba8(64, 64));
             let payload = JobPayload::Scene {

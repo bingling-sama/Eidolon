@@ -554,7 +554,8 @@ mod tests {
         assert_eq!(skin.dimensions(), (64, 64));
 
         let cape_png = encode_png(&DynamicImage::new_rgba8(128, 64));
-        let cape = RawBackEquipmentAtlas::from_memory(&cape_png).expect("should accept 128x64 cape");
+        let cape =
+            RawBackEquipmentAtlas::from_memory(&cape_png).expect("should accept 128x64 cape");
         assert_eq!(cape.dimensions(), (128, 64));
     }
 

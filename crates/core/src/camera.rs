@@ -251,13 +251,7 @@ impl Camera {
     /// that keeps the point at `point` glued to the cursor: the offset lies in the view
     /// plane and scales with the point's depth (perspective) or the orbit radius
     /// (orthographic).
-    pub fn pan_offset(
-        &self,
-        dx: f32,
-        dy: f32,
-        viewport_height: u32,
-        point: [f32; 3],
-    ) -> [f32; 3] {
+    pub fn pan_offset(&self, dx: f32, dy: f32, viewport_height: u32, point: [f32; 3]) -> [f32; 3] {
         let point = Vector3::from(point);
         let distance = self.world_units_per_pixel(viewport_height, self.depth_of(point));
         let (right, up) = self.screen_axes();

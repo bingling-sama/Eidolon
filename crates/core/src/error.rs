@@ -403,12 +403,21 @@ mod tests {
             (EidolonError::Model("m".into()), ErrorKind::Model),
             (EidolonError::Texture("t".into()), ErrorKind::Texture),
             (EidolonError::Conversion("c".into()), ErrorKind::Conversion),
-            (EidolonError::InvalidPath("p".into()), ErrorKind::InvalidPath),
+            (
+                EidolonError::InvalidPath("p".into()),
+                ErrorKind::InvalidPath,
+            ),
             (EidolonError::Output("o".into()), ErrorKind::Output),
-            (EidolonError::Surface(SurfaceError::Lost), ErrorKind::Surface),
+            (
+                EidolonError::Surface(SurfaceError::Lost),
+                ErrorKind::Surface,
+            ),
             (EidolonError::invalid_value("bad"), ErrorKind::InvalidValue),
             (EidolonError::not_found("missing"), ErrorKind::NotFound),
-            (EidolonError::invalid_state("bad state"), ErrorKind::InvalidState),
+            (
+                EidolonError::invalid_state("bad state"),
+                ErrorKind::InvalidState,
+            ),
         ];
         for (error, expected) in cases {
             assert_eq!(error.kind(), expected, "{error}");

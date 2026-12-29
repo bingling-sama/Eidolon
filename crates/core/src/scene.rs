@@ -224,7 +224,11 @@ impl Scene {
     /// Choose whether the character `id` repeats its animation. Its pose does not jump.
     ///
     /// Fails with [`EidolonError::NotFound`] if no character has that ID.
-    pub fn set_loop_mode(&mut self, id: CharacterId, loop_mode: LoopMode) -> Result<(), EidolonError> {
+    pub fn set_loop_mode(
+        &mut self,
+        id: CharacterId,
+        loop_mode: LoopMode,
+    ) -> Result<(), EidolonError> {
         let now = self.clock.position();
         self.entry_mut(id)?.animation.set_loop_mode(loop_mode, now);
         Ok(())
@@ -293,7 +297,9 @@ impl Scene {
 
     /// Every character's posture at an explicit clock position.
     pub fn postures_at(&self, time: Duration) -> impl Iterator<Item = Posture> + '_ {
-        self.entries.iter().map(move |entry| entry.animation.sample(time))
+        self.entries
+            .iter()
+            .map(move |entry| entry.animation.sample(time))
     }
 
     /// Sample each character's animation at the current clock position and write the resulting
@@ -391,7 +397,9 @@ mod tests {
         let mut scene = Scene::default();
         for preset in presets {
             let id = scene.add_character(character());
-            scene.switch(id, preset, preset.representative_time()).unwrap();
+            scene
+                .switch(id, preset, preset.representative_time())
+                .unwrap();
         }
         scene
     }
@@ -411,7 +419,10 @@ mod tests {
         scene.remove_character(b).unwrap();
         // The freed ID is not handed out again.
         assert_eq!(scene.add_character(character()), CharacterId::from_raw(3));
-        assert_eq!(scene.ids().collect::<Vec<_>>(), [a, c, CharacterId::from_raw(3)]);
+        assert_eq!(
+            scene.ids().collect::<Vec<_>>(),
+            [a, c, CharacterId::from_raw(3)]
+        );
 
         assert_eq!(a.to_string(), "0");
         assert_eq!("3".parse(), Ok(CharacterId::from_raw(3)));
@@ -451,9 +462,15 @@ mod tests {
 
         // Every ID-based operation on a missing ID reports NotFound.
         let missing = CharacterId::from_raw(9_999);
-        assert!(matches!(scene.remove_character(missing), Err(EidolonError::NotFound(_))));
+        assert!(matches!(
+            scene.remove_character(missing),
+            Err(EidolonError::NotFound(_))
+        ));
         assert!(matches!(scene.get(missing), Err(EidolonError::NotFound(_))));
-        assert!(matches!(scene.get_mut(missing), Err(EidolonError::NotFound(_))));
+        assert!(matches!(
+            scene.get_mut(missing),
+            Err(EidolonError::NotFound(_))
+        ));
         assert!(matches!(
             scene.switch(missing, AnimationPreset::Walk, Duration::ZERO),
             Err(EidolonError::NotFound(_))
@@ -462,7 +479,10 @@ mod tests {
             scene.set_loop_mode(missing, LoopMode::Once),
             Err(EidolonError::NotFound(_))
         ));
-        assert!(matches!(scene.preset(missing), Err(EidolonError::NotFound(_))));
+        assert!(matches!(
+            scene.preset(missing),
+            Err(EidolonError::NotFound(_))
+        ));
     }
 
     #[test]
@@ -474,7 +494,9 @@ mod tests {
         assert_eq!(scene.preset(ids[0]).unwrap(), walk);
         assert_eq!(scene.preset(ids[1]).unwrap(), idle);
 
-        scene.switch(ids[1], AnimationPreset::Fly, millis(100)).unwrap();
+        scene
+            .switch(ids[1], AnimationPreset::Fly, millis(100))
+            .unwrap();
         assert_eq!(scene.preset(ids[1]).unwrap(), AnimationPreset::Fly);
         // Switching one character leaves the other's preset untouched.
         assert_eq!(scene.preset(ids[0]).unwrap(), walk);
@@ -539,7 +561,9 @@ mod tests {
         ] {
             let mut scene = scene_from_presets(presets);
             let start = postures(&scene);
-            scene.clock_mut().seek_to(Duration::from_secs(seconds) * 1_000);
+            scene
+                .clock_mut()
+                .seek_to(Duration::from_secs(seconds) * 1_000);
             assert_eq!(postures(&scene), start);
             assert!(!scene.is_finished());
         }
@@ -550,7 +574,9 @@ mod tests {
         let mut scene = scene_from_presets([AnimationPreset::Walk, AnimationPreset::Idle]);
         let id = scene.ids().next().unwrap();
         scene.clock_mut().seek_to(millis(2_000));
-        scene.switch(id, AnimationPreset::Walk, Duration::ZERO).unwrap();
+        scene
+            .switch(id, AnimationPreset::Walk, Duration::ZERO)
+            .unwrap();
         scene.set_loop_mode(id, LoopMode::Once).unwrap();
 
         let walk_at = |time| scene.postures_at(millis(time)).next().unwrap();

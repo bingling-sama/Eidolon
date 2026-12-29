@@ -15,7 +15,9 @@ use eidolon_core::{
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::error::AppError;
-use crate::fetcher::{acquire_slot, download_slots, ByteBudget, GlobalByteBudget, SceneLimits, TextureFetcher};
+use crate::fetcher::{
+    acquire_slot, download_slots, ByteBudget, GlobalByteBudget, SceneLimits, TextureFetcher,
+};
 
 /// Texture bytes keyed by [`TextureRef`], resolved before a render job is submitted.
 ///
@@ -109,7 +111,9 @@ pub async fn resolve_spec_textures(
     for target in refs {
         let trimmed = target.trim();
         if trimmed.is_empty() {
-            return Err(AppError::BadRequest("Texture reference is empty".to_string()));
+            return Err(AppError::BadRequest(
+                "Texture reference is empty".to_string(),
+            ));
         }
         if !targets.iter().any(|existing| existing == trimmed) {
             targets.push(trimmed.to_string());

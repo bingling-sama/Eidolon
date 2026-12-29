@@ -85,12 +85,23 @@ impl RenderQuery {
         overrides.camera.projection = self
             .projection
             .as_deref()
-            .map(|value| Projection::from_str(value.trim()).map_err(|_| invalid_enum("projection", value, "perspective or orthographic")))
+            .map(|value| {
+                Projection::from_str(value.trim())
+                    .map_err(|_| invalid_enum("projection", value, "perspective or orthographic"))
+            })
             .transpose()?;
         overrides.camera.view_preset = self
             .view_preset
             .as_deref()
-            .map(|value| ViewPreset::from_str(value.trim()).map_err(|_| invalid_enum("viewPreset", value, "front, back, left, right, top, or isometric")))
+            .map(|value| {
+                ViewPreset::from_str(value.trim()).map_err(|_| {
+                    invalid_enum(
+                        "viewPreset",
+                        value,
+                        "front, back, left, right, top, or isometric",
+                    )
+                })
+            })
             .transpose()?;
 
         if let Some(value) = self.skin_type.as_deref() {
@@ -100,10 +111,10 @@ impl RenderQuery {
             );
         }
         if let Some(value) = self.posture.as_deref() {
-            overrides.character.posture = Some(
-                AnimationPreset::from_str(value.trim())
-                    .map_err(|_| invalid_enum("posture", value, "idle, walk, run, wave, or fly"))?,
-            );
+            overrides.character.posture =
+                Some(AnimationPreset::from_str(value.trim()).map_err(|_| {
+                    invalid_enum("posture", value, "idle, walk, run, wave, or fly")
+                })?);
         }
         if let Some(value) = self.loop_mode.as_deref() {
             overrides.character.loop_mode = Some(
@@ -136,8 +147,11 @@ fn invalid_enum(field: &'static str, value: &str, expected: &str) -> AppError {
 fn parse_format(raw: Option<&str>) -> Result<StaticFormat, AppError> {
     match raw.map(str::trim).filter(|value| !value.is_empty()) {
         None => Ok(StaticFormat::Png),
-        Some(value) => StaticFormat::from_str(value)
-            .map_err(|_| AppError::BadRequest(format!("Invalid format '{value}', expected 'png' or 'webp'"))),
+        Some(value) => StaticFormat::from_str(value).map_err(|_| {
+            AppError::BadRequest(format!(
+                "Invalid format '{value}', expected 'png' or 'webp'"
+            ))
+        }),
     }
 }
 
@@ -201,8 +215,13 @@ async fn render_spec(
     // Reject a malformed spec before fetching any textures for it.
     spec.validate().map_err(AppError::Core)?;
 
-    let resolved =
-        resolve_spec_textures(&state.fetcher, &state.byte_budget, state.scene_limits, &spec).await?;
+    let resolved = resolve_spec_textures(
+        &state.fetcher,
+        &state.byte_budget,
+        state.scene_limits,
+        &spec,
+    )
+    .await?;
     apply_auto_skin_types(&mut spec, &auto_skin_types, &resolved);
 
     let (tx, rx) = oneshot::channel();

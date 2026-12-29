@@ -57,7 +57,7 @@ impl CanonicalName for Severity {
 /// values (for `--help`) and parses them through the enum's case-insensitive
 /// [`FromStr`]. The name list comes from core's `ALL`, so the CLI no longer
 /// maintains its own per-enum vocabulary.
-fn enum_parser<T>(all: &'static [T]) -> impl TypedValueParser<Value = T> + Clone
+fn enum_parser<T>(all: &'static [T]) -> impl TypedValueParser<Value = T>
 where
     T: FromStr + CanonicalName + Clone + Send + Sync + 'static,
     T::Err: Display,

@@ -10,9 +10,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use crate::args::{Args, Command};
-use crate::commands::{
-    exit_code, run_check, run_convert, run_identify, run_preview, run_render,
-};
+use crate::commands::{exit_code, run_check, run_convert, run_identify, run_preview, run_render};
 
 fn main() -> ExitCode {
     env_logger::init();

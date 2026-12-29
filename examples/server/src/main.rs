@@ -39,8 +39,8 @@ use crate::handlers::{
     AppState,
 };
 use crate::skinrendermc::{
-    littleskin_image_handler, mojang_image_handler, url_image_get_handler,
-    url_image_post_handler, url_json_all_handler,
+    littleskin_image_handler, mojang_image_handler, url_image_get_handler, url_image_post_handler,
+    url_json_all_handler,
 };
 use crate::target::{CidrBlock, LocalTextureRoot, NetworkPolicy};
 use crate::worker::RenderWorkerPool;
@@ -364,9 +364,7 @@ pub fn create_app(state: Arc<AppState>, config: ServerConfig) -> Router {
             .key_extractor(RateLimitKeyExtractor::new(state.api_keys.clone()))
             .finish()
             .expect("valid rate limit configuration");
-        app = app.layer(
-            GovernorLayer::new(governor_config).error_handler(rate_limit_response),
-        );
+        app = app.layer(GovernorLayer::new(governor_config).error_handler(rate_limit_response));
     }
 
     app.with_state(state)
@@ -499,7 +497,8 @@ mod tests {
                         } else if *slot == "cape" {
                             character["backEquipment"] = json!({ "texture": url, "kind": "cape" });
                         } else if *slot == "elytra" {
-                            character["backEquipment"] = json!({ "texture": url, "kind": "elytra" });
+                            character["backEquipment"] =
+                                json!({ "texture": url, "kind": "elytra" });
                         }
                     }
                     character
@@ -658,7 +657,10 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(args.api_keys, vec!["a", "b"]);
-        assert_eq!(args.cors_origins, vec!["https://a.example", "https://b.example"]);
+        assert_eq!(
+            args.cors_origins,
+            vec!["https://a.example", "https://b.example"]
+        );
         assert_eq!(args.rate_limit_per_second, 5);
         assert_eq!(args.rate_limit_burst, 10);
         assert_eq!(args.max_total_texture_mb.get(), 128);
@@ -815,9 +817,8 @@ mod tests {
 
         // With a key configured, the same request is rejected before reaching the handler.
         let mut state = test_state(0);
-        Arc::get_mut(&mut state).unwrap().api_keys = Some(Arc::new(
-            ["secret".to_string()].into_iter().collect(),
-        ));
+        Arc::get_mut(&mut state).unwrap().api_keys =
+            Some(Arc::new(["secret".to_string()].into_iter().collect()));
         let app = create_app(state, ServerConfig::default());
         let base = serve(app).await;
 
@@ -857,7 +858,11 @@ mod tests {
             client.get(format!("{base}/render?texture=a")).send().await,
         ];
         let first = statuses[0].as_ref().unwrap().status();
-        assert_eq!(first, reqwest::StatusCode::BAD_REQUEST, "texture 'a' is unsupported");
+        assert_eq!(
+            first,
+            reqwest::StatusCode::BAD_REQUEST,
+            "texture 'a' is unsupported"
+        );
         let third = statuses[2].as_ref().unwrap().status();
         assert_eq!(third, reqwest::StatusCode::TOO_MANY_REQUESTS);
     }
@@ -883,9 +888,25 @@ mod tests {
         }
 
         let fixture_app = Router::new()
-            .route("/skin-ico", get(|| async { fixture_bytes(wrap_ico(&encode_png(&image::DynamicImage::new_rgba8(64, 64)))).await }))
-            .route("/skin-amp", get(|| async { fixture_bytes(amplification_png_fixture()).await }))
-            .route("/skin-ok", get(|| async { fixture_bytes(encode_png(&image::DynamicImage::new_rgba8(64, 64))).await }));
+            .route(
+                "/skin-ico",
+                get(|| async {
+                    fixture_bytes(wrap_ico(&encode_png(&image::DynamicImage::new_rgba8(
+                        64, 64,
+                    ))))
+                    .await
+                }),
+            )
+            .route(
+                "/skin-amp",
+                get(|| async { fixture_bytes(amplification_png_fixture()).await }),
+            )
+            .route(
+                "/skin-ok",
+                get(|| async {
+                    fixture_bytes(encode_png(&image::DynamicImage::new_rgba8(64, 64))).await
+                }),
+            );
         let fixture_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind fixture listener");
@@ -951,9 +972,12 @@ mod tests {
             return;
         }
 
-        let fixture_app = Router::new().route("/skin-ok", get(|| async {
-            fixture_bytes(encode_png(&image::DynamicImage::new_rgba8(64, 64))).await
-        }));
+        let fixture_app = Router::new().route(
+            "/skin-ok",
+            get(|| async {
+                fixture_bytes(encode_png(&image::DynamicImage::new_rgba8(64, 64))).await
+            }),
+        );
         let fixture_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind fixture listener");
@@ -1036,8 +1060,7 @@ mod tests {
             let textures = serde_json::json!({
                 "textures": { "SKIN": { "url": format!("http://127.0.0.1:1/skin-{index}.png") } }
             });
-            let value =
-                base64::engine::general_purpose::STANDARD.encode(textures.to_string());
+            let value = base64::engine::general_purpose::STANDARD.encode(textures.to_string());
             serde_json::json!({ "properties": [{ "name": "textures", "value": value }] })
                 .to_string()
         });
@@ -1063,7 +1086,9 @@ mod tests {
         let client = reqwest::Client::new();
 
         let res = client
-            .get(format!("{base}/mojang/image/front?name=0&definition=2.5&camYaw=45.5"))
+            .get(format!(
+                "{base}/mojang/image/front?name=0&definition=2.5&camYaw=45.5"
+            ))
             .send()
             .await
             .unwrap();

@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use image::{ImageBuffer, Rgba};
-use wgpu::util::DeviceExt;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use wgpu::util::DeviceExt;
 
 use crate::back_equipment::{BackEquipmentAtlas, BackEquipmentKind};
 use crate::background::{Background, BackgroundFit, BackgroundTexture};

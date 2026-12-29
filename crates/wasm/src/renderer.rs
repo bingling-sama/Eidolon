@@ -70,10 +70,26 @@ fn body_visibility_from_spec(spec: &BodyVisibilitySpec) -> BodyVisibility {
     let mut visibility = BodyVisibility::default();
     visibility.set_part(BodyPartId::Head, spec.head.inner, spec.head.outer);
     visibility.set_part(BodyPartId::Body, spec.body.inner, spec.body.outer);
-    visibility.set_part(BodyPartId::RightArm, spec.right_arm.inner, spec.right_arm.outer);
-    visibility.set_part(BodyPartId::LeftArm, spec.left_arm.inner, spec.left_arm.outer);
-    visibility.set_part(BodyPartId::RightLeg, spec.right_leg.inner, spec.right_leg.outer);
-    visibility.set_part(BodyPartId::LeftLeg, spec.left_leg.inner, spec.left_leg.outer);
+    visibility.set_part(
+        BodyPartId::RightArm,
+        spec.right_arm.inner,
+        spec.right_arm.outer,
+    );
+    visibility.set_part(
+        BodyPartId::LeftArm,
+        spec.left_arm.inner,
+        spec.left_arm.outer,
+    );
+    visibility.set_part(
+        BodyPartId::RightLeg,
+        spec.right_leg.inner,
+        spec.right_leg.outer,
+    );
+    visibility.set_part(
+        BodyPartId::LeftLeg,
+        spec.left_leg.inner,
+        spec.left_leg.outer,
+    );
     visibility
 }
 
@@ -86,7 +102,9 @@ fn parse_scene_spec(spec: &JsValue) -> Result<SceneSpec, EidolonError> {
         js_sys::JSON::stringify(spec)
             .map_err(|_| EidolonError::invalid_value("scene spec must be a JSON object or string"))?
             .as_string()
-            .ok_or_else(|| EidolonError::invalid_value("scene spec must be a JSON object or string"))?
+            .ok_or_else(|| {
+                EidolonError::invalid_value("scene spec must be a JSON object or string")
+            })?
     };
     serde_json::from_str(&json)
         .map_err(|error| EidolonError::invalid_value(format!("invalid scene spec: {error}")))
@@ -198,7 +216,11 @@ impl CanvasRenderer {
             }
 
             let id = next.add(character);
-            next.animate(id, spec_character.posture, spec_character.posture.representative_time())?;
+            next.animate(
+                id,
+                spec_character.posture,
+                spec_character.posture.representative_time(),
+            )?;
             next.set_loop_mode(id, spec_character.loop_mode)?;
 
             skin_keys.insert(id, spec_character.texture.clone());
@@ -236,9 +258,10 @@ impl CanvasRenderer {
                 .ok_or_else(|| EidolonError::invalid_state("character has no body"))?;
             let posture = scene.preset(id)?;
             let loop_mode = self.scene.loop_mode(id)?;
-            let back_equipment = self.equipment_keys.get(&id).map(|(key, kind)| {
-                serde_json::json!({ "texture": key, "kind": kind.as_str() })
-            });
+            let back_equipment = self
+                .equipment_keys
+                .get(&id)
+                .map(|(key, kind)| serde_json::json!({ "texture": key, "kind": kind.as_str() }));
             characters.push(serde_json::json!({
                 "id": id.to_string(),
                 "texture": skin_key,
@@ -333,7 +356,9 @@ impl CanvasRenderer {
         let skin_type = parse_skin_type(skin_type)?;
         let body = self.inner.load_body_from_memory(skin_bytes, skin_type)?;
         let key = self.stage_texture("skin", skin_bytes);
-        self.scene.character_mut(character_id(id))?.attach_body(body);
+        self.scene
+            .character_mut(character_id(id))?
+            .attach_body(body);
         self.skin_keys.insert(character_id(id), key);
         Ok(())
     }
@@ -868,10 +893,7 @@ impl CanvasRenderer {
         Ok(())
     }
 
-    fn load_background_from_spec(
-        &self,
-        spec: &BackgroundSpec,
-    ) -> Result<Background, EidolonError> {
+    fn load_background_from_spec(&self, spec: &BackgroundSpec) -> Result<Background, EidolonError> {
         if let Some(color) = spec.color {
             return Ok(Background::Color(color));
         }

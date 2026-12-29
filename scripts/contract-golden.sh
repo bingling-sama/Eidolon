@@ -24,7 +24,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FIXTURE="$ROOT/tests/contract/scene-specs/golden.json"
 REFERENCE="$ROOT/crates/core/tests/snapshots/contract/golden.snap.png"
 
-command -v cmp >/dev/null || { echo "error: cmp not found" >&2; exit 1; }
+command -v cmp >/dev/null || {
+  echo "error: cmp not found" >&2; exit 1
+}
 
 # 1) CLI: `eidolon render --scene-config <fixture>`. The texture ref resolves
 #    relative to the config file's directory, so stage the skin beside it first.

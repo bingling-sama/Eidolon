@@ -74,7 +74,10 @@ impl SceneController {
     /// Non-finite `factor` is rejected with [`EidolonError::InvalidValue`].
     pub fn zoom(&mut self, factor: f32) -> Result<(), EidolonError> {
         if !factor.is_finite() {
-            return Err(EidolonError::invalid_value_in("zoom", "factor must be finite"));
+            return Err(EidolonError::invalid_value_in(
+                "zoom",
+                "factor must be finite",
+            ));
         }
         let scale = self.scene.camera.scale * factor;
         self.scene.camera.scale = scale.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
@@ -129,11 +132,12 @@ impl SceneController {
         }
         let position = self.scene.get(id)?.position;
         let center = Vector3::new(position[0], position[1] + CHARACTER_CENTER_Y, position[2]);
-        let offset = Vector3::from(
-            self.scene
-                .camera
-                .pan_offset(dx, dy, viewport_height, [center.x, center.y, center.z]),
-        );
+        let offset = Vector3::from(self.scene.camera.pan_offset(
+            dx,
+            dy,
+            viewport_height,
+            [center.x, center.y, center.z],
+        ));
         let moved = Vector3::from(position) + offset;
         if !moved.x.is_finite() || !moved.y.is_finite() || !moved.z.is_finite() {
             return Err(EidolonError::invalid_state(
@@ -162,7 +166,10 @@ impl SceneController {
     /// Set playback speed, rejecting non-finite input and clamping to [`SPEED_RANGE`].
     pub fn set_speed(&mut self, speed: f32) -> Result<(), EidolonError> {
         if !speed.is_finite() {
-            return Err(EidolonError::invalid_value_in("speed", "speed must be finite"));
+            return Err(EidolonError::invalid_value_in(
+                "speed",
+                "speed must be finite",
+            ));
         }
         let speed = speed.clamp(*SPEED_RANGE.start(), *SPEED_RANGE.end());
         self.scene.clock_mut().set_speed(speed);
@@ -188,8 +195,15 @@ mod tests {
         assert_eq!(c.scene().camera.pitch, 1.0);
 
         let yaw = c.scene().camera.yaw;
-        for (dx, dy) in [(f32::NAN, 0.0), (0.0, f32::INFINITY), (f32::NEG_INFINITY, 1.0)] {
-            assert!(matches!(c.orbit(dx, dy), Err(EidolonError::InvalidValue { .. })));
+        for (dx, dy) in [
+            (f32::NAN, 0.0),
+            (0.0, f32::INFINITY),
+            (f32::NEG_INFINITY, 1.0),
+        ] {
+            assert!(matches!(
+                c.orbit(dx, dy),
+                Err(EidolonError::InvalidValue { .. })
+            ));
         }
         assert_eq!(c.scene().camera.yaw, yaw);
     }
@@ -205,7 +219,10 @@ mod tests {
         assert_eq!(c.scene().camera.scale, 0.1);
 
         for factor in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert!(matches!(c.zoom(factor), Err(EidolonError::InvalidValue { .. })));
+            assert!(matches!(
+                c.zoom(factor),
+                Err(EidolonError::InvalidValue { .. })
+            ));
         }
     }
 
@@ -220,7 +237,10 @@ mod tests {
         assert_eq!(c.scene().clock().speed(), 0.25);
 
         for speed in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert!(matches!(c.set_speed(speed), Err(EidolonError::InvalidValue { .. })));
+            assert!(matches!(
+                c.set_speed(speed),
+                Err(EidolonError::InvalidValue { .. })
+            ));
         }
     }
 

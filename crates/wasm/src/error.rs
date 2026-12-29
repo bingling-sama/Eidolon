@@ -27,7 +27,11 @@ impl From<WasmError> for JsValue {
         let js_error = js_sys::Error::new(&message);
         // `js_sys::Error` exposes `name`/`message`, but not `code`, so attach it with `Reflect`.
         let target: &JsValue = js_error.as_ref();
-        let _ = js_sys::Reflect::set(target, &JsValue::from_str("name"), &JsValue::from_str("EidolonError"));
+        let _ = js_sys::Reflect::set(
+            target,
+            &JsValue::from_str("name"),
+            &JsValue::from_str("EidolonError"),
+        );
         let _ = js_sys::Reflect::set(target, &JsValue::from_str("code"), &JsValue::from_str(code));
         js_error.into()
     }

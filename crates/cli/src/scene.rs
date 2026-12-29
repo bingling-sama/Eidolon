@@ -131,7 +131,11 @@ fn build_scene(
     renderer: &Renderer,
     base_dir: &Path,
 ) -> Result<Scene, EidolonError> {
-    let camera = spec.camera.as_ref().map(camera_from_spec).unwrap_or_default();
+    let camera = spec
+        .camera
+        .as_ref()
+        .map(camera_from_spec)
+        .unwrap_or_default();
     let mut scene = Scene::new(camera);
 
     for character in &spec.characters {
@@ -140,7 +144,11 @@ fn build_scene(
             .posture
             .sample(character.posture.representative_time());
         let id = scene.add_character(built);
-        scene.switch(id, character.posture, character.posture.representative_time())?;
+        scene.switch(
+            id,
+            character.posture,
+            character.posture.representative_time(),
+        )?;
         if character.loop_mode == LoopMode::Once {
             scene.set_loop_mode(id, LoopMode::Once)?;
         }
@@ -205,7 +213,7 @@ fn background_from_spec(
     }
     if let Some(panorama) = &spec.panorama {
         let path = resolve_texture_path(base_dir, panorama)?;
-        return Ok(renderer.load_panorama(&path)?);
+        return renderer.load_panorama(&path);
     }
     Err(EidolonError::invalid_value(
         "background must have exactly one of color, image, or panorama",
@@ -302,13 +310,9 @@ fn background_spec_from_args(args: &SceneArgs) -> Option<BackgroundSpec> {
         Some(spec(serde_json::json!({
             "image": { "texture": absolute_path(path), "fit": args.background_fit.as_str() }
         })))
-    } else if let Some(path) = &args.panorama {
-        Some(spec(serde_json::json!({
+    } else { args.panorama.as_ref().map(|path| spec(serde_json::json!({
             "panorama": absolute_path(path)
-        })))
-    } else {
-        None
-    }
+        }))) }
 }
 
 fn character_overrides_from_args(args: &SceneArgs) -> CharacterSpecOverrides {
