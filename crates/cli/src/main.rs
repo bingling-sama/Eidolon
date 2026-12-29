@@ -48,14 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ignore,
             level,
         } => {
-            let code = run_check(
-                texture,
-                kind.into(),
-                json,
-                strict,
-                ignore,
-                level.map(Into::into),
-            );
+            let code = run_check(texture, kind, json, strict, ignore, level);
             if code != 0 {
                 std::process::exit(i32::from(code));
             }

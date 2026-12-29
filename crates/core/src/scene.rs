@@ -3,6 +3,7 @@ use cgmath::Point3;
 use crate::background::Background;
 use crate::camera::Camera;
 use crate::character::Character;
+use crate::limits::ZOOM_RANGE;
 
 /// A 3D scene containing multiple characters, a shared camera, and an optional background.
 #[derive(Clone, Debug, Default)]
@@ -116,7 +117,7 @@ impl Scene {
 
         let required_dist = radius / limiting_half_fov.sin();
         let base_dist = 4.0;
-        let scale = (base_dist / required_dist).clamp(0.1, 10.0);
+        let scale = (base_dist / required_dist).clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
         self.camera.scale = scale;
     }
 }

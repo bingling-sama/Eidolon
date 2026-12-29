@@ -8,6 +8,7 @@ use eidolon_core::{
     camera::{Camera, ViewPreset},
     character::{Character, Posture, SkinType},
     error::EidolonError,
+    limits::DEFAULT_FOV_DEG,
     renderer::Renderer,
     scene::Scene,
     visibility::{BodyPartId, BodyVisibility},
@@ -341,7 +342,7 @@ fn load_scene_from_skin(
     CameraOverrides::from(args).apply(&mut scene.camera);
     Ok(LoadedScene {
         scene,
-        animation: SceneAnimation::new([args.posture.animation_preset()]),
+        animation: SceneAnimation::new([args.posture]),
         posture_overrides: args.into(),
     })
 }
@@ -352,7 +353,7 @@ fn auto_frame(scene: &mut Scene, (width, height): (u32, u32)) {
     } else {
         16.0 / 9.0
     };
-    scene.auto_frame_camera(60.0, aspect);
+    scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
 }
 
 fn load_scene_from_config(
@@ -539,7 +540,7 @@ fn background_from_scene_args(
 ) -> Result<Option<Background>, EidolonError> {
     if let Some(path) = &args.background_image {
         let background = renderer.load_background_image(path)?;
-        Ok(Some(background.with_fit(args.background_fit.into())))
+        Ok(Some(background.with_fit(args.background_fit)))
     } else if let Some(path) = &args.panorama {
         Ok(Some(renderer.load_panorama(path)?))
     } else {
@@ -559,7 +560,7 @@ struct CameraOverrides {
 impl From<&SceneArgs> for CameraOverrides {
     fn from(scene: &SceneArgs) -> Self {
         Self {
-            preset: scene.view.map(Into::into),
+            preset: scene.view,
             yaw: scene.cam_yaw,
             pitch: scene.cam_pitch,
             zoom: scene.cam_zoom,
@@ -690,7 +691,7 @@ fn body_visibility_from_args(scene: &SceneArgs) -> BodyVisibility {
         visibility.set_outer_layers(false);
     }
     for part in &scene.hide_parts {
-        visibility.set_part((*part).into(), false, false);
+        visibility.set_part(*part, false, false);
     }
     visibility
 }
@@ -698,7 +699,6 @@ fn body_visibility_from_args(scene: &SceneArgs) -> BodyVisibility {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::args::PostureCli;
 
     fn default_scene() -> SceneArgs {
         SceneArgs {
@@ -719,8 +719,8 @@ mod tests {
             cam_zoom: None,
             background_image: None,
             panorama: None,
-            background_fit: crate::args::BackgroundFitCli::Cover,
-            posture: PostureCli::Idle,
+            background_fit: BackgroundFit::Cover,
+            posture: AnimationPreset::Idle,
             head_yaw: None,
             head_pitch: None,
             left_arm_roll: None,
@@ -740,7 +740,7 @@ mod tests {
 
     /// The posture that the CLI flags give a character before playback starts.
     fn initial_posture(args: &SceneArgs) -> Posture {
-        let preset = args.posture.animation_preset();
+        let preset = args.posture;
         PostureOverrides::from(args).apply(preset.sample(preset.representative_time()))
     }
 
@@ -994,7 +994,7 @@ mod tests {
     fn scene_visibility_applies_batch_and_part_hides() {
         let mut scene = default_scene();
         scene.hide_outer = true;
-        scene.hide_parts = vec![crate::args::BodyPartCli::Head];
+        scene.hide_parts = vec![BodyPartId::Head];
         let state = SceneState::from(&scene);
 
         assert!(!state.body_visibility.head.inner);
@@ -1082,7 +1082,7 @@ mod tests {
     #[test]
     fn scene_cape_pitch_overrides_posture() {
         let mut scene = default_scene();
-        scene.posture = PostureCli::Run;
+        scene.posture = AnimationPreset::Run;
         scene.cape_pitch = Some(25.0);
         assert_eq!(initial_posture(&scene).cape_pitch, 25.0);
     }
@@ -1090,7 +1090,7 @@ mod tests {
     #[test]
     fn scene_joint_override_overrides_posture() {
         let mut scene = default_scene();
-        scene.posture = PostureCli::Idle;
+        scene.posture = AnimationPreset::Idle;
         scene.head_yaw = Some(42.0);
         scene.left_leg_pitch = Some(-15.0);
         let posture = initial_posture(&scene);
@@ -1201,7 +1201,7 @@ mod tests {
         std::fs::write(&config_path, config.to_string()).expect("write config");
         let mut args = default_scene();
         (args.pos_x, args.pos_y, args.pos_z) = (8.0, 3.0, -5.0);
-        args.posture = PostureCli::Walk;
+        args.posture = AnimationPreset::Walk;
 
         let from_skin = load_skin(&renderer, &args);
         let from_config = load_scene(
@@ -1355,7 +1355,7 @@ mod tests {
     fn posture_overrides_and_visibility_hold_on_every_animated_frame() {
         let renderer = Renderer::new().expect("create headless renderer");
         let mut args = default_scene();
-        args.posture = PostureCli::Walk;
+        args.posture = AnimationPreset::Walk;
         args.head_yaw = Some(42.0);
         args.hide_outer = true;
         let mut loaded = load_skin(&renderer, &args);

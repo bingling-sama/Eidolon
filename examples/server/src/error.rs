@@ -107,42 +107,29 @@ impl AppError {
     }
 }
 
-/// Map an [`EidolonError`] to its HTTP status code.
+/// Map an [`EidolonError`] to its HTTP status code from a single [`ErrorKind`] table.
 fn core_status(e: &EidolonError) -> StatusCode {
-    match e {
+    use eidolon_core::error::ErrorKind;
+    match e.kind() {
         // Client-supplied values or assets are wrong.
-        EidolonError::InvalidValue(_)
-        | EidolonError::InvalidPath(_)
-        | EidolonError::Texture(_)
-        | EidolonError::Conversion(_) => StatusCode::BAD_REQUEST,
-        EidolonError::NotFound(_) => StatusCode::NOT_FOUND,
-        EidolonError::InvalidState(_) => StatusCode::CONFLICT,
+        ErrorKind::InvalidValue
+        | ErrorKind::InvalidPath
+        | ErrorKind::Texture
+        | ErrorKind::Conversion => StatusCode::BAD_REQUEST,
+        ErrorKind::NotFound => StatusCode::NOT_FOUND,
+        ErrorKind::InvalidState => StatusCode::CONFLICT,
         // The renderer itself cannot serve right now.
-        EidolonError::Gpu(_) | EidolonError::Surface(_) => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorKind::Gpu | ErrorKind::Surface => StatusCode::SERVICE_UNAVAILABLE,
         // Everything else is a server-side failure.
-        EidolonError::Output(_)
-        | EidolonError::Io(_)
-        | EidolonError::Image(_)
-        | EidolonError::Model(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorKind::Output | ErrorKind::Io | ErrorKind::Image | ErrorKind::Model => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     }
 }
 
 /// The snake_case kind string for an [`EidolonError`].
 fn core_code(e: &EidolonError) -> &'static str {
-    match e {
-        EidolonError::Io(_) => "io",
-        EidolonError::Image(_) => "image",
-        EidolonError::Gpu(_) => "gpu",
-        EidolonError::Model(_) => "model",
-        EidolonError::Texture(_) => "texture",
-        EidolonError::Conversion(_) => "conversion",
-        EidolonError::InvalidPath(_) => "invalid_path",
-        EidolonError::Output(_) => "output",
-        EidolonError::Surface(_) => "surface",
-        EidolonError::InvalidValue(_) => "invalid_value",
-        EidolonError::NotFound(_) => "not_found",
-        EidolonError::InvalidState(_) => "invalid_state",
-    }
+    e.kind().as_str()
 }
 
 /// Build the response body for a core error, hiding details for 5xx failures.
@@ -237,7 +224,10 @@ mod tests {
     fn core_error_status_mapping() {
         use EidolonError::*;
         let errors = [
-            InvalidValue("v".into()),
+            InvalidValue {
+                field: None,
+                reason: "v".into(),
+            },
             InvalidPath("p".into()),
             Texture("t".into()),
             Conversion("c".into()),

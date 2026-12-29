@@ -3,7 +3,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eidolon_core::{
-    animation::AnimationPreset, camera::Camera, error::EidolonError, renderer::Renderer,
+    animation::AnimationPreset,
+    camera::Camera,
+    error::EidolonError,
+    limits::ZOOM_RANGE,
+    renderer::Renderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -234,7 +238,8 @@ impl PreviewInteraction {
     }
 
     fn scroll_camera(&mut self, delta: f32, camera: &mut Camera) {
-        camera.scale = (camera.scale * 1.1_f32.powf(delta)).clamp(0.1, 10.0);
+        camera.scale = (camera.scale * 1.1_f32.powf(delta))
+            .clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
     }
 }
 

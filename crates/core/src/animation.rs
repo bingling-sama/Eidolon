@@ -1,6 +1,7 @@
 //! Procedural posture animation: stateless presets, and playback for the characters of a scene.
 
 use crate::character::{DefaultPostures, Posture};
+use crate::limits::{FPS_RANGE, SPEED_RANGE};
 use std::f32::consts::TAU;
 use std::fmt;
 use std::str::FromStr;
@@ -31,6 +32,12 @@ impl FromStr for AnimationPreset {
     }
 }
 
+impl fmt::Display for AnimationPreset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A string did not name an [`AnimationPreset`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidAnimationPreset(pub String);
@@ -55,6 +62,49 @@ pub enum LoopMode {
     Loop,
     /// Play the cycle once, then hold its last pose.
     Once,
+}
+
+impl LoopMode {
+    /// Both loop modes, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Loop, Self::Once];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and serde.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Loop => "loop",
+            Self::Once => "once",
+        }
+    }
+}
+
+impl fmt::Display for LoopMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A string did not name a [`LoopMode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidLoopMode;
+
+impl fmt::Display for InvalidLoopMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("expected loop or once")
+    }
+}
+
+impl std::error::Error for InvalidLoopMode {}
+
+impl FromStr for LoopMode {
+    type Err = InvalidLoopMode;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "loop" => Ok(Self::Loop),
+            "once" => Ok(Self::Once),
+            _ => Err(InvalidLoopMode),
+        }
+    }
 }
 
 /// The playback position that all characters of a [`SceneAnimation`] share.
@@ -104,11 +154,11 @@ impl AnimationClock {
     /// Clamp playback speed to the supported range.
     pub fn set_speed(&mut self, speed: f32) {
         self.speed = if speed.is_finite() {
-            speed.clamp(0.25, 4.0)
+            speed.clamp(*SPEED_RANGE.start(), *SPEED_RANGE.end())
         } else if speed.is_sign_negative() {
-            0.25
+            *SPEED_RANGE.start()
         } else {
-            4.0
+            *SPEED_RANGE.end()
         };
     }
 
@@ -377,7 +427,7 @@ impl AnimationSchedule {
     ///
     /// Return `None` when FPS or speed is outside the supported output range.
     pub fn for_cycle(cycle: Duration, fps: u32, speed: f32) -> Option<Self> {
-        if !(1..=60).contains(&fps) || !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
+        if !FPS_RANGE.contains(&fps) || !speed.is_finite() || !SPEED_RANGE.contains(&speed) {
             return None;
         }
         let frame_count = (cycle.as_secs_f64() / f64::from(speed) * f64::from(fps))
@@ -417,6 +467,17 @@ impl AnimationSchedule {
 impl AnimationPreset {
     /// All built-in presets in the order used by interactive selectors.
     pub const ALL: [Self; 5] = [Self::Idle, Self::Walk, Self::Run, Self::Wave, Self::Fly];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and CLI parsing.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Walk => "walk",
+            Self::Run => "run",
+            Self::Wave => "wave",
+            Self::Fly => "fly",
+        }
+    }
 
     /// The natural duration of one seamless animation cycle.
     pub const fn cycle_duration(self) -> Duration {

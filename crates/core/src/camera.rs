@@ -10,6 +10,49 @@ pub enum Projection {
     Orthographic,
 }
 
+impl Projection {
+    /// Both lens modes, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Perspective, Self::Orthographic];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and serde.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Perspective => "perspective",
+            Self::Orthographic => "orthographic",
+        }
+    }
+}
+
+impl std::fmt::Display for Projection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A string did not name a [`Projection`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidProjection;
+
+impl std::fmt::Display for InvalidProjection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("expected perspective or orthographic")
+    }
+}
+
+impl std::error::Error for InvalidProjection {}
+
+impl FromStr for Projection {
+    type Err = InvalidProjection;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "perspective" => Ok(Self::Perspective),
+            "orthographic" => Ok(Self::Orthographic),
+            _ => Err(InvalidProjection),
+        }
+    }
+}
+
 /// Named, orthographic views of a character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewPreset {
@@ -22,6 +65,28 @@ pub enum ViewPreset {
 }
 
 impl ViewPreset {
+    /// All named views, in a stable order.
+    pub const ALL: &'static [Self] = &[
+        Self::Front,
+        Self::Back,
+        Self::Left,
+        Self::Right,
+        Self::Top,
+        Self::Isometric,
+    ];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and CLI parsing.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Front => "front",
+            Self::Back => "back",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Isometric => "isometric",
+        }
+    }
+
     /// Yaw and pitch, in degrees, in the camera's orbit convention.
     pub fn angles(self) -> (f32, f32) {
         match self {
@@ -49,11 +114,17 @@ impl std::fmt::Display for InvalidViewPreset {
 
 impl std::error::Error for InvalidViewPreset {}
 
+impl std::fmt::Display for ViewPreset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 impl FromStr for ViewPreset {
     type Err = InvalidViewPreset;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
+        match value.to_ascii_lowercase().as_str() {
             "front" => Ok(Self::Front),
             "back" => Ok(Self::Back),
             "left" => Ok(Self::Left),
@@ -94,7 +165,7 @@ impl Default for Camera {
 /// Orbit radius used by every view. Zoom is a lens zoom, not a dolly.
 const ORBIT_RADIUS: f32 = 4.0;
 /// Field of view at `scale == 1.0` (degrees).
-const DEFAULT_FOVY_DEG: f32 = 60.0;
+const DEFAULT_FOVY_DEG: f32 = crate::limits::DEFAULT_FOV_DEG;
 /// Field of view stays within [MIN_FOVY, MAX_FOVY] so extreme zooms cannot produce a
 /// degenerate (or mirroring) projection.
 const MIN_FOVY_DEG: f32 = 1.0;
@@ -290,7 +361,8 @@ mod tests {
             assert!(view[3][2].is_finite());
         }
         assert!("bottom".parse::<ViewPreset>().is_err());
-        assert!("TOP".parse::<ViewPreset>().is_err());
+        // Parsing is case-insensitive, so an upper-case canonical name still works.
+        assert_eq!("TOP".parse(), Ok(ViewPreset::Top));
     }
 
     #[test]

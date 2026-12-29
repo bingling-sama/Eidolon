@@ -22,6 +22,7 @@ pub mod classifier;
 pub mod constants;
 pub mod converter;
 pub mod error;
+pub mod limits;
 pub mod model;
 pub mod output;
 mod output_avif;

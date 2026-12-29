@@ -38,6 +38,9 @@ impl std::str::FromStr for BackgroundFit {
 }
 
 impl BackgroundFit {
+    /// Every fit mode, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Cover, Self::Contain, Self::Stretch];
+
     /// The canonical lower-case name, shared by `FromStr`, serde, and CLI value parsing.
     pub const fn as_str(self) -> &'static str {
         match self {

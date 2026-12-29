@@ -226,25 +226,22 @@ fn execute_job(renderer: &Renderer, payload: JobPayload) -> RenderResult {
 fn resolve_preset_and_time(
     preset_str: Option<&str>,
 ) -> Result<(AnimationPreset, Duration), AppError> {
-    match preset_str.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("idle") => Ok((AnimationPreset::Idle, Duration::ZERO)),
-        Some("walk") => Ok((
-            AnimationPreset::Walk,
-            AnimationPreset::Walk.cycle_duration() / 4,
-        )),
-        Some("run") => Ok((
-            AnimationPreset::Run,
-            AnimationPreset::Run.cycle_duration() / 4,
-        )),
-        Some("wave") => Ok((AnimationPreset::Wave, Duration::ZERO)),
-        Some("fly") => Ok((AnimationPreset::Fly, Duration::ZERO)),
-        Some(other) => Err(AppError::Validation {
-            field: "posture",
-            message: format!(
-                "Invalid posture '{other}', expected one of idle, walk, run, wave, fly"
-            ),
-        }),
-    }
+    let Some(raw) = preset_str.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok((AnimationPreset::Idle, Duration::ZERO));
+    };
+    // The preset name is resolved by core's case-insensitive vocabulary; the sample
+    // time is the server's own representative frame for each preset.
+    let preset: AnimationPreset = raw.parse().map_err(|_| AppError::Validation {
+        field: "posture",
+        message: format!(
+            "Invalid posture '{raw}', expected one of idle, walk, run, wave, fly"
+        ),
+    })?;
+    let time = match preset {
+        AnimationPreset::Walk | AnimationPreset::Run => preset.cycle_duration() / 4,
+        AnimationPreset::Idle | AnimationPreset::Wave | AnimationPreset::Fly => Duration::ZERO,
+    };
+    Ok((preset, time))
 }
 
 fn apply_overrides(mut posture: Posture, query: &RenderQuery) -> Posture {

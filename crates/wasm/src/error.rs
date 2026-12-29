@@ -13,6 +13,8 @@ impl<E: Into<EidolonError>> From<E> for WasmError {
 
 impl From<WasmError> for JsValue {
     fn from(error: WasmError) -> Self {
-        JsValue::from_str(&error.0.to_string())
+        // Prefix the stable machine code so callers can branch on `Error.message`
+        // before the full typed Error object lands (T9).
+        JsValue::from_str(&format!("{}: {}", error.0.kind().as_str(), error.0))
     }
 }

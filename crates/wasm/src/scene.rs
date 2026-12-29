@@ -7,12 +7,9 @@ use eidolon_core::background::{Background, BackgroundFit};
 use eidolon_core::camera::Camera;
 use eidolon_core::character::{Character, SkinType};
 use eidolon_core::error::EidolonError;
+use eidolon_core::limits::{CHARACTER_CENTER_Y, DEFAULT_FOV_DEG};
 use eidolon_core::scene::Scene;
 use eidolon_core::visibility::BodyPartId;
-
-/// Vertical offset from `Character::position` (the feet origin) to the middle of the
-/// rendered silhouette. Matches the 2.2-unit framing box in core's auto-frame.
-const CHARACTER_CENTER_Y: f32 = 1.1;
 
 /// Characters addressed by ID, with their shared animation clock, camera and background.
 pub struct CanvasScene {
@@ -72,7 +69,7 @@ impl CanvasScene {
         if !self.camera_chosen {
             let (width, height) = self.canvas_size;
             let aspect = width.max(1) as f32 / height.max(1) as f32;
-            self.scene.auto_frame_camera(60.0, aspect);
+            self.scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
         }
         id
     }
@@ -307,18 +304,21 @@ pub fn parse_skin_type(name: &str) -> Result<SkinType, EidolonError> {
 }
 
 pub fn parse_body_part(name: &str) -> Result<BodyPartId, EidolonError> {
-    match name {
-        "head" => Ok(BodyPartId::Head),
-        "body" => Ok(BodyPartId::Body),
-        "rightArm" => Ok(BodyPartId::RightArm),
-        "leftArm" => Ok(BodyPartId::LeftArm),
-        "rightLeg" => Ok(BodyPartId::RightLeg),
-        "leftLeg" => Ok(BodyPartId::LeftLeg),
-        _ => Err(EidolonError::invalid_value(format!(
+    // Canonical kebab-case names resolve through core's case-insensitive vocabulary.
+    // The Web Studio still sends the legacy camelCase aliases, so keep those working.
+    let canonical = match name {
+        "rightArm" => "right-arm",
+        "leftArm" => "left-arm",
+        "rightLeg" => "right-leg",
+        "leftLeg" => "left-leg",
+        other => other,
+    };
+    canonical.parse::<BodyPartId>().map_err(|_| {
+        EidolonError::invalid_value(format!(
             "unknown body part: '{name}' \
-             (expected head, body, rightArm, leftArm, rightLeg, or leftLeg)"
-        ))),
-    }
+             (expected head, body, right-arm, left-arm, right-leg, or left-leg)"
+        ))
+    })
 }
 
 /// Convert a JavaScript number of seconds, which may be negative, infinite, or NaN.
@@ -534,7 +534,7 @@ mod tests {
         // The next character does, for the current canvas.
         let second = scene.add(character(&renderer));
         let mut expected = scene.scene.clone();
-        expected.auto_frame_camera(60.0, 0.5);
+        expected.auto_frame_camera(DEFAULT_FOV_DEG, 0.5);
         assert_eq!(*scene.camera(), expected.camera);
         assert_eq!(scene.camera().target[0], 3.0);
         scene.remove(second).unwrap();
@@ -605,11 +605,11 @@ mod tests {
         ] {
             assert!(matches!(
                 scene.set_character_position(id, invalid),
-                Err(EidolonError::InvalidValue(_))
+                Err(EidolonError::InvalidValue { .. })
             ));
             assert!(matches!(
                 scene.set_character_rotation(id, invalid),
-                Err(EidolonError::InvalidValue(_))
+                Err(EidolonError::InvalidValue { .. })
             ));
         }
         assert_eq!(
@@ -657,7 +657,7 @@ mod tests {
             scene.pan_character(id, 0.0, f32::INFINITY, CANVAS.1),
             scene.pan_character(id, 1.0, 0.0, 0),
         ] {
-            assert!(matches!(call, Err(EidolonError::InvalidValue(_))));
+            assert!(matches!(call, Err(EidolonError::InvalidValue { .. })));
         }
         assert_eq!(scene.character_position(id).unwrap(), after_pitched);
 
@@ -698,7 +698,7 @@ mod tests {
             parse_seconds(f64::INFINITY).err(),
         ];
         for error in errors {
-            assert!(matches!(error, Some(EidolonError::InvalidValue(_))));
+            assert!(matches!(error, Some(EidolonError::InvalidValue { .. })));
         }
     }
 }

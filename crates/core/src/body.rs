@@ -13,6 +13,25 @@ pub enum SkinType {
     Slim,
 }
 
+impl SkinType {
+    /// Both skin types, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Classic, Self::Slim];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and serde.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Slim => "slim",
+        }
+    }
+}
+
+impl fmt::Display for SkinType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 impl FromStr for SkinType {
     type Err = InvalidSkinType;
 

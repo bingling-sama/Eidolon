@@ -13,6 +13,8 @@ mod rules;
 
 use crate::error::EidolonError;
 use image::DynamicImage;
+use std::fmt;
+use std::str::FromStr;
 
 /// Texture kind a check is run against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,11 +28,45 @@ pub enum CheckKind {
 }
 
 impl CheckKind {
+    /// Every texture kind, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Classic, Self::Slim, Self::Cape];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Classic => "classic",
             Self::Slim => "slim",
             Self::Cape => "cape",
+        }
+    }
+}
+
+impl fmt::Display for CheckKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A string did not name a [`CheckKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidCheckKind;
+
+impl fmt::Display for InvalidCheckKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("expected classic, slim, or cape")
+    }
+}
+
+impl std::error::Error for InvalidCheckKind {}
+
+impl FromStr for CheckKind {
+    type Err = InvalidCheckKind;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "classic" => Ok(Self::Classic),
+            "slim" => Ok(Self::Slim),
+            "cape" => Ok(Self::Cape),
+            _ => Err(InvalidCheckKind),
         }
     }
 }
@@ -44,6 +80,9 @@ pub enum Severity {
 }
 
 impl Severity {
+    /// Every severity, ordered `Error > Warn > Info`.
+    pub const ALL: &'static [Self] = &[Self::Error, Self::Warn, Self::Info];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Error => "error",
@@ -58,6 +97,37 @@ impl Severity {
             Self::Error => 0,
             Self::Warn => 1,
             Self::Info => 2,
+        }
+    }
+}
+
+impl fmt::Display for Severity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A string did not name a [`Severity`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidSeverity;
+
+impl fmt::Display for InvalidSeverity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("expected error, warn, or info")
+    }
+}
+
+impl std::error::Error for InvalidSeverity {}
+
+impl FromStr for Severity {
+    type Err = InvalidSeverity;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "error" => Ok(Self::Error),
+            "warn" => Ok(Self::Warn),
+            "info" => Ok(Self::Info),
+            _ => Err(InvalidSeverity),
         }
     }
 }
