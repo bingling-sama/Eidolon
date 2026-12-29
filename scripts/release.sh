@@ -16,6 +16,7 @@ set -euo pipefail
 #   pnpm release patch --pre alpha     # 0.0.5-alpha.5
 #   pnpm release patch --pre beta      # 0.0.5-beta.0
 #   pnpm release minor                 # 0.1.0
+#   pnpm release minor --pre alpha     # 0.1.0-alpha.0
 
 usage() {
   echo "Usage: pnpm release <patch|minor|major> [--pre alpha|beta|rc]"
@@ -31,92 +32,23 @@ ARG1="$1"
 shift
 PRE="none"
 if [ "${1:-}" = "--pre" ]; then
-  PRE="${2:-none}"
-  shift 2 >/dev/null 2>&1 || true
+  if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+    echo "Error: --pre requires a value (alpha|beta|rc)."
+    usage
+  fi
+  PRE="$2"
+  shift 2
 fi
 if [ $# -gt 0 ]; then
   echo "Error: unexpected argument '$1'."
   usage
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # Derive VERSION. An explicit SemVer (optional 'v' prefix) passes through;
 # bump types are derived from the current workspace version in Cargo.toml.
-VERSION="$(ARG1="$ARG1" PRE="$PRE" node <<'NODE'
-const fs = require("fs");
-
-let arg1 = process.env.ARG1;
-const pre = process.env.PRE;
-
-if (arg1.startsWith("v")) arg1 = arg1.slice(1);
-
-const cargo = fs.readFileSync("Cargo.toml", "utf8");
-const m = cargo.match(/\[workspace\.package\][^]*?version\s*=\s*\x22([^\x22]+)\x22/m);
-if (!m) {
-  console.error("Error: [workspace.package] version not found in Cargo.toml");
-  process.exit(1);
-}
-const current = m[1];
-
-// Explicit version: pass through.
-if (/^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$/.test(arg1)) {
-  console.log(arg1);
-  process.exit(0);
-}
-
-const preTags = ["alpha", "beta", "rc"];
-const bumpTags = ["major", "minor", "patch"];
-
-if (!bumpTags.includes(arg1)) {
-  console.error("Error: expected patch|minor|major or an explicit version, got '" + arg1 + "'");
-  process.exit(1);
-}
-if (pre !== "none" && !preTags.includes(pre)) {
-  console.error("Error: --pre must be one of alpha|beta|rc, got '" + pre + "'");
-  process.exit(1);
-}
-
-const cm = current.match(/^(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z0-9]+)(?:\.(\d+))?)?$/);
-if (!cm) {
-  console.error("Error: cannot parse current version '" + current + "'");
-  process.exit(1);
-}
-const [, major, minor, patch, curPre] = cm;
-
-const incBase = (maj, min, pat, bump) =>
-  bump === "major"
-    ? [maj + 1, 0, 0]
-    : bump === "minor"
-      ? [maj, min + 1, 0]
-      : [maj, min, pat + 1];
-
-let next;
-if (pre !== "none") {
-  if (curPre && preTags.includes(curPre)) {
-    if (curPre === pre) {
-      // Same pre tag: keep incrementing the trailing number.
-      const num = cm[5] === undefined ? 1 : Number(cm[5]) + 1;
-      next = major + "." + minor + "." + patch + "-" + pre + "." + num;
-    } else {
-      // Switching pre tag: reset the counter.
-      next = major + "." + minor + "." + patch + "-" + pre + ".0";
-    }
-  } else {
-    // Bump the base version, then attach a fresh prerelease.
-    const [maj, min, pat] = incBase(Number(major), Number(minor), Number(patch), arg1);
-    next = maj + "." + min + "." + pat + "-" + pre + ".0";
-  }
-} else if (curPre && arg1 === "patch") {
-  // Promote the current prerelease to stable, keeping the base version.
-  next = major + "." + minor + "." + patch;
-} else {
-  // Plain bump; a prerelease is dropped on minor/major bumps.
-  const [maj, min, pat] = incBase(Number(major), Number(minor), Number(patch), arg1);
-  next = maj + "." + min + "." + pat;
-}
-
-console.log(next);
-NODE
-)"
+VERSION="$(node "$SCRIPT_DIR/release-version.mjs" "$ARG1" "$PRE")"
 
 TAG="v$VERSION"
 BRANCH="release/v$VERSION"

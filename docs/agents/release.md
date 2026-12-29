@@ -31,6 +31,10 @@ pnpm release patch|minor|major [--pre alpha|beta|rc]
 | `0.0.5`         | `pnpm release patch --pre alpha` | `0.0.6-alpha.0`                             |
 | `0.0.5-alpha.4` | `pnpm release patch --pre alpha` | `0.0.5-alpha.5`                             |
 | `0.0.5-alpha.4` | `pnpm release patch --pre beta`  | `0.0.5-beta.0`                              |
+| `0.0.5-alpha.4` | `pnpm release minor --pre alpha` | `0.1.0-alpha.0`                             |
+| `0.0.5-alpha.4` | `pnpm release major --pre rc`    | `1.0.0-rc.0`                                |
+
+`--pre` cannot be combined with an explicit SemVer argument.
 
 ## Publishing
 
