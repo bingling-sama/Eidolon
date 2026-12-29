@@ -102,8 +102,11 @@ test("reduced motion starts paused and leaves the canvas unchanged", async ({ pa
 
   await expect(page.locator("#btn-play")).toHaveAttribute("title", "Play Animation");
   const position = await page.locator("#input-playback-position").inputValue();
+  // Let the paused render settle before the first capture so the byte comparison
+  // does not race the initial frame.
+  await page.waitForTimeout(500);
   const firstFrame = await canvasShot(page);
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(500);
   const laterFrame = await canvasShot(page);
 
   expect(laterFrame.equals(firstFrame)).toBe(true);
