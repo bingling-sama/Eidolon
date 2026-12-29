@@ -31,6 +31,8 @@ pub enum AppError {
     FetchError(String),
     /// A [`EidolonError`] surfaced by the core, mapped by variant to a status code.
     Core(EidolonError),
+    /// A required API key is missing or invalid.
+    Unauthorized(String),
     /// The render queue is full; the client should retry later.
     QueueFull,
     /// No render worker is currently available.
@@ -56,6 +58,7 @@ impl AppError {
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::FetchError(_) => StatusCode::BAD_GATEWAY,
             AppError::Core(e) => core_status(e),
+            AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             AppError::QueueFull | AppError::WorkersUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -85,6 +88,11 @@ impl AppError {
                 field: None,
             },
             AppError::Core(e) => core_body(e),
+            AppError::Unauthorized(message) => ErrorBody {
+                code: "unauthorized",
+                message,
+                field: None,
+            },
             AppError::QueueFull => ErrorBody {
                 code: "queue_full",
                 message: "Server is busy, queue is full".to_string(),
@@ -272,6 +280,10 @@ mod tests {
         assert_eq!(
             AppError::FetchError("x".into()).status(),
             StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            AppError::Unauthorized("x".into()).status(),
+            StatusCode::UNAUTHORIZED
         );
         assert_eq!(
             AppError::QueueFull.status(),

@@ -1,25 +1,37 @@
-use std::num::NonZeroUsize;
+use std::collections::HashSet;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::{
-    extract::{Path, State},
+    extract::State,
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
+};
+use eidolon_core::{
+    animation::{AnimationPreset, LoopMode},
+    back_equipment::BackEquipmentKind,
+    body::SkinType,
+    camera::{Projection, ViewPreset},
+    output::StaticFormat,
+    spec::{SceneSpec, SpecOverrides},
 };
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::oneshot;
 
 use crate::error::{AppError, Json, Query};
-use crate::fetcher::{acquire_slot, download_slots, ByteBudget, TextureFetcher};
-use crate::model::{RenderQuery, SceneCharacterQuery, SceneRenderQuery};
-use crate::worker::{JobPayload, RenderJob, RenderMode, RenderWorkerPool, SceneCharacterTextures};
+use crate::fetcher::{GlobalByteBudget, SceneLimits, TextureFetcher};
+use crate::resolver::{apply_auto_skin_types, resolve_spec_textures};
+use crate::translate::{single_skin_spec, spec, viewport};
+use crate::worker::{JobPayload, RenderJob, RenderWorkerPool};
 
 pub struct AppState {
     pub fetcher: TextureFetcher,
     pub worker_pool: RenderWorkerPool,
     pub scene_limits: SceneLimits,
+    pub byte_budget: GlobalByteBudget,
+    pub api_keys: Option<Arc<HashSet<String>>>,
     pub start_time: Instant,
 }
 
@@ -30,174 +42,198 @@ pub async fn root_handler() -> impl IntoResponse {
     }))
 }
 
+/// Flat camelCase query parameters for `GET /render`, mapped onto [`SpecOverrides`] via
+/// [`SceneSpec::with_overrides`]. No snake_case aliases are accepted.
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RenderQuery {
+    pub texture: Option<String>,
+    pub skin_type: Option<String>,
+    pub posture: Option<String>,
+    pub loop_mode: Option<String>,
+    pub nametag: Option<String>,
+    pub cape: Option<String>,
+    pub elytra: Option<String>,
+
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+
+    pub yaw: Option<f32>,
+    pub pitch: Option<f32>,
+    pub zoom: Option<f32>,
+    pub projection: Option<String>,
+    pub view_preset: Option<String>,
+
+    pub format: Option<String>,
+}
+
+impl RenderQuery {
+    /// Whether the single character's skin type must be auto-detected from its fetched texture.
+    pub fn auto_skin_type(&self) -> bool {
+        self.skin_type.is_none()
+    }
+
+    pub fn resolve_format(&self) -> Result<StaticFormat, AppError> {
+        parse_format(self.format.as_deref())
+    }
+
+    fn to_overrides(&self) -> Result<SpecOverrides, AppError> {
+        let mut overrides = SpecOverrides::default();
+        overrides.camera.yaw = self.yaw;
+        overrides.camera.pitch = self.pitch;
+        overrides.camera.zoom = self.zoom;
+        overrides.camera.projection = self
+            .projection
+            .as_deref()
+            .map(|value| Projection::from_str(value.trim()).map_err(|_| invalid_enum("projection", value, "perspective or orthographic")))
+            .transpose()?;
+        overrides.camera.view_preset = self
+            .view_preset
+            .as_deref()
+            .map(|value| ViewPreset::from_str(value.trim()).map_err(|_| invalid_enum("viewPreset", value, "front, back, left, right, top, or isometric")))
+            .transpose()?;
+
+        if let Some(value) = self.skin_type.as_deref() {
+            overrides.character.skin_type = Some(
+                SkinType::from_str(value.trim())
+                    .map_err(|_| invalid_enum("skinType", value, "classic or slim"))?,
+            );
+        }
+        if let Some(value) = self.posture.as_deref() {
+            overrides.character.posture = Some(
+                AnimationPreset::from_str(value.trim())
+                    .map_err(|_| invalid_enum("posture", value, "idle, walk, run, wave, or fly"))?,
+            );
+        }
+        if let Some(value) = self.loop_mode.as_deref() {
+            overrides.character.loop_mode = Some(
+                LoopMode::from_str(value.trim())
+                    .map_err(|_| invalid_enum("loopMode", value, "loop or once"))?,
+            );
+        }
+        overrides.character.nametag = self.nametag.clone().filter(|v| !v.trim().is_empty());
+
+        if let Some(cape) = self.cape.as_deref().filter(|v| !v.trim().is_empty()) {
+            overrides.character.back_equipment = Some(spec(json!({
+                "texture": cape,
+                "kind": BackEquipmentKind::Cape
+            })));
+        } else if let Some(elytra) = self.elytra.as_deref().filter(|v| !v.trim().is_empty()) {
+            overrides.character.back_equipment = Some(spec(json!({
+                "texture": elytra,
+                "kind": BackEquipmentKind::Elytra
+            })));
+        }
+
+        Ok(overrides)
+    }
+}
+
+fn invalid_enum(field: &'static str, value: &str, expected: &str) -> AppError {
+    AppError::BadRequest(format!("Invalid {field} '{value}', expected {expected}"))
+}
+
+fn parse_format(raw: Option<&str>) -> Result<StaticFormat, AppError> {
+    match raw.map(str::trim).filter(|value| !value.is_empty()) {
+        None => Ok(StaticFormat::Png),
+        Some(value) => StaticFormat::from_str(value)
+            .map_err(|_| AppError::BadRequest(format!("Invalid format '{value}', expected 'png' or 'webp'"))),
+    }
+}
+
+/// `?format=webp` on POST endpoints.
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FormatQuery {
+    pub format: Option<String>,
+}
+
 pub async fn render_get_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<RenderQuery>,
 ) -> Result<Response, AppError> {
-    handle_render(state, query, RenderMode::Single, true).await
+    let texture = query
+        .texture
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| AppError::BadRequest("Missing required 'texture' parameter".to_string()))?;
+
+    let format = query.resolve_format()?;
+    let auto_skin_type = query.auto_skin_type();
+    let overrides = query.to_overrides()?;
+    let vp = viewport(query.width.unwrap_or(512), query.height.unwrap_or(512));
+    let spec = single_skin_spec(texture, vp).with_overrides(overrides);
+
+    render_spec(state, spec, vec![auto_skin_type], format, true).await
 }
 
 pub async fn render_post_handler(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(query): Query<RenderQuery>,
-    body: axum::body::Bytes,
+    Query(query): Query<FormatQuery>,
+    Json(spec): Json<SceneSpec>,
 ) -> Result<Response, AppError> {
-    let resolved_query = parse_post_query(query, &headers, body)?;
-    handle_render(state, resolved_query, RenderMode::Single, false).await
+    let format = parse_format(query.format.as_deref())?;
+    let auto = vec![false; spec.characters.len()];
+    render_spec(state, spec, auto, format, false).await
 }
 
-fn parse_post_query(
-    query: RenderQuery,
-    headers: &HeaderMap,
-    bytes: axum::body::Bytes,
-) -> Result<RenderQuery, AppError> {
-    if bytes.is_empty() {
-        return Ok(query);
-    }
-    let content_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("");
-    let trimmed = bytes.iter().find(|&&b| !b.is_ascii_whitespace());
-    if content_type.contains("application/json") || trimmed == Some(&b'{') {
-        // Deserialize via an explicit `Deserializer` to keep serde_json's
-        // recursion limit (default 128), which rejects deeply nested input
-        // that could otherwise exhaust the stack.
-        let mut de = serde_json::Deserializer::from_slice(&bytes);
-        let body_q = RenderQuery::deserialize(&mut de)
-            .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
-        de.end()
-            .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
-        Ok(query.merge_with(body_q))
-    } else {
-        // Parse as application/x-www-form-urlencoded
-        let body_str = std::str::from_utf8(&bytes)
-            .map_err(|e| AppError::BadRequest(format!("Invalid UTF-8 body: {e}")))?;
-        let uri = format!("/?{body_str}")
-            .parse()
-            .map_err(|e| AppError::BadRequest(format!("Invalid form query format: {e}")))?;
-        match axum::extract::Query::<RenderQuery>::try_from_uri(&uri) {
-            Ok(axum::extract::Query(form_q)) => Ok(query.merge_with(form_q)),
-            Err(e) => Err(AppError::BadRequest(format!("Invalid form body data: {e}"))),
-        }
-    }
-}
-
-fn parse_view_mode(view: &str) -> Result<RenderMode, AppError> {
-    match view.to_ascii_lowercase().as_str() {
-        "front" => Ok(RenderMode::Front),
-        "back" => Ok(RenderMode::Back),
-        "both" => Ok(RenderMode::Both),
-        other => Err(AppError::BadRequest(format!(
-            "Invalid view '{other}', expected 'front', 'back', or 'both'"
-        ))),
-    }
-}
-
-/// Handler for GET /url/image/:view (front, back, both)
-pub async fn url_image_get_handler(
+pub async fn render_scene_handler(
     State(state): State<Arc<AppState>>,
-    Path(view): Path<String>,
-    Query(mut query): Query<RenderQuery>,
+    Query(query): Query<FormatQuery>,
+    Json(spec): Json<SceneSpec>,
 ) -> Result<Response, AppError> {
-    let mode = parse_view_mode(&view)?;
-    query.format = Some("png".to_string());
-    handle_render(state, query, mode, true).await
+    let format = parse_format(query.format.as_deref())?;
+    let auto = vec![false; spec.characters.len()];
+    render_spec(state, spec, auto, format, false).await
 }
 
-/// Handler for POST /url/image/:view
-pub async fn url_image_post_handler(
-    State(state): State<Arc<AppState>>,
-    Path(view): Path<String>,
-    headers: HeaderMap,
-    Query(query): Query<RenderQuery>,
-    body: axum::body::Bytes,
+/// Shared path for the native SceneSpec endpoints: validate, fetch textures, auto-detect any
+/// flagged skin types, submit to a render worker, and return the encoded image.
+async fn render_spec(
+    state: Arc<AppState>,
+    mut spec: SceneSpec,
+    auto_skin_types: Vec<bool>,
+    format: StaticFormat,
+    cacheable: bool,
 ) -> Result<Response, AppError> {
-    let mode = parse_view_mode(&view)?;
-    let mut resolved_query = parse_post_query(query, &headers, body)?;
-    resolved_query.format = Some("png".to_string());
-    handle_render(state, resolved_query, mode, false).await
+    let start = Instant::now();
+
+    // Reject a malformed spec before fetching any textures for it.
+    spec.validate().map_err(AppError::Core)?;
+
+    let resolved =
+        resolve_spec_textures(&state.fetcher, &state.byte_budget, state.scene_limits, &spec).await?;
+    apply_auto_skin_types(&mut spec, &auto_skin_types, &resolved);
+
+    let (tx, rx) = oneshot::channel();
+    let job = RenderJob {
+        payload: JobPayload::Scene {
+            spec,
+            textures: resolved,
+            format,
+        },
+        responder: tx,
+    };
+    state.worker_pool.submit(job)?;
+
+    let (bytes, content_type) = rx
+        .await
+        .map_err(|_| AppError::Internal("Worker dropped render task".to_string()))??;
+
+    let elapsed_ms = start.elapsed().as_millis();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
+    headers.insert(
+        header::CACHE_CONTROL,
+        cache_control_header(cacheable).parse().unwrap(),
+    );
+    headers.insert("X-Render-Time-Ms", elapsed_ms.to_string().parse().unwrap());
+
+    Ok((StatusCode::OK, headers, bytes).into_response())
 }
 
-/// Handler for GET /url/json/all
-pub async fn url_json_all_handler(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<RenderQuery>,
-) -> Result<Response, AppError> {
-    handle_render(state, query, RenderMode::JsonAll, true).await
-}
-
-#[derive(Debug, serde::Deserialize)]
-pub struct UsernameQuery {
-    pub name: Option<String>,
-    #[serde(flatten)]
-    pub render_query: RenderQuery,
-}
-
-/// Handler for GET /mojang/image/:view?name=...
-pub async fn mojang_image_handler(
-    State(state): State<Arc<AppState>>,
-    Path(view): Path<String>,
-    Query(query): Query<UsernameQuery>,
-) -> Result<Response, AppError> {
-    let mode = parse_view_mode(&view)?;
-    let name = query
-        .name
-        .as_deref()
-        .filter(|n| !n.trim().is_empty())
-        .ok_or_else(|| AppError::BadRequest("Missing required 'name' parameter".to_string()))?;
-
-    let (skin_url, cape_url, official_name, is_slim) =
-        state.fetcher.resolve_mojang_player(name).await?;
-    let mut rq = query.render_query;
-    rq.skin_url = Some(skin_url);
-    if rq.cape_url.is_none() {
-        rq.cape_url = cape_url;
-    }
-    if rq.nametag.is_none() {
-        rq.nametag = Some(official_name);
-    }
-    if rq.slim.is_none() {
-        rq.slim = Some(is_slim);
-    }
-    rq.format = Some("png".to_string());
-    handle_render(state, rq, mode, true).await
-}
-
-/// Handler for GET /littleskin/image/:view?name=...
-pub async fn littleskin_image_handler(
-    State(state): State<Arc<AppState>>,
-    Path(view): Path<String>,
-    Query(query): Query<UsernameQuery>,
-) -> Result<Response, AppError> {
-    let mode = parse_view_mode(&view)?;
-    let name = query
-        .name
-        .as_deref()
-        .filter(|n| !n.trim().is_empty())
-        .ok_or_else(|| AppError::BadRequest("Missing required 'name' parameter".to_string()))?;
-
-    let (skin_url, cape_url, official_name, is_slim) =
-        state.fetcher.resolve_littleskin_player(name).await?;
-    let mut rq = query.render_query;
-    rq.skin_url = Some(skin_url);
-    if rq.cape_url.is_none() {
-        rq.cape_url = cape_url;
-    }
-    if rq.nametag.is_none() {
-        rq.nametag = Some(official_name);
-    }
-    if rq.slim.is_none() {
-        rq.slim = Some(is_slim);
-    }
-    rq.format = Some("png".to_string());
-    handle_render(state, rq, mode, true).await
-}
-
-/// Cache-Control for render responses. Responses to POST renders depend on
-/// the request body (skinUrl/capeUrl/pose), so shared caches keyed only on
-/// the URL must not store and replay them across different bodies.
+/// Cache-Control for render responses. Responses to POST renders depend on the request body, so
+/// shared caches keyed only on the URL must not store and replay them across different bodies.
 fn cache_control_header(cacheable: bool) -> &'static str {
     if cacheable {
         "public, max-age=86400"
@@ -206,211 +242,11 @@ fn cache_control_header(cacheable: bool) -> &'static str {
     }
 }
 
-async fn handle_render(
-    state: Arc<AppState>,
-    query: RenderQuery,
-    mode: RenderMode,
-    cacheable: bool,
-) -> Result<Response, AppError> {
-    let start = Instant::now();
-
-    let skin_target = query
-        .resolved_skin_url()
-        .ok_or_else(|| AppError::BadRequest("Missing required 'skinUrl' parameter".to_string()))?;
-
-    let cape_target = query.resolved_cape_url();
-    let elytra_target = query.resolved_elytra_url();
-
-    // Fetch required skin texture and optional accessories concurrently
-    let skin_fut = state.fetcher.fetch(skin_target);
-    let cape_fut = async {
-        match cape_target {
-            Some(t) => state.fetcher.fetch(t).await.map(Some),
-            None => Ok(None),
-        }
-    };
-    let elytra_fut = async {
-        match elytra_target {
-            Some(t) => state.fetcher.fetch(t).await.map(Some),
-            None => Ok(None),
-        }
-    };
-
-    let (skin_res, cape_res, elytra_res) = tokio::join!(skin_fut, cape_fut, elytra_fut);
-    let skin_bytes = skin_res?;
-    let cape_bytes = cape_res?;
-    let elytra_bytes = elytra_res?;
-
-    let (tx, rx) = oneshot::channel();
-    let job = RenderJob {
-        payload: crate::worker::JobPayload::Single {
-            skin_bytes,
-            cape_bytes,
-            elytra_bytes,
-            query: Box::new(query),
-            mode,
-        },
-        responder: tx,
-    };
-
-    state.worker_pool.submit(job)?;
-
-    let (bytes, content_type) = rx
-        .await
-        .map_err(|_| AppError::Internal("Worker dropped render task".to_string()))??;
-
-    let elapsed_ms = start.elapsed().as_millis();
-
-    let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
-    // JsonAll carries user-provided URLs/values and is never cached; every
-    // other mode is only publicly cacheable for GET renders.
-    let cache_control = cache_control_header(cacheable && mode != RenderMode::JsonAll);
-    headers.insert(header::CACHE_CONTROL, cache_control.parse().unwrap());
-    headers.insert("X-Render-Time-Ms", elapsed_ms.to_string().parse().unwrap());
-
-    Ok((StatusCode::OK, headers, bytes).into_response())
-}
-
-/// Maximum number of characters allowed in a single scene render request.
-const MAX_SCENE_CHARACTERS: usize = 64;
-
-/// Bounds of what a single scene request may fetch.
-#[derive(Clone, Copy, Debug)]
-pub struct SceneLimits {
-    /// Textures fetched at a time, so that one scene cannot take every download slot.
-    pub concurrent_downloads: NonZeroUsize,
-    /// Combined size of all textures.
-    pub max_mb: NonZeroUsize,
-}
-
-impl Default for SceneLimits {
-    fn default() -> Self {
-        Self {
-            concurrent_downloads: NonZeroUsize::new(8).unwrap(),
-            max_mb: NonZeroUsize::new(64).unwrap(),
-        }
-    }
-}
-
-/// Fetch the textures of all `characters`, in order. Stops at the first failure, which includes
-/// exceeding `limits.max_mb`.
-async fn fetch_scene_textures(
-    fetcher: &TextureFetcher,
-    limits: SceneLimits,
-    characters: &[SceneCharacterQuery],
-) -> Result<Vec<SceneCharacterTextures>, AppError> {
-    let slots = download_slots(limits.concurrent_downloads);
-    let budget = Arc::new(ByteBudget::new(limits.max_mb));
-
-    // Reject an incomplete request before fetching anything for it.
-    let mut targets = Vec::with_capacity(characters.len());
-    for character in characters {
-        let skin = character.resolved_skin_url().ok_or_else(|| {
-            AppError::BadRequest("Each character must have a 'skin' or 'skinUrl'".to_string())
-        })?;
-        targets.push((
-            skin.to_string(),
-            character.resolved_cape_url().map(str::to_string),
-            character.resolved_elytra_url().map(str::to_string),
-        ));
-    }
-
-    // Returning early drops the set, which aborts the fetches still running.
-    let mut fetches = tokio::task::JoinSet::new();
-    for (idx, (skin, cape, elytra)) in targets.into_iter().enumerate() {
-        let query = characters[idx].clone();
-        let (fetcher, slots, budget) = (fetcher.clone(), slots.clone(), budget.clone());
-        fetches.spawn(async move {
-            let (fetcher, slots, budget) = (&fetcher, &slots, &budget);
-            let fetch = |target: String| async move {
-                let _slot = acquire_slot(slots).await?;
-                fetcher.fetch_within(&target, budget).await
-            };
-            let fetch_optional = |target: Option<String>| async move {
-                match target {
-                    Some(target) => fetch(target).await.map(Some),
-                    None => Ok(None),
-                }
-            };
-            let (skin_bytes, cape_bytes, elytra_bytes) =
-                tokio::try_join!(fetch(skin), fetch_optional(cape), fetch_optional(elytra))?;
-            let textures = SceneCharacterTextures {
-                skin_bytes,
-                cape_bytes,
-                elytra_bytes,
-                query,
-            };
-            Ok::<_, AppError>((idx, textures))
-        });
-    }
-
-    let mut fetched = Vec::with_capacity(characters.len());
-    while let Some(result) = fetches.join_next().await {
-        fetched.push(result.map_err(|e| AppError::Internal(format!("Fetch task failed: {e}")))??);
-    }
-    fetched.sort_unstable_by_key(|(idx, _)| *idx);
-    Ok(fetched.into_iter().map(|(_, textures)| textures).collect())
-}
-
-pub async fn render_scene_handler(
-    State(state): State<Arc<AppState>>,
-    Json(query): Json<SceneRenderQuery>,
-) -> Result<Response, AppError> {
-    let start = Instant::now();
-
-    if query.characters.is_empty() {
-        return Err(AppError::BadRequest(
-            "Scene must contain at least one character in 'characters'".to_string(),
-        ));
-    }
-
-    // Bound the allocations and the number of fetches below.
-    let num_characters = query.characters.len();
-    if num_characters > MAX_SCENE_CHARACTERS {
-        return Err(AppError::BadRequest(format!(
-            "Scene contains {num_characters} characters, maximum is {MAX_SCENE_CHARACTERS}"
-        )));
-    }
-
-    let scene_characters =
-        fetch_scene_textures(&state.fetcher, state.scene_limits, &query.characters).await?;
-
-    let (tx, rx) = oneshot::channel();
-    let job = RenderJob {
-        payload: JobPayload::Scene {
-            characters: scene_characters,
-            query: Box::new(query),
-        },
-        responder: tx,
-    };
-
-    state.worker_pool.submit(job)?;
-
-    let (bytes, content_type) = rx
-        .await
-        .map_err(|_| AppError::Internal("Worker dropped render task".to_string()))??;
-
-    let elapsed_ms = start.elapsed().as_millis();
-
-    let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
-    headers.insert(
-        header::CACHE_CONTROL,
-        cache_control_header(false).parse().unwrap(),
-    );
-    headers.insert("X-Render-Time-Ms", elapsed_ms.to_string().parse().unwrap());
-
-    Ok((StatusCode::OK, headers, bytes).into_response())
-}
-
 pub async fn health_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let alive = state.worker_pool.alive_workers();
     let uptime_secs = state.start_time.elapsed().as_secs();
 
     if alive == 0 {
-        // All workers either failed to initialize or exited; report the
-        // service as unavailable instead of claiming health (issue #50).
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(json!({
@@ -440,12 +276,57 @@ mod tests {
 
     #[test]
     fn cache_control_policy_for_get_and_post_renders() {
-        // GET renders may be cached publicly; POST renders depend on the
-        // request body and must never be stored by shared caches.
         assert_eq!(cache_control_header(true), "public, max-age=86400");
         assert_eq!(
             cache_control_header(false),
             "no-store, no-cache, must-revalidate"
         );
+    }
+
+    #[test]
+    fn format_parses_strictly() {
+        assert_eq!(parse_format(None).unwrap(), StaticFormat::Png);
+        assert_eq!(parse_format(Some("png")).unwrap(), StaticFormat::Png);
+        assert_eq!(parse_format(Some("WEBP")).unwrap(), StaticFormat::WebP);
+        assert!(parse_format(Some("gif")).is_err());
+    }
+
+    #[test]
+    fn render_query_unknown_fields_are_rejected() {
+        let query = "texture=a&skin_type=slim&bogus=1";
+        let parsed = serde_urlencoded::from_str::<RenderQuery>(query);
+        assert!(parsed.is_err(), "deny_unknown_fields must reject 'bogus'");
+    }
+
+    #[test]
+    fn render_query_maps_onto_spec_overrides() {
+        let query: RenderQuery = serde_urlencoded::from_str(
+            "texture=skin:a&skinType=slim&posture=wave&loopMode=once&yaw=42&cape=cape:a&nametag=Steve",
+        )
+        .unwrap();
+        assert!(!query.auto_skin_type(), "skinType is explicit");
+        let overrides = query.to_overrides().unwrap();
+        assert_eq!(overrides.character.skin_type, Some(SkinType::Slim));
+        assert_eq!(overrides.character.posture, Some(AnimationPreset::Wave));
+        assert_eq!(overrides.character.loop_mode, Some(LoopMode::Once));
+        assert_eq!(overrides.camera.yaw, Some(42.0));
+        let be = overrides.character.back_equipment.unwrap();
+        assert_eq!(be.kind, BackEquipmentKind::Cape);
+        assert_eq!(be.texture, "cape:a");
+    }
+
+    #[test]
+    fn render_query_rejects_invalid_enums() {
+        for (field, value) in [
+            ("skinType", "wide"),
+            ("posture", "dance"),
+            ("loopMode", "sometimes"),
+            ("projection", "fisheye"),
+            ("viewPreset", "bottom"),
+        ] {
+            let query = format!("texture=a&{field}={value}");
+            let query: RenderQuery = serde_urlencoded::from_str(&query).unwrap();
+            assert!(query.to_overrides().is_err(), "{field}={value}");
+        }
     }
 }

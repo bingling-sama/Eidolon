@@ -6,7 +6,7 @@ use std::time::Duration;
 use base64::Engine;
 use moka::future::Cache;
 use reqwest::{redirect, Url};
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 use tracing::{debug, warn};
 
 use crate::error::AppError;
@@ -545,6 +545,59 @@ impl ByteBudget {
             "Textures exceed a combined size of {}MB",
             self.limit_mb
         ))
+    }
+}
+
+/// Global budget over the total bytes of textures kept alive by in-flight render requests.
+///
+/// The per-scene [`ByteBudget`] bounds one request's textures while they download; this bounds the
+/// sum of every request's resolved textures that have not been rendered yet, so a handful of
+/// large scenes cannot exhaust memory. Permits are MiB-granular: a request holds one permit per
+/// MiB of resolved texture it keeps alive, and releases them when the resolved textures are
+/// dropped after the render completes. This replaces a pure queue-length limit with a
+/// byte-weighted one.
+#[derive(Clone)]
+pub struct GlobalByteBudget {
+    permits: Arc<Semaphore>,
+}
+
+const BYTES_PER_PERMIT: usize = 1024 * 1024;
+
+impl GlobalByteBudget {
+    pub fn new(max_mb: NonZeroUsize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(
+                max_mb.get().min(Semaphore::MAX_PERMITS).max(1),
+            )),
+        }
+    }
+
+    /// Reserve `bytes` worth of the global budget, returning a permit held until it is dropped.
+    pub async fn reserve(&self, bytes: usize) -> Result<OwnedSemaphorePermit, AppError> {
+        let permits = bytes.div_ceil(BYTES_PER_PERMIT).max(1) as u32;
+        self.permits
+            .clone()
+            .acquire_many_owned(permits)
+            .await
+            .map_err(|_| AppError::Internal("texture byte budget closed".to_string()))
+    }
+}
+
+/// Bounds of what a single scene request may fetch.
+#[derive(Clone, Copy, Debug)]
+pub struct SceneLimits {
+    /// Textures fetched at a time, so that one scene cannot take every download slot.
+    pub concurrent_downloads: NonZeroUsize,
+    /// Combined size of all textures.
+    pub max_mb: NonZeroUsize,
+}
+
+impl Default for SceneLimits {
+    fn default() -> Self {
+        Self {
+            concurrent_downloads: NonZeroUsize::new(8).unwrap(),
+            max_mb: NonZeroUsize::new(64).unwrap(),
+        }
     }
 }
 
