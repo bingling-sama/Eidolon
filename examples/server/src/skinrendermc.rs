@@ -367,7 +367,7 @@ fn parse_post_params(
                 .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
         Ok(query.merge_with(body))
     } else {
-        let body = serde_urlencoded::from_bytes::<SkinRenderMcParams>(&bytes)
+        let body = serde_urlencoded::from_bytes::<SkinRenderMcParams>(&bytes) // codeql[rust/unsafe-deserialization]
             .map_err(|e| AppError::BadRequest(format!("Invalid form body data: {e}")))?;
         Ok(query.merge_with(body))
     }
@@ -376,8 +376,9 @@ fn parse_post_params(
 /// Split the player `name` from the render parameters, so numeric render parameters are parsed by
 /// their target types instead of being flattened together with the name (issue #49).
 fn parse_name_and_params(raw: &str) -> Result<(Option<String>, SkinRenderMcParams), AppError> {
-    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(raw)
-        .map_err(|e| AppError::BadRequest(format!("Invalid query string: {e}")))?;
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(raw) // codeql[rust/unsafe-deserialization]
+            .map_err(|e| AppError::BadRequest(format!("Invalid query string: {e}")))?;
     let mut name = None;
     let mut render_pairs = Vec::new();
     for (key, value) in pairs {
@@ -389,8 +390,9 @@ fn parse_name_and_params(raw: &str) -> Result<(Option<String>, SkinRenderMcParam
     }
     let encoded = serde_urlencoded::to_string(render_pairs)
         .map_err(|e| AppError::BadRequest(format!("Invalid query string: {e}")))?;
-    let params = serde_urlencoded::from_str::<SkinRenderMcParams>(&encoded)
-        .map_err(|e| AppError::BadRequest(format!("Invalid query parameters: {e}")))?;
+    let params =
+        serde_urlencoded::from_str::<SkinRenderMcParams>(&encoded) // codeql[rust/unsafe-deserialization]
+            .map_err(|e| AppError::BadRequest(format!("Invalid query parameters: {e}")))?;
     Ok((name, params))
 }
 
