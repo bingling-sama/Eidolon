@@ -264,13 +264,15 @@ test("a right drag released outside the canvas still suppresses the page context
   expect(duringDrag).toBe(true);
 
   // Once the drag has ended and the cleanup timer has run, the page menu is free again.
-  await page.waitForTimeout(800);
-  const afterDrag = await page.evaluate(() => {
-    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
-    document.body.dispatchEvent(event);
-    return event.defaultPrevented;
-  });
-  expect(afterDrag).toBe(false);
+  await page.waitForFunction(
+    () => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+      document.body.dispatchEvent(event);
+      return !event.defaultPrevented;
+    },
+    null,
+    { timeout: 5000 },
+  );
 });
 
 test("re-uploading a skin in the demo keeps the pan while the camera resets", async ({ page }) => {

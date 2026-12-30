@@ -779,6 +779,8 @@ test("replacing, switching, clearing, and failing a background keeps the table c
   const result = await withRenderer(page, (args) => {
     const { renderer, skin } = window.__scene_test;
     const bg = new Uint8Array(args.background);
+    // A character keeps the scene non-empty so the round-trip loadScene passes validation.
+    renderer.addCharacter(skin, "classic");
 
     // An invalid image must fail and leave the previous background intact.
     let decodeError = null;
