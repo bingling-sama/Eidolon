@@ -9,7 +9,7 @@ model loading, frame rendering, and rendered-output policy.
 Eidolon is structured as a Cargo + pnpm monorepo:
 
 - `crates/core` (`eidolon-core`): Pure rendering engine library.
-  - `src/lib.rs` exposes core modules: `animation`, `assets`, `back_equipment`, `background`, `body`, `camera`, `character`, `classifier`, `constants`, `converter`, `error`, `model`, `output`, `renderer`, `scene`.
+  - `src/lib.rs` exposes core modules: `animation`, `assets`, `back_equipment`, `background`, `body`, `camera`, `character`, `check`, `classifier`, `constants`, `converter`, `error`, `model`, `output`, `renderer`, `scene`, `visibility`.
   - `src/animation.rs` provides stateless `AnimationPreset` sampling, stateful playback (`SceneAnimation`, whose characters share an `AnimationClock`), and deterministic `AnimationSchedule` frame times.
   - `src/classifier.rs` provides texture inspection, HD scale detection, and auto-classification (`inspect_texture`, `classify_texture`).
   - `src/output.rs` owns output intent, path resolution, format validation, timing, encoding, and file writing (PNG, WebP, GIF, APNG, AVIF).
@@ -21,7 +21,7 @@ Eidolon is structured as a Cargo + pnpm monorepo:
   - `src/scene.rs` defines `Scene` containing multiple `Character` entities, scene AABB calculation, and `auto_frame_camera`.
   - `src/model.rs` loads the classic and slim OBJ meshes from `resources/`. Supports loading from file path or in-memory bytes.
   - `src/converter.rs` implements single-layer to double-layer skin atlas conversion.
-  - Private `src/cape.rs` and `src/elytra.rs` build Renderer-owned geometry using skinview3d atlas mappings.
+  - Private `src/model/cape.rs` and `src/model/elytra.rs` build Renderer-owned geometry using skinview3d atlas mappings.
   - Private `src/texture.rs` uploads PNG atlases and expands legacy single-layer Skins when required.
   - `src/renderer/` contains the shared `wgpu` renderer split into submodules:
     - `mod.rs` — `Renderer` struct: headless + windowed creation, single-pass multi-character rendering with dynamic uniform chunking, public API.
@@ -32,7 +32,7 @@ Eidolon is structured as a Cargo + pnpm monorepo:
     - `uniforms.rs` — per-body-part uniform data, dynamic uniform buffer chunking (up to 16 characters per chunk), `PART_CONFIGS` with `PartId` enum for draw-order safety.
   - `benches/performance_benchmark.rs` defines Criterion benchmark suites for resolution scaling, scene variations, asset loading, image processing, animation sampling, and static/animated exports.
 - `crates/cli` (`eidolon-cli`): Command line interface binary (`eidolon`).
-  - `src/main.rs`: Lightweight 31-line entry point initializing logger and dispatching parsed CLI subcommands.
+  - `src/main.rs`: Lightweight 57-line entry point initializing logger and dispatching parsed CLI subcommands.
   - `src/args.rs`: Clap argument structs and enums (`Cli`, `Command`, `SceneArgs`, `ViewportArgs`, `RenderAnimationArgs`).
   - `src/commands.rs`: Execution handlers for `render`, `convert`, and `identify` subcommands, including `--scene-config` support.
   - `src/preview.rs`: Desktop interactive window loop with `winit` and `wgpu` surface presentation, shared playback clock, and character selection.
@@ -112,7 +112,7 @@ Textures are sampled with nearest filtering so Minecraft skin pixels stay crisp.
 ## Coordinate And Angle Conventions
 
 - **Camera**: yaw and pitch are degrees. `yaw` orbits around the Y axis (0° = front-right, 180° = front). `pitch` is measured from horizontal (90° = level). The eye orbits `Camera::target` (`(0, 1, 0)` by default) at a constant radius.
-- **Camera scale** (CLI: `--cam-zoom`): positive. Larger = closer, implemented as a lens zoom:
+- **Camera zoom** (CLI: `--cam-zoom`): positive. Larger = closer, implemented as a lens zoom:
   the orbit radius stays fixed and the field of view narrows (clamped to 1-120 degrees).
 - **Posture**: all joint angles are degrees. 0° = neutral (no rotation from the model's bind pose). Positive yaw turns the head right. Positive pitch tilts the head up / swings limbs forward.
 - **Elytra posture**: the mirrored pair rotates around the central upper-back attachment at `(0, 1.5, 0.125)`. Pitch is shared; yaw and roll describe the left side and are mirrored on the right. Local XYZ Euler angles use the upstream `Rz × Ry × Rx` matrix order. `FLYING` uses 20° pitch and a 60° spread.
@@ -127,19 +127,20 @@ The renderer draws six body parts in a fixed order: Head → Right Arm → Left 
 
 The public API returns `EidolonError` (not `Box<dyn Error>`). Variants:
 
-| Variant                       | Source                                              |
-| ----------------------------- | --------------------------------------------------- |
-| `Io(std::io::Error)`          | File I/O failures                                   |
-| `Gpu(String)`                 | Adapter, device, pipeline, or buffer failures       |
-| `Model(String)`               | Missing or malformed OBJ model parts                |
-| `Texture(String)`             | Skin PNG decode or upload failures                  |
-| `Conversion(String)`          | Single→double layer conversion errors               |
-| `InvalidPath(String)`         | Null bytes or unresolvable paths                    |
-| `Output(String)`              | Output validation, encoding, or write failures      |
-| `Surface(wgpu::SurfaceError)` | Window surface acquisition or presentation failures |
-| `InvalidValue(String)`        | An argument outside the accepted set or range       |
-| `NotFound(String)`            | A referenced entity, such as a character ID         |
-| `InvalidState(String)`        | An operation not possible in the current state      |
+| Variant                    | Source                                              |
+| -------------------------- | --------------------------------------------------- |
+| `Io(std::io::Error)`       | File I/O failures                                   |
+| `Image(image::ImageError)` | Image decoding or processing failures               |
+| `Gpu(String)`              | Adapter, device, pipeline, or buffer failures       |
+| `Model(String)`            | Missing or malformed OBJ model parts                |
+| `Texture(String)`          | Skin PNG decode or upload failures                  |
+| `Conversion(String)`       | Single→double layer conversion errors               |
+| `InvalidPath(String)`      | Null bytes or unresolvable paths                    |
+| `Output(String)`           | Output validation, encoding, or write failures      |
+| `Surface(SurfaceError)`    | Window surface acquisition or presentation failures |
+| `InvalidValue(String)`     | An argument outside the accepted set or range       |
+| `NotFound(String)`         | A referenced entity, such as a character ID         |
+| `InvalidState(String)`     | An operation not possible in the current state      |
 
 Internal `pub(crate)` functions in `readback.rs` and `uniforms.rs` also use `EidolonError`. The WASM
 bindings return it as well; JavaScript receives its message.

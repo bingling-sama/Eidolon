@@ -6,22 +6,40 @@ use crate::output_avif::validate_frame;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::output_avif::{frame_timestamp_ms, rounded_units, PreparedAvifAnimation};
 use image::{ImageFormat, RgbaImage};
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::Duration;
+
+use crate::limits::{FPS_RANGE, MAX_ANIMATION_DIMENSION, SPEED_RANGE};
 
 /// Static image formats supported by rendered output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum StaticFormat {
     Png,
+    #[cfg_attr(feature = "serde", serde(rename = "webp"))]
     WebP,
 }
 
 impl StaticFormat {
-    pub fn extension(self) -> &'static str {
+    /// Every static format, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Png, Self::WebP];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and serde.
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Png => "png",
             Self::WebP => "webp",
         }
+    }
+
+    pub fn extension(self) -> &'static str {
+        self.as_str()
     }
 
     fn image_format(self) -> ImageFormat {
@@ -45,23 +63,67 @@ impl StaticFormat {
     }
 }
 
+impl fmt::Display for StaticFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A string did not name a [`StaticFormat`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidStaticFormat;
+
+impl fmt::Display for InvalidStaticFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("expected png or webp")
+    }
+}
+
+impl std::error::Error for InvalidStaticFormat {}
+
+impl FromStr for StaticFormat {
+    type Err = InvalidStaticFormat;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "png" => Ok(Self::Png),
+            "webp" => Ok(Self::WebP),
+            _ => Err(InvalidStaticFormat),
+        }
+    }
+}
+
 /// Animated image formats supported by rendered output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum AnimationFormat {
     Gif,
+    #[cfg_attr(feature = "serde", serde(rename = "webp"))]
     WebP,
     Apng,
     Avif,
 }
 
 impl AnimationFormat {
-    pub fn extension(self) -> &'static str {
+    /// Every animated format, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Gif, Self::WebP, Self::Apng, Self::Avif];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and serde.
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Gif => "gif",
             Self::WebP => "webp",
             Self::Apng => "apng",
             Self::Avif => "avif",
         }
+    }
+
+    pub fn extension(self) -> &'static str {
+        self.as_str()
     }
 
     pub fn from_path(path: &Path) -> Result<Self, EidolonError> {
@@ -78,6 +140,38 @@ impl AnimationFormat {
             _ => Err(EidolonError::output(
                 "animation output must end in .gif, .webp, .apng, or .avif",
             )),
+        }
+    }
+}
+
+impl fmt::Display for AnimationFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A string did not name an [`AnimationFormat`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidAnimationFormat;
+
+impl fmt::Display for InvalidAnimationFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("expected gif, webp, apng, or avif")
+    }
+}
+
+impl std::error::Error for InvalidAnimationFormat {}
+
+impl FromStr for AnimationFormat {
+    type Err = InvalidAnimationFormat;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "gif" => Ok(Self::Gif),
+            "webp" => Ok(Self::WebP),
+            "apng" => Ok(Self::Apng),
+            "avif" => Ok(Self::Avif),
+            _ => Err(InvalidAnimationFormat),
         }
     }
 }
@@ -218,17 +312,17 @@ fn validate_size((width, height): (u32, u32)) -> Result<(), EidolonError> {
 }
 
 fn validate_animation(size: (u32, u32), fps: u32, speed: f32) -> Result<(), EidolonError> {
-    if size.0 > 2_048 || size.1 > 2_048 {
-        return Err(EidolonError::output(
-            "animated output dimensions must not exceed 2048 pixels",
-        ));
+    if size.0 > MAX_ANIMATION_DIMENSION || size.1 > MAX_ANIMATION_DIMENSION {
+        return Err(EidolonError::output(format!(
+            "animated output dimensions must not exceed {MAX_ANIMATION_DIMENSION} pixels"
+        )));
     }
-    if !(1..=60).contains(&fps) {
+    if !FPS_RANGE.contains(&fps) {
         return Err(EidolonError::output(
             "animation fps must be between 1 and 60",
         ));
     }
-    if !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
+    if !speed.is_finite() || !SPEED_RANGE.contains(&speed) {
         return Err(EidolonError::output(
             "animation speed must be between 0.25 and 4.0",
         ));

@@ -82,7 +82,7 @@ test("playback without looping stops at the end and play starts it over", async 
 test("the studio frames the character until the view is changed", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await loadSkin(page);
-  const scale = () => page.evaluate(() => window.__eidolon_renderer.camera_scale());
+  const scale = () => page.evaluate(() => window.__eidolon_renderer.cameraZoom());
   const framed = await scale();
   expect(framed).toBeGreaterThan(1);
 
@@ -102,8 +102,11 @@ test("reduced motion starts paused and leaves the canvas unchanged", async ({ pa
 
   await expect(page.locator("#btn-play")).toHaveAttribute("title", "Play Animation");
   const position = await page.locator("#input-playback-position").inputValue();
+  // Let the paused render settle before the first capture so the byte comparison
+  // does not race the initial frame.
+  await page.waitForTimeout(500);
   const firstFrame = await canvasShot(page);
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(500);
   const laterFrame = await canvasShot(page);
 
   expect(laterFrame.equals(firstFrame)).toBe(true);
@@ -206,7 +209,7 @@ test("skin can be uploaded and cleared with clear button", async ({ page }) => {
   await expect(page.locator("#btn-export")).toBeDisabled();
 });
 
-test("inspect_texture correctly detects texture format in browser", async ({ page }) => {
+test("inspectTexture correctly detects texture format in browser", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#result")).toHaveAttribute("data-renderer-ready", "true");
 
@@ -214,23 +217,23 @@ test("inspect_texture correctly detects texture format in browser", async ({ pag
   const bytes = Array.from(fs.readFileSync(skinPath));
 
   const report = await page.evaluate(async (imgBytes) => {
-    const { inspect_texture } = await import("/pkg/eidolon.js");
+    const { inspectTexture } = await import("/pkg/eidolon.js");
     const buf = new Uint8Array(imgBytes);
-    const rep = inspect_texture(buf);
+    const rep = inspectTexture(buf);
     return {
       kind: rep.kind,
       width: rep.width,
       height: rep.height,
-      is_hd: rep.is_hd,
-      can_auto_upgrade: rep.can_auto_upgrade,
+      isHd: rep.isHd,
+      canAutoUpgrade: rep.canAutoUpgrade,
     };
   }, bytes);
 
   expect(report.kind).toBe("skin_double_layer");
   expect(report.width).toBe(64);
   expect(report.height).toBe(64);
-  expect(report.is_hd).toBe(false);
-  expect(report.can_auto_upgrade).toBe(false);
+  expect(report.isHd).toBe(false);
+  expect(report.canAutoUpgrade).toBe(false);
 });
 
 test("export format selection updates UI and export button label", async ({ page }) => {
@@ -267,10 +270,10 @@ test("renderer captures frames in png, webp, and jpeg formats with correct magic
     if (!renderer) throw new Error("Renderer not available on window");
 
     try {
-      const png = Array.from(await renderer.capture_frame(128, 128, "png"));
-      const webp = Array.from(await renderer.capture_frame(128, 128, "webp"));
-      const jpeg = Array.from(await renderer.capture_frame(128, 128, "jpeg"));
-      const def = Array.from(await renderer.capture_frame(128, 128));
+      const png = Array.from(await renderer.captureFrame(128, 128, "png"));
+      const webp = Array.from(await renderer.captureFrame(128, 128, "webp"));
+      const jpeg = Array.from(await renderer.captureFrame(128, 128, "jpeg"));
+      const def = Array.from(await renderer.captureFrame(128, 128));
 
       return { png, webp, jpeg, def };
     } finally {

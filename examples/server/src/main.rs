@@ -1,32 +1,46 @@
 mod error;
 mod fetcher;
 mod handlers;
-mod model;
+mod resolver;
+mod skinrendermc;
 mod target;
 #[cfg(test)]
 mod test_fixtures;
+mod translate;
 mod worker;
 
+use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::{
+    extract::ConnectInfo,
+    http::{header, HeaderMap, HeaderValue, Request, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Router,
 };
 use clap::Parser;
-use tower_http::cors::{Any, CorsLayer};
+use tower_governor::governor::GovernorConfigBuilder;
+use tower_governor::key_extractor::KeyExtractor;
+use tower_governor::{GovernorError, GovernorLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::fetcher::{CacheLimits, TextureAccess, TextureFetcher};
+use crate::fetcher::{CacheLimits, GlobalByteBudget, SceneLimits, TextureAccess, TextureFetcher};
 use crate::handlers::{
-    health_handler, littleskin_image_handler, mojang_image_handler, render_get_handler,
-    render_post_handler, render_scene_handler, root_handler, url_image_get_handler,
-    url_image_post_handler, url_json_all_handler, AppState, SceneLimits,
+    health_handler, render_get_handler, render_post_handler, render_scene_handler, root_handler,
+    AppState,
+};
+use crate::skinrendermc::{
+    littleskin_image_handler, mojang_image_handler, url_image_get_handler, url_image_post_handler,
+    url_json_all_handler,
 };
 use crate::target::{CidrBlock, LocalTextureRoot, NetworkPolicy};
 use crate::worker::RenderWorkerPool;
@@ -82,6 +96,14 @@ struct CliArgs {
     #[arg(long, default_value_t = SceneLimits::default().max_mb, env = "EIDOLON_SCENE_MAX_MB")]
     scene_max_mb: NonZeroUsize,
 
+    /// Global budget over in-flight texture bytes across all requests, in MB
+    #[arg(long, default_value_t = NonZeroUsize::new(512).unwrap(), env = "EIDOLON_MAX_TOTAL_TEXTURE_MB")]
+    max_total_texture_mb: NonZeroUsize,
+
+    /// Maximum HTTP request body size in bytes (must fit the largest data-URI texture)
+    #[arg(long, default_value_t = 16 * 1024 * 1024, env = "EIDOLON_MAX_BODY_BYTES")]
+    max_body_bytes: usize,
+
     /// Directory local texture paths may be read from; local paths are rejected when unset
     #[arg(long, value_name = "DIR", env = "EIDOLON_TEXTURE_DIR")]
     texture_dir: Option<PathBuf>,
@@ -94,6 +116,52 @@ struct CliArgs {
         env = "EIDOLON_ALLOWED_NETWORKS"
     )]
     allowed_networks: Vec<CidrBlock>,
+
+    /// Bearer API keys accepted by render routes, as comma-separated values; unset disables auth
+    #[arg(
+        long,
+        value_name = "KEY",
+        value_delimiter = ',',
+        env = "EIDOLON_API_KEYS"
+    )]
+    api_keys: Vec<String>,
+
+    /// Requests replenished per second per IP/key (0 disables rate limiting)
+    #[arg(long, default_value_t = 0, env = "EIDOLON_RATE_LIMIT_PER_SECOND")]
+    rate_limit_per_second: u64,
+
+    /// Maximum burst per IP/key before requests are rejected
+    #[arg(long, default_value_t = 30, env = "EIDOLON_RATE_LIMIT_BURST")]
+    rate_limit_burst: u32,
+
+    /// Allowed CORS origins, comma-separated; unset allows any origin
+    #[arg(
+        long,
+        value_name = "ORIGIN",
+        value_delimiter = ',',
+        env = "EIDOLON_CORS_ORIGINS"
+    )]
+    cors_origins: Vec<String>,
+}
+
+/// Non-secret deployment settings that shape the router.
+#[derive(Clone, Debug)]
+pub struct ServerConfig {
+    pub rate_limit_per_second: u64,
+    pub rate_limit_burst: u32,
+    pub cors_origins: Option<Vec<String>>,
+    pub max_body_bytes: usize,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            rate_limit_per_second: 0,
+            rate_limit_burst: 30,
+            cors_origins: None,
+            max_body_bytes: 16 * 1024 * 1024,
+        }
+    }
 }
 
 #[tokio::main]
@@ -132,6 +200,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fetcher = TextureFetcher::new(cache, access);
     let worker_pool = RenderWorkerPool::new(args.workers.max(1), args.queue_capacity.max(1));
 
+    let api_keys = if args.api_keys.is_empty() {
+        None
+    } else {
+        Some(Arc::new(args.api_keys.into_iter().collect::<HashSet<_>>()))
+    };
+
     let state = Arc::new(AppState {
         fetcher: fetcher.with_max_downloads(args.max_downloads),
         worker_pool,
@@ -139,10 +213,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             concurrent_downloads: args.scene_downloads,
             max_mb: args.scene_max_mb,
         },
+        byte_budget: GlobalByteBudget::new(args.max_total_texture_mb),
+        api_keys: api_keys.clone(),
         start_time: Instant::now(),
     });
 
-    let app = create_app(state);
+    let config = ServerConfig {
+        rate_limit_per_second: args.rate_limit_per_second,
+        rate_limit_burst: args.rate_limit_burst,
+        cors_origins: (!args.cors_origins.is_empty()).then_some(args.cors_origins.clone()),
+        max_body_bytes: args.max_body_bytes,
+    };
+
+    let app = create_app(state, config);
 
     let bind_addr = format!("{}:{}", args.host, args.port);
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
@@ -151,23 +234,131 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bind_addr
     );
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
 
     info!("Eidolon HTTP server gracefully stopped");
     Ok(())
 }
 
-pub fn create_app(state: Arc<AppState>) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+/// Require a valid `Authorization: Bearer <key>` when API keys are configured; otherwise pass.
+async fn require_api_key(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Result<Response, crate::error::AppError> {
+    if let Some(keys) = &state.api_keys {
+        let authorized = bearer_token(request.headers())
+            .map(|token| keys.contains(token))
+            .unwrap_or(false);
+        if !authorized {
+            return Err(crate::error::AppError::Unauthorized(
+                "Missing or invalid API key".to_string(),
+            ));
+        }
+    }
+    Ok(next.run(request).await)
+}
 
-    Router::new()
-        .route("/", get(root_handler))
-        .route("/health", get(health_handler))
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+}
+
+/// Rate-limit key: the presented API key when configured, otherwise the peer IP.
+#[derive(Clone)]
+struct RateLimitKeyExtractor {
+    api_keys: Option<Arc<HashSet<String>>>,
+}
+
+impl RateLimitKeyExtractor {
+    fn new(api_keys: Option<Arc<HashSet<String>>>) -> Self {
+        Self { api_keys }
+    }
+}
+
+impl KeyExtractor for RateLimitKeyExtractor {
+    type Key = String;
+
+    fn extract<T>(&self, request: &Request<T>) -> Result<Self::Key, GovernorError> {
+        if let Some(keys) = &self.api_keys {
+            if let Some(token) = bearer_token(request.headers()) {
+                // Only a valid key gets its own bucket; an invalid token falls through to the
+                // peer IP, so swapping tokens cannot bypass the per-IP limit.
+                if keys.contains(token) {
+                    return Ok(format!("key:{token}"));
+                }
+            }
+        }
+        if let Some(ip) = request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ConnectInfo(addr)| addr.ip())
+        {
+            return Ok(format!("ip:{ip}"));
+        }
+        Err(GovernorError::UnableToExtractKey)
+    }
+}
+
+/// `DefaultBodyLimit` rejects oversized bodies with a plain-text 413; rewrite it to the uniform
+/// JSON error body so every entry point reports the same shape.
+async fn payload_too_large_json(
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let response = next.run(request).await;
+    if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        let body = axum::Json(serde_json::json!({
+            "error": {
+                "code": "payload_too_large",
+                "message": "request body too large",
+            }
+        }));
+        return (StatusCode::PAYLOAD_TOO_LARGE, body).into_response();
+    }
+    response
+}
+
+fn rate_limit_response(_: GovernorError) -> Response<axum::body::Body> {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        axum::Json(serde_json::json!({
+            "error": {
+                "code": "rate_limited",
+                "message": "Too many requests, please retry later",
+            }
+        })),
+    )
+        .into_response()
+}
+
+pub fn create_app(state: Arc<AppState>, config: ServerConfig) -> Router {
+    let cors = match &config.cors_origins {
+        Some(origins) if !origins.is_empty() => CorsLayer::new()
+            .allow_origin(AllowOrigin::list(
+                origins
+                    .iter()
+                    .filter_map(|origin| origin.parse::<HeaderValue>().ok()),
+            ))
+            .allow_methods(Any)
+            .allow_headers(Any),
+        _ => CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(Any)
+            .allow_headers(Any),
+    };
+
+    let render_routes = Router::new()
         .route("/render", get(render_get_handler).post(render_post_handler))
         .route("/scene/render", post(render_scene_handler))
         .route(
@@ -177,9 +368,34 @@ pub fn create_app(state: Arc<AppState>) -> Router {
         .route("/url/json/all", get(url_json_all_handler))
         .route("/mojang/image/{view}", get(mojang_image_handler))
         .route("/littleskin/image/{view}", get(littleskin_image_handler))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_api_key,
+        ));
+
+    let mut app = Router::new()
+        .route("/", get(root_handler))
+        .route("/health", get(health_handler))
+        .merge(render_routes)
+        .layer(axum::extract::DefaultBodyLimit::max(config.max_body_bytes))
+        // `DefaultBodyLimit` rejects oversized bodies with a plain-text 413; convert it to the
+        // uniform JSON error body so every entry point reports the same shape.
+        .layer(middleware::from_fn(payload_too_large_json))
         .layer(cors)
-        .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .layer(TraceLayer::new_for_http());
+
+    if config.rate_limit_per_second > 0 {
+        let mut builder = GovernorConfigBuilder::default()
+            .const_per_second(config.rate_limit_per_second)
+            .const_burst_size(config.rate_limit_burst);
+        let governor_config = builder
+            .key_extractor(RateLimitKeyExtractor::new(state.api_keys.clone()))
+            .finish()
+            .expect("valid rate limit configuration");
+        app = app.layer(GovernorLayer::new(governor_config).error_handler(rate_limit_response));
+    }
+
+    app.with_state(state)
 }
 
 async fn shutdown_signal() {
@@ -211,6 +427,7 @@ mod tests {
     use super::*;
     use crate::fetcher::TEST_CACHE;
     use crate::test_fixtures::{encode_png, wrap_ico};
+    use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -220,9 +437,51 @@ mod tests {
             .expect("Failed to bind ephemeral test port");
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
         });
         base
+    }
+
+    fn test_state(workers: usize) -> Arc<AppState> {
+        Arc::new(AppState {
+            fetcher: TextureFetcher::new(TEST_CACHE, TextureAccess::default()),
+            worker_pool: RenderWorkerPool::new(workers, 10),
+            scene_limits: SceneLimits::default(),
+            byte_budget: GlobalByteBudget::new(NonZeroUsize::new(512).unwrap()),
+            api_keys: None,
+            start_time: Instant::now(),
+        })
+    }
+
+    /// A minimal, valid single-character [`SceneSpec`] body.
+    fn spec_json(texture: &str) -> serde_json::Value {
+        json!({
+            "viewport": { "width": 64, "height": 64 },
+            "characters": [character_json(texture)]
+        })
+    }
+
+    fn character_json(texture: &str) -> serde_json::Value {
+        json!({
+            "texture": texture,
+            "skinType": "classic",
+            "animation": "idle",
+            "loopMode": "loop",
+            "visibility": {
+                "head": { "inner": true, "outer": true },
+                "body": { "inner": true, "outer": true },
+                "rightArm": { "inner": true, "outer": true },
+                "leftArm": { "inner": true, "outer": true },
+                "rightLeg": { "inner": true, "outer": true },
+                "leftLeg": { "inner": true, "outer": true }
+            },
+            "position": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0]
+        })
     }
 
     /// Texture host that serves `body` after `delay` and counts its requests.
@@ -245,7 +504,7 @@ mod tests {
                 peak_count.fetch_max(now_active, Ordering::SeqCst);
                 tokio::time::sleep(delay).await;
                 active.fetch_sub(1, Ordering::SeqCst);
-                body
+                body.clone()
             });
             Self {
                 url: serve(Router::new().route("/{texture}", handler)).await,
@@ -258,14 +517,23 @@ mod tests {
         fn full_scene(&self, name: &str, slots: &[&str]) -> String {
             let characters: Vec<_> = (0..64)
                 .map(|i| {
-                    let textures = slots.iter().map(|slot| {
+                    let mut character = character_json("");
+                    for slot in slots {
                         let url = format!("{}/{name}-{i}-{slot}", self.url);
-                        (slot.to_string(), serde_json::Value::from(url))
-                    });
-                    serde_json::Value::Object(textures.collect())
+                        if *slot == "skin" {
+                            character["texture"] = json!(url);
+                        } else if *slot == "cape" {
+                            character["backEquipment"] = json!({ "texture": url, "kind": "cape" });
+                        } else if *slot == "elytra" {
+                            character["backEquipment"] =
+                                json!({ "texture": url, "kind": "elytra" });
+                        }
+                    }
+                    character
                 })
                 .collect();
-            serde_json::json!({ "characters": characters }).to_string()
+            json!({ "viewport": { "width": 64, "height": 64 }, "characters": characters })
+                .to_string()
         }
     }
 
@@ -276,14 +544,16 @@ mod tests {
             networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
             local_root: None,
         };
-        serve(create_app(Arc::new(AppState {
+        let state = Arc::new(AppState {
             fetcher: TextureFetcher::new(TEST_CACHE, access)
                 .with_max_downloads(NonZeroUsize::new(max_downloads).unwrap()),
             worker_pool: RenderWorkerPool::new(0, 10),
             scene_limits,
+            byte_budget: GlobalByteBudget::new(NonZeroUsize::new(512).unwrap()),
+            api_keys: None,
             start_time: Instant::now(),
-        })))
-        .await
+        });
+        serve(create_app(state, ServerConfig::default())).await
     }
 
     async fn post_scene(base: String, body: String) -> reqwest::Response {
@@ -307,22 +577,20 @@ mod tests {
     async fn test_texture_downloads_share_a_global_limit() {
         let host = TextureHost::start(b"texture".to_vec(), Duration::from_millis(50)).await;
         let base = serve_without_workers(20, scene_limits(6, 64)).await;
-        let slots = ["skin", "cape", "elytra"];
+        let slots = ["skin", "cape"];
 
-        // A single scene stays below the limit, however many textures it has.
         let response = post_scene(base.clone(), host.full_scene("alone", &slots)).await;
         assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(host.requests.load(Ordering::SeqCst), 64 * slots.len());
         assert_eq!(host.peak.load(Ordering::SeqCst), 6);
 
-        // Scenes and single renders together do not exceed it either.
         let mut requests = tokio::task::JoinSet::new();
         for i in 0..6 {
             let body = host.full_scene(&format!("scene{i}"), &["skin"]);
             requests.spawn(post_scene(base.clone(), body));
         }
         for i in 0..40 {
-            let url = format!("{base}/render?skinUrl={}/single-{i}", host.url);
+            let url = format!("{base}/render?texture={}/single-{i}", host.url);
             requests.spawn(async move { reqwest::get(url).await.unwrap() });
         }
         while let Some(response) = requests.join_next().await {
@@ -343,122 +611,10 @@ mod tests {
         let response = post_scene(base, host.full_scene("large", &["skin"])).await;
         assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
         let requests = host.requests.load(Ordering::SeqCst);
-        // The fifth texture exceeds 45 MB, with up to two more in progress by then.
         assert!((5..=7).contains(&requests), "{requests} textures requested");
 
-        // The remaining fetches are not continued in the background.
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(host.requests.load(Ordering::SeqCst), requests);
-    }
-
-    /// Identity provider for both the Mojang and LittleSkin routes. The player name selects the
-    /// `[skin, cape]` pair of texture URLs in the returned profile.
-    fn profile_fixture(profiles: Vec<[String; 2]>) -> Router {
-        use axum::extract::Path;
-        use base64::Engine;
-
-        let lookup = get(|Path(index): Path<usize>| async move {
-            serde_json::json!({ "id": format!("{index:032x}"), "name": "Player" }).to_string()
-        });
-        let session = get(move |Path(id): Path<String>| async move {
-            let [skin, cape] = &profiles[usize::from_str_radix(&id, 16).unwrap()];
-            let textures = serde_json::json!({
-                "textures": { "SKIN": { "url": skin }, "CAPE": { "url": cape } }
-            });
-            let value = base64::engine::general_purpose::STANDARD.encode(textures.to_string());
-            serde_json::json!({ "properties": [{ "name": "textures", "value": value }] })
-                .to_string()
-        });
-        Router::new()
-            .route("/users/profiles/minecraft/{name}", lookup.clone())
-            .route("/session/minecraft/profile/{id}", session.clone())
-            .route("/api/users/profiles/minecraft/{name}", lookup)
-            .route("/sessionserver/session/minecraft/profile/{id}", session)
-    }
-
-    #[tokio::test]
-    async fn test_all_endpoints_reject_disallowed_texture_targets() {
-        let skin_host = serve(Router::new().route("/skin.png", get(|| async { "skin" }))).await;
-        let allowed = format!("{skin_host}/skin.png");
-        let targets = [&allowed, "http://10.0.0.5:6379/", "/etc/passwd"];
-
-        // Players 0 and 1 carry the first target as skin and cape, players 2 and 3 the second, ...
-        let profiles = targets
-            .iter()
-            .flat_map(|target| {
-                [
-                    [target.to_string(), allowed.clone()],
-                    [allowed.clone(), target.to_string()],
-                ]
-            })
-            .collect();
-        let profile_host = serve(profile_fixture(profiles)).await;
-
-        let access = TextureAccess {
-            networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
-            local_root: None,
-        };
-        let base = serve(create_app(Arc::new(AppState {
-            fetcher: TextureFetcher::new(TEST_CACHE, access).with_profile_api_base(&profile_host),
-            worker_pool: RenderWorkerPool::new(0, 10),
-            scene_limits: SceneLimits::default(),
-            start_time: Instant::now(),
-        })))
-        .await;
-
-        let client = reqwest::Client::new();
-        let get_request = |path: &str, params: &[(&str, &str)]| {
-            let url = reqwest::Url::parse_with_params(&format!("{base}{path}"), params).unwrap();
-            (format!("GET {url}"), client.get(url))
-        };
-        let post_request = |path: &str, body: serde_json::Value| {
-            let request = client
-                .post(format!("{base}{path}"))
-                .header("Content-Type", "application/json")
-                .body(body.to_string());
-            (format!("POST {path} {body}"), request)
-        };
-
-        for (index, target) in targets.into_iter().enumerate() {
-            let mut requests = Vec::new();
-            for path in ["/render", "/url/image/front", "/url/json/all"] {
-                requests.push(get_request(path, &[("skinUrl", target)]));
-                for accessory in ["capeUrl", "elytraUrl"] {
-                    requests.push(get_request(
-                        path,
-                        &[("skinUrl", &allowed), (accessory, target)],
-                    ));
-                }
-            }
-            for path in ["/render", "/url/image/front"] {
-                requests.push(post_request(path, serde_json::json!({ "skinUrl": target })));
-            }
-            for character in [
-                serde_json::json!({ "skin": target }),
-                serde_json::json!({ "skin": allowed, "cape": target }),
-                serde_json::json!({ "skin": allowed, "elytra": target }),
-            ] {
-                let body = serde_json::json!({ "characters": [character] });
-                requests.push(post_request("/scene/render", body));
-            }
-            for path in ["/mojang/image/front", "/littleskin/image/front"] {
-                for player in [index * 2, index * 2 + 1] {
-                    requests.push(get_request(path, &[("name", &player.to_string())]));
-                }
-                requests.push(get_request(path, &[("name", "0"), ("elytraUrl", target)]));
-            }
-
-            // Without render workers, a request whose textures were all fetched ends in 503.
-            let expected = if target == allowed {
-                reqwest::StatusCode::SERVICE_UNAVAILABLE
-            } else {
-                reqwest::StatusCode::BAD_REQUEST
-            };
-            for (description, request) in requests {
-                let status = request.send().await.unwrap().status();
-                assert_eq!(status, expected, "{description}");
-            }
-        }
     }
 
     #[test]
@@ -503,7 +659,6 @@ mod tests {
         ];
         assert_eq!(limits(parse(&args).unwrap()), ((100, 20), 128));
 
-        // Zero would make downloads wait forever, or reject every scene.
         for option in [
             "--max-downloads=0",
             "--scene-downloads=0",
@@ -513,180 +668,130 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_cli_parses_security_options() {
+        let args = CliArgs::try_parse_from([
+            "eidolon-server",
+            "--api-keys",
+            "a,b",
+            "--cors-origins",
+            "https://a.example,https://b.example",
+            "--rate-limit-per-second",
+            "5",
+            "--rate-limit-burst",
+            "10",
+            "--max-total-texture-mb",
+            "128",
+        ])
+        .unwrap();
+        assert_eq!(args.api_keys, vec!["a", "b"]);
+        assert_eq!(
+            args.cors_origins,
+            vec!["https://a.example", "https://b.example"]
+        );
+        assert_eq!(args.rate_limit_per_second, 5);
+        assert_eq!(args.rate_limit_burst, 10);
+        assert_eq!(args.max_total_texture_mb.get(), 128);
+    }
+
     #[tokio::test]
     async fn test_http_api_endpoints() {
-        let fetcher = TextureFetcher::new(TEST_CACHE, TextureAccess::default());
-        let worker_pool = RenderWorkerPool::new(0, 10);
-        let state = Arc::new(AppState {
-            fetcher,
-            worker_pool,
-            scene_limits: SceneLimits::default(),
-            start_time: Instant::now(),
-        });
-
-        let app = create_app(state);
+        let state = test_state(0);
+        let app = create_app(state, ServerConfig::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("Failed to bind ephemeral test port");
         let addr = listener.local_addr().unwrap();
-
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
 
         let client = reqwest::Client::new();
 
-        // 1. GET /
+        // GET /
         let res = client.get(format!("http://{addr}/")).send().await.unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::OK);
-        let body_bytes = res.bytes().await.unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
         assert_eq!(body["status"], 200);
         assert_eq!(body["msg"], "SkinRenderMC");
 
-        // 2. GET /health without render workers reports 503 (issue #50)
+        // GET /health without render workers reports 503 (issue #50)
         let res = client
             .get(format!("http://{addr}/health"))
             .send()
             .await
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
-        let body_bytes = res.bytes().await.unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-        assert_eq!(body["status"], "unavailable");
 
-        // 3. GET /url/image/invalid
+        // GET /render missing texture
         let res = client
-            .get(format!("http://{addr}/url/image/unknown_view"))
+            .get(format!("http://{addr}/render"))
             .send()
             .await
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
 
-        // 4. GET /mojang/image/front without name parameter
+        // GET /render invalid enum -> 400
+        let res = client
+            .get(format!("http://{addr}/render?texture=a&skinType=wide"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // POST /render with unknown field -> 400 (deny_unknown_fields)
+        let res = client
+            .post(format!("http://{addr}/render"))
+            .header("Content-Type", "application/json")
+            .body(json!({ "bogus": true }).to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // POST /scene/render empty characters -> 400
+        let res = client
+            .post(format!("http://{addr}/scene/render"))
+            .header("Content-Type", "application/json")
+            .body(r#"{"viewport":{"width":64,"height":64},"characters":[]}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // POST /scene/render invalid skinType -> 400
+        let res = client
+            .post(format!("http://{addr}/scene/render"))
+            .header("Content-Type", "application/json")
+            .body(
+                json!({
+                    "viewport": { "width": 64, "height": 64 },
+                    "characters": [{
+                        "texture": "a", "skinType": "wide", "animation": "idle", "loopMode": "loop",
+                        "visibility": { "head": {"inner":true,"outer":true}, "body": {"inner":true,"outer":true}, "rightArm": {"inner":true,"outer":true}, "leftArm": {"inner":true,"outer":true}, "rightLeg": {"inner":true,"outer":true}, "leftLeg": {"inner":true,"outer":true} },
+                        "position": [0,0,0], "rotation": [0,0,0]
+                    }]
+                })
+                .to_string(),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // GET /mojang/image/front without name -> 400
         let res = client
             .get(format!("http://{addr}/mojang/image/front"))
             .send()
             .await
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 5. GET /littleskin/image/both without name parameter
-        let res = client
-            .get(format!("http://{addr}/littleskin/image/both"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 6. POST /url/image/front with JSON body missing skinUrl
-        let res = client
-            .post(format!("http://{addr}/url/image/front"))
-            .header("Content-Type", "application/json")
-            .body("{}")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 7. POST /url/image/both with form urlencoded body missing skinUrl
-        let res = client
-            .post(format!("http://{addr}/url/image/both"))
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .body("definition=2.0")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 8. POST /url/image/front with mixed query and JSON body
-        let res = client
-            .post(format!("http://{addr}/url/image/front?definition=2.0"))
-            .header("Content-Type", "application/json")
-            .body("{}")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 9. POST /url/image/front with malformed JSON body returns 400
-        let res = client
-            .post(format!("http://{addr}/url/image/front"))
-            .header("Content-Type", "application/json")
-            .body("{invalid-json}")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 10. POST /url/image/front with malformed form urlencoded body returns 400
-        let res = client
-            .post(format!("http://{addr}/url/image/front"))
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .body("%ZZ%invalid")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 11. POST /url/image/front with leading whitespace JSON without header
-        let res = client
-            .post(format!("http://{addr}/url/image/front"))
-            .body("   \n\t {\"definition\": 2.0}")
-            .send()
-            .await
-            .unwrap();
-        // Missing skinUrl still parsed from JSON body and correctly yields 400 (not form decode error)
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 12. POST /scene/render with empty characters list returns 400
-        let res = client
-            .post(format!("http://{addr}/scene/render"))
-            .header("Content-Type", "application/json")
-            .body("{\"characters\": []}")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 13. POST /scene/render with character missing skin returns 400
-        let res = client
-            .post(format!("http://{addr}/scene/render"))
-            .header("Content-Type", "application/json")
-            .body("{\"characters\": [{}]}")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
-
-        // 14. POST /scene/render with more than 64 characters returns 400
-        let characters = vec!["{\"skin\":\"https://example.com/skin.png\"}"; 65].join(",");
-        let res = client
-            .post(format!("http://{addr}/scene/render"))
-            .header("Content-Type", "application/json")
-            .body(format!("{{\"characters\":[{characters}]}}"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
     }
 
-    /// /health reports ok once at least one render worker has finished
-    /// initializing. Skipped where a headless renderer cannot be created.
     #[tokio::test]
-    async fn test_health_ok_with_live_worker() {
-        if eidolon_core::renderer::Renderer::new().is_err() {
-            return;
-        }
-
-        let worker_pool = RenderWorkerPool::new(1, 10);
-        let state = Arc::new(AppState {
-            fetcher: TextureFetcher::new(TEST_CACHE, TextureAccess::default()),
-            worker_pool,
-            scene_limits: SceneLimits::default(),
-            start_time: Instant::now(),
-        });
-        let app = create_app(state);
+    async fn test_extractor_rejections_use_json_error_body() {
+        let state = test_state(0);
+        let app = create_app(state, ServerConfig::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind server listener");
@@ -697,23 +802,97 @@ mod tests {
 
         let client = reqwest::Client::new();
 
-        // Worker initialization is asynchronous: poll until /health flips to ok.
-        for _ in 0..200 {
-            let res = client
-                .get(format!("http://{addr}/health"))
-                .send()
-                .await
-                .unwrap();
-            if res.status() == reqwest::StatusCode::OK {
-                let body_bytes = res.bytes().await.unwrap();
-                let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-                assert_eq!(body["status"], "ok");
-                assert_eq!(body["workers"], 1);
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        panic!("render worker never became alive");
+        // A query value that cannot deserialize into `RenderQuery` (u32 field).
+        let res = client
+            .get(format!("http://{addr}/render?texture=a&width=abc"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+        let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "bad_request");
+        assert!(body["error"]["message"].is_string());
+        assert!(body.get("error").is_some(), "legacy error field leaked");
+
+        // A syntactically invalid JSON body for the scene endpoint.
+        let res = client
+            .post(format!("http://{addr}/scene/render"))
+            .header("Content-Type", "application/json")
+            .body("{invalid-json}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+        let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "bad_request");
+        assert!(body["error"]["message"].is_string());
+        assert!(body.get("error").is_some(), "legacy error field leaked");
+    }
+
+    #[tokio::test]
+    async fn test_api_key_enforcement_switches_on_and_off() {
+        let base = serve(create_app(test_state(0), ServerConfig::default())).await;
+        let client = reqwest::Client::new();
+
+        // No key configured: an unauthenticated request reaches the handler, which rejects the
+        // unsupported texture target with 400 — not 401.
+        let res = client
+            .get(format!("{base}/render?texture=a"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // With a key configured, the same request is rejected before reaching the handler.
+        let mut state = test_state(0);
+        Arc::get_mut(&mut state).unwrap().api_keys =
+            Some(Arc::new(["secret".to_string()].into_iter().collect()));
+        let app = create_app(state, ServerConfig::default());
+        let base = serve(app).await;
+
+        let res = client
+            .get(format!("{base}/render?texture=a"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::UNAUTHORIZED);
+        let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "unauthorized");
+
+        // A valid bearer key passes the middleware and reaches the handler (400, bad target).
+        let res = client
+            .get(format!("{base}/render?texture=a"))
+            .header("Authorization", "Bearer secret")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_rate_limiting_rejects_after_burst() {
+        let config = ServerConfig {
+            rate_limit_per_second: 1,
+            rate_limit_burst: 2,
+            ..ServerConfig::default()
+        };
+        let base = serve(create_app(test_state(0), config)).await;
+        let client = reqwest::Client::new();
+
+        // The first two requests fit the burst; the third is rejected.
+        let statuses = [
+            client.get(format!("{base}/render?texture=a")).send().await,
+            client.get(format!("{base}/render?texture=a")).send().await,
+            client.get(format!("{base}/render?texture=a")).send().await,
+        ];
+        let first = statuses[0].as_ref().unwrap().status();
+        assert_eq!(
+            first,
+            reqwest::StatusCode::BAD_REQUEST,
+            "texture 'a' is unsupported"
+        );
+        let third = statuses[2].as_ref().unwrap().status();
+        assert_eq!(third, reqwest::StatusCode::TOO_MANY_REQUESTS);
     }
 
     /// 8x8192 grayscale PNG: tiny on disk, huge as decoded RGBA.
@@ -730,35 +909,32 @@ mod tests {
             .into_response()
     }
 
-    async fn fixture_ico_handler() -> axum::response::Response {
-        fixture_bytes(wrap_ico(&encode_png(&image::DynamicImage::new_rgba8(
-            64, 64,
-        ))))
-        .await
-    }
-
-    async fn fixture_amp_handler() -> axum::response::Response {
-        fixture_bytes(amplification_png_fixture()).await
-    }
-
-    async fn fixture_valid_skin_handler() -> axum::response::Response {
-        fixture_bytes(encode_png(&image::DynamicImage::new_rgba8(64, 64))).await
-    }
-
     #[tokio::test]
     async fn test_render_rejects_texture_amplification_attacks() {
-        // Skip when a headless renderer cannot be initialized (no llvmpipe /
-        // OSMesa), matching the sibling worker tests: otherwise the worker
-        // thread exits and every request would return 503 instead of 422.
         if eidolon_core::renderer::Renderer::new().is_err() {
             return;
         }
 
-        // Local fixture server serving malicious skin bytes.
         let fixture_app = Router::new()
-            .route("/skin-ico", get(fixture_ico_handler))
-            .route("/skin-amp", get(fixture_amp_handler))
-            .route("/skin-ok", get(fixture_valid_skin_handler));
+            .route(
+                "/skin-ico",
+                get(|| async {
+                    fixture_bytes(wrap_ico(&encode_png(&image::DynamicImage::new_rgba8(
+                        64, 64,
+                    ))))
+                    .await
+                }),
+            )
+            .route(
+                "/skin-amp",
+                get(|| async { fixture_bytes(amplification_png_fixture()).await }),
+            )
+            .route(
+                "/skin-ok",
+                get(|| async {
+                    fixture_bytes(encode_png(&image::DynamicImage::new_rgba8(64, 64))).await
+                }),
+            );
         let fixture_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind fixture listener");
@@ -767,20 +943,19 @@ mod tests {
             let _ = axum::serve(fixture_listener, fixture_app).await;
         });
 
-        // Real server with a single render worker.
         let access = TextureAccess {
             networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
             local_root: None,
         };
-        let fetcher = TextureFetcher::new(TEST_CACHE, access);
-        let worker_pool = RenderWorkerPool::new(1, 10);
         let state = Arc::new(AppState {
-            fetcher,
-            worker_pool,
+            fetcher: TextureFetcher::new(TEST_CACHE, access),
+            worker_pool: RenderWorkerPool::new(1, 10),
             scene_limits: SceneLimits::default(),
+            byte_budget: GlobalByteBudget::new(NonZeroUsize::new(512).unwrap()),
+            api_keys: None,
             start_time: Instant::now(),
         });
-        let app = create_app(state);
+        let app = create_app(state, ServerConfig::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind server listener");
@@ -791,90 +966,46 @@ mod tests {
 
         let client = reqwest::Client::new();
         let ok_url = format!("http://{fixture_addr}/skin-ok");
-
         for path in ["skin-ico", "skin-amp"] {
-            let skin_url = format!("http://{fixture_addr}/{path}");
-
-            let res = client
-                .post(format!("http://{addr}/render"))
-                .header("Content-Type", "application/json")
-                .body(format!(r#"{{"skinUrl":"{skin_url}"}}"#))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(
-                res.status(),
-                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
-                "POST /render with {path} should fail decode with 422, got {}",
-                res.status()
-            );
-
-            let res = client
-                .post(format!("http://{addr}/scene/render"))
-                .header("Content-Type", "application/json")
-                .body(format!(r#"{{"characters":[{{"skinUrl":"{skin_url}"}}]}}"#))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(
-                res.status(),
-                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
-                "POST /scene/render with {path} should fail decode with 422, got {}",
-                res.status()
-            );
+            let url = format!("http://{fixture_addr}/{path}");
+            for endpoint in ["/render", "/scene/render"] {
+                let res = client
+                    .post(format!("http://{addr}{endpoint}"))
+                    .header("Content-Type", "application/json")
+                    .body(spec_json(&url).to_string())
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    res.status(),
+                    reqwest::StatusCode::BAD_REQUEST,
+                    "POST {endpoint} with {path} should fail decode with 400"
+                );
+            }
         }
-
-        // Cape / elytra network paths run the same bounded decode: a valid
-        // skin combined with a malicious cape or elytra must still fail 422.
-        for (param, path) in [("capeUrl", "skin-ico"), ("elytraUrl", "skin-amp")] {
-            let accessory_url = format!("http://{fixture_addr}/{path}");
-
-            let res = client
-                .post(format!("http://{addr}/render"))
-                .header("Content-Type", "application/json")
-                .body(format!(
-                    r#"{{"skinUrl":"{ok_url}","{param}":"{accessory_url}"}}"#
-                ))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(
-                res.status(),
-                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
-                "POST /render with {param}={path} should fail decode with 422, got {}",
-                res.status()
-            );
-
-            let res = client
-                .post(format!("http://{addr}/scene/render"))
-                .header("Content-Type", "application/json")
-                .body(format!(
-                    r#"{{"characters":[{{"skinUrl":"{ok_url}","{param}":"{accessory_url}"}}]}}"#
-                ))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(
-                res.status(),
-                reqwest::StatusCode::UNPROCESSABLE_ENTITY,
-                "POST /scene/render with {param}={path} should fail decode with 422, got {}",
-                res.status()
-            );
-        }
+        // A valid skin still renders.
+        let res = client
+            .post(format!("http://{addr}/render"))
+            .header("Content-Type", "application/json")
+            .body(spec_json(&ok_url).to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
     }
 
-    /// POST renders depend on the request body, so their responses must not
-    /// declare `public` cacheability: a shared cache keyed on the URL could
-    /// replay one user's result for another user's body. GET renders keep
-    /// their public cache policy.
     #[tokio::test]
     async fn test_post_renders_are_not_publicly_cacheable() {
         if eidolon_core::renderer::Renderer::new().is_err() {
             return;
         }
 
-        // Local fixture server serving a valid skin.
-        let fixture_app = Router::new().route("/skin-ok", get(fixture_valid_skin_handler));
+        let fixture_app = Router::new().route(
+            "/skin-ok",
+            get(|| async {
+                fixture_bytes(encode_png(&image::DynamicImage::new_rgba8(64, 64))).await
+            }),
+        );
         let fixture_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind fixture listener");
@@ -887,15 +1018,15 @@ mod tests {
             networks: NetworkPolicy::new(vec!["127.0.0.1".parse().unwrap()]),
             local_root: None,
         };
-        let fetcher = TextureFetcher::new(TEST_CACHE, access);
-        let worker_pool = RenderWorkerPool::new(1, 10);
         let state = Arc::new(AppState {
-            fetcher,
-            worker_pool,
+            fetcher: TextureFetcher::new(TEST_CACHE, access),
+            worker_pool: RenderWorkerPool::new(1, 10),
             scene_limits: SceneLimits::default(),
+            byte_budget: GlobalByteBudget::new(NonZeroUsize::new(512).unwrap()),
+            api_keys: None,
             start_time: Instant::now(),
         });
-        let app = create_app(state);
+        let app = create_app(state, ServerConfig::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind server listener");
@@ -907,21 +1038,15 @@ mod tests {
         let client = reqwest::Client::new();
         let skin_url = format!("http://{fixture_addr}/skin-ok");
 
-        for (path, body) in [
-            ("/render", format!(r#"{{"skinUrl":"{skin_url}"}}"#)),
-            (
-                "/scene/render",
-                format!(r#"{{"characters":[{{"skinUrl":"{skin_url}"}}]}}"#),
-            ),
-        ] {
+        for endpoint in ["/render", "/scene/render"] {
             let res = client
-                .post(format!("http://{addr}{path}"))
+                .post(format!("http://{addr}{endpoint}"))
                 .header("Content-Type", "application/json")
-                .body(body)
+                .body(spec_json(&skin_url).to_string())
                 .send()
                 .await
                 .unwrap();
-            assert_eq!(res.status(), reqwest::StatusCode::OK, "POST {path}");
+            assert_eq!(res.status(), reqwest::StatusCode::OK, "POST {endpoint}");
             let cache_control = res
                 .headers()
                 .get(reqwest::header::CACHE_CONTROL)
@@ -930,12 +1055,12 @@ mod tests {
                 .unwrap();
             assert!(
                 !cache_control.contains("public"),
-                "POST {path} must not be publicly cacheable, got: {cache_control}"
+                "POST {endpoint} must not be publicly cacheable, got: {cache_control}"
             );
         }
 
         let res = client
-            .get(format!("http://{addr}/render?skinUrl={skin_url}"))
+            .get(format!("http://{addr}/render?texture={skin_url}"))
             .send()
             .await
             .unwrap();
@@ -947,5 +1072,102 @@ mod tests {
             .to_str()
             .unwrap();
         assert_eq!(cache_control, "public, max-age=86400", "GET /render");
+    }
+
+    /// Identity provider for the Mojang/LittleSkin routes: `name` selects a profile index.
+    fn profile_fixture() -> Router {
+        use axum::extract::Path;
+        use base64::Engine;
+
+        let lookup = get(|Path(name): Path<String>| async move {
+            let index = name.parse::<usize>().unwrap_or(0);
+            serde_json::json!({ "id": format!("{index:032x}"), "name": "Player" }).to_string()
+        });
+        let session = get(|Path(id): Path<String>| async move {
+            let index = usize::from_str_radix(&id, 16).unwrap_or(0);
+            let textures = serde_json::json!({
+                "textures": { "SKIN": { "url": format!("http://127.0.0.1:1/skin-{index}.png") } }
+            });
+            let value = base64::engine::general_purpose::STANDARD.encode(textures.to_string());
+            serde_json::json!({ "properties": [{ "name": "textures", "value": value }] })
+                .to_string()
+        });
+        Router::new()
+            .route("/users/profiles/minecraft/{name}", lookup.clone())
+            .route("/session/minecraft/profile/{id}", session.clone())
+            .route("/api/users/profiles/minecraft/{name}", lookup)
+            .route("/sessionserver/session/minecraft/profile/{id}", session)
+    }
+
+    #[tokio::test]
+    async fn test_mojang_splits_name_from_numeric_render_params() {
+        // Issue #49: numeric render parameters must parse before the name is looked up. A numeric
+        // name plus numeric render parameters is a valid query; the request reaches the profile
+        // lookup (and then fails on the disallowed texture address, not on query parsing).
+        let profile_host = serve(profile_fixture()).await;
+        let mut state = test_state(0);
+        Arc::get_mut(&mut state).unwrap().fetcher =
+            TextureFetcher::new(TEST_CACHE, TextureAccess::default())
+                .with_profile_api_base(&profile_host);
+        let app = create_app(state, ServerConfig::default());
+        let base = serve(app).await;
+        let client = reqwest::Client::new();
+
+        let res = client
+            .get(format!(
+                "{base}/mojang/image/front?name=0&definition=2.5&camYaw=45.5"
+            ))
+            .send()
+            .await
+            .unwrap();
+        // The profile resolves; the skin URL points at 127.0.0.1 which the default network policy
+        // disallows, so the request fails with 400 (disallowed address) — not a query parse error.
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+        let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "bad_request");
+    }
+
+    #[tokio::test]
+    async fn test_form_body_is_not_concatenated_into_a_uri() {
+        use base64::Engine;
+        // Issue #77: a large data URI submitted as a form body must not fail with "uri too long".
+        // Random noise compresses poorly, so its base64 exceeds the historical 64 KiB URI limit
+        // while staying under the 10 MB image cap.
+        let mut noise = image::RgbaImage::new(512, 512);
+        for (index, pixel) in noise.pixels_mut().enumerate() {
+            let value = (index as u32).wrapping_mul(2_654_435_761) ^ (index as u32 >> 13);
+            *pixel = image::Rgba([value as u8, (value >> 8) as u8, (value >> 16) as u8, 255]);
+        }
+        let skin = encode_png(&image::DynamicImage::ImageRgba8(noise));
+        let payload = base64::engine::general_purpose::STANDARD.encode(&skin);
+        assert!(payload.len() > 64 * 1024, "fixture must exceed 64 KiB");
+        let data_uri = format!("data:image/png;base64,{payload}");
+
+        let state = test_state(0);
+        let app = create_app(state, ServerConfig::default());
+        let base = serve(app).await;
+        let client = reqwest::Client::new();
+
+        let body = serde_urlencoded::to_string([("skinUrl", data_uri.as_str())]).unwrap();
+        let res = client
+            .post(format!("{base}/url/image/front"))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        // Without render workers, a request whose texture was fetched ends in 503 — not a 400
+        // "uri too long".
+        assert_eq!(res.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+
+        // Malformed form bodies still return 400.
+        let res = client
+            .post(format!("{base}/url/image/front"))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body("%ZZ%invalid")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
     }
 }

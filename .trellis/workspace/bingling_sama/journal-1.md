@@ -141,7 +141,28 @@ Topics: [.trellis/research/check-texture-rules.md](../../research/check-texture-
 - 按实现清单落 crates/core check 模块与 crates/cli 三处接线，验收 cargo test -p eidolon-core -p eidolon-cli
 
 
-## Session 5: issue #59 纹理解码分配上限：PNG 白名单 + 解码前尺寸预检 + 解码器 limits
+## Session 5: 拆分 #20 并讨论 #46 预设视角方案
+<!-- trellis-session: v=2 fp=204bb29b2bb4bc0f -->
+
+**Date**: 2026-12-17
+**Task**: 拆分 #20 并讨论 #46 预设视角方案
+**Branch**: `main`
+
+### Summary
+
+拆分 issue #20 为 #45（camera pan）、#46（预设视角）、#47（背景/全景）并挂 0.0.7 milestone；讨论 #46：确认无快照基建但 CI 已有 llvmpipe 软渲染、参考 AnimationPreset/Posture 模式、定案枚举位置/视角值/target 不动/CLI 优先级/WASM 错误处理；调研写入 .trellis/research/preset-views.md
+Topics: [.trellis/research/preset-views.md](../../research/preset-views.md)
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 6: issue #59 纹理解码分配上限：PNG 白名单 + 解码前尺寸预检 + 解码器 limits
 <!-- trellis-session: v=2 fp=e029182b84f22739 -->
 
 **Date**: 2026-12-19
@@ -168,7 +189,7 @@ Topics: [.trellis/research/texture-decode-limits.md](../../research/texture-deco
 [OK] **Completed**
 
 
-## Session 6: issue #59 修复收尾：from_file 全管线受限解码 + 集成测试钉死 422
+## Session 7: issue #59 修复收尾：from_file 全管线受限解码 + 集成测试钉死 422
 <!-- trellis-session: v=2 fp=b44cd33b49acec1a -->
 
 **Date**: 2026-12-19

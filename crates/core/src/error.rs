@@ -3,6 +3,7 @@
 use std::fmt;
 
 /// All errors the library can surface.
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum EidolonError {
     /// Wrapped I/O error (file not found, permission denied, etc.).
@@ -13,7 +14,7 @@ pub enum EidolonError {
     Gpu(String),
     /// OBJ model missing required named objects.
     Model(String),
-    /// Skin texture load or conversion failure.
+    /// Skin load or conversion failure.
     Texture(String),
     /// Single→double layer conversion failure.
     Conversion(String),
@@ -24,11 +25,74 @@ pub enum EidolonError {
     /// Window surface acquisition or presentation failure.
     Surface(SurfaceError),
     /// An argument is outside the accepted set or range.
-    InvalidValue(String),
+    InvalidValue {
+        /// The input field this value belongs to, when known.
+        field: Option<&'static str>,
+        /// Human-readable reason the value is rejected.
+        reason: String,
+    },
     /// A referenced entity does not exist.
     NotFound(String),
     /// The operation is not possible in the current state.
     InvalidState(String),
+}
+
+/// Stable machine-readable error category.
+///
+/// Each variant maps to a snake_case string via [`ErrorKind::as_str`]. The three
+/// entry points translate this to their own expression (CLI exit code, HTTP status
+/// code, JS `Error.code`) from a single table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    Io,
+    Image,
+    Gpu,
+    Model,
+    Texture,
+    Conversion,
+    InvalidPath,
+    Output,
+    Surface,
+    InvalidValue,
+    NotFound,
+    InvalidState,
+}
+
+impl ErrorKind {
+    /// Every [`ErrorKind`], in declaration order. The single list the contract test and each
+    /// entry point iterate so the mapping tables stay in lockstep.
+    pub const ALL: [ErrorKind; 12] = [
+        ErrorKind::Io,
+        ErrorKind::Image,
+        ErrorKind::Gpu,
+        ErrorKind::Model,
+        ErrorKind::Texture,
+        ErrorKind::Conversion,
+        ErrorKind::InvalidPath,
+        ErrorKind::Output,
+        ErrorKind::Surface,
+        ErrorKind::InvalidValue,
+        ErrorKind::NotFound,
+        ErrorKind::InvalidState,
+    ];
+
+    /// The snake_case machine code for this kind, stable across releases.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Io => "io",
+            Self::Image => "image",
+            Self::Gpu => "gpu",
+            Self::Model => "model",
+            Self::Texture => "texture",
+            Self::Conversion => "conversion",
+            Self::InvalidPath => "invalid_path",
+            Self::Output => "output",
+            Self::Surface => "surface",
+            Self::InvalidValue => "invalid_value",
+            Self::NotFound => "not_found",
+            Self::InvalidState => "invalid_state",
+        }
+    }
 }
 
 /// Window surface acquisition or presentation failure kind.
@@ -71,7 +135,10 @@ impl fmt::Display for EidolonError {
             Self::InvalidPath(msg) => write!(f, "Invalid path: {msg}"),
             Self::Output(msg) => write!(f, "Output error: {msg}"),
             Self::Surface(error) => write!(f, "Surface error: {error}"),
-            Self::InvalidValue(msg) => write!(f, "Invalid value: {msg}"),
+            Self::InvalidValue { field, reason } => match field {
+                Some(field) => write!(f, "Invalid value for {field}: {reason}"),
+                None => write!(f, "Invalid value: {reason}"),
+            },
             Self::NotFound(msg) => write!(f, "Not found: {msg}"),
             Self::InvalidState(msg) => write!(f, "Invalid state: {msg}"),
         }
@@ -133,7 +200,18 @@ impl EidolonError {
     }
 
     pub fn invalid_value(msg: impl Into<String>) -> Self {
-        Self::InvalidValue(msg.into())
+        Self::InvalidValue {
+            field: None,
+            reason: msg.into(),
+        }
+    }
+
+    /// An invalid value bound to the field that rejected it.
+    pub fn invalid_value_in(field: &'static str, reason: impl Into<String>) -> Self {
+        Self::InvalidValue {
+            field: Some(field),
+            reason: reason.into(),
+        }
     }
 
     pub fn not_found(msg: impl Into<String>) -> Self {
@@ -142,6 +220,24 @@ impl EidolonError {
 
     pub fn invalid_state(msg: impl Into<String>) -> Self {
         Self::InvalidState(msg.into())
+    }
+
+    /// The stable machine-readable category of this error.
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Self::Io(_) => ErrorKind::Io,
+            Self::Image(_) => ErrorKind::Image,
+            Self::Gpu(_) => ErrorKind::Gpu,
+            Self::Model(_) => ErrorKind::Model,
+            Self::Texture(_) => ErrorKind::Texture,
+            Self::Conversion(_) => ErrorKind::Conversion,
+            Self::InvalidPath(_) => ErrorKind::InvalidPath,
+            Self::Output(_) => ErrorKind::Output,
+            Self::Surface(_) => ErrorKind::Surface,
+            Self::InvalidValue { .. } => ErrorKind::InvalidValue,
+            Self::NotFound(_) => ErrorKind::NotFound,
+            Self::InvalidState(_) => ErrorKind::InvalidState,
+        }
     }
 }
 
@@ -310,5 +406,74 @@ mod tests {
         let from_string = EidolonError::gpu("string".to_string());
         assert!(matches!(from_str, EidolonError::Gpu(_)));
         assert!(matches!(from_string, EidolonError::Gpu(_)));
+    }
+
+    #[test]
+    fn kind_maps_every_variant_to_its_machine_code() {
+        let io = std::io::Error::other("oops");
+        let cases: [(EidolonError, ErrorKind); 12] = [
+            (EidolonError::Io(io), ErrorKind::Io),
+            (
+                EidolonError::Image(image::ImageError::IoError(std::io::Error::other("img"))),
+                ErrorKind::Image,
+            ),
+            (EidolonError::Gpu("g".into()), ErrorKind::Gpu),
+            (EidolonError::Model("m".into()), ErrorKind::Model),
+            (EidolonError::Texture("t".into()), ErrorKind::Texture),
+            (EidolonError::Conversion("c".into()), ErrorKind::Conversion),
+            (
+                EidolonError::InvalidPath("p".into()),
+                ErrorKind::InvalidPath,
+            ),
+            (EidolonError::Output("o".into()), ErrorKind::Output),
+            (
+                EidolonError::Surface(SurfaceError::Lost),
+                ErrorKind::Surface,
+            ),
+            (EidolonError::invalid_value("bad"), ErrorKind::InvalidValue),
+            (EidolonError::not_found("missing"), ErrorKind::NotFound),
+            (
+                EidolonError::invalid_state("bad state"),
+                ErrorKind::InvalidState,
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(error.kind(), expected, "{error}");
+        }
+    }
+
+    #[test]
+    fn error_kind_as_str_is_snake_case() {
+        for (kind, code) in [
+            (ErrorKind::Io, "io"),
+            (ErrorKind::Image, "image"),
+            (ErrorKind::Gpu, "gpu"),
+            (ErrorKind::Model, "model"),
+            (ErrorKind::Texture, "texture"),
+            (ErrorKind::Conversion, "conversion"),
+            (ErrorKind::InvalidPath, "invalid_path"),
+            (ErrorKind::Output, "output"),
+            (ErrorKind::Surface, "surface"),
+            (ErrorKind::InvalidValue, "invalid_value"),
+            (ErrorKind::NotFound, "not_found"),
+            (ErrorKind::InvalidState, "invalid_state"),
+        ] {
+            assert_eq!(kind.as_str(), code);
+        }
+    }
+
+    #[test]
+    fn invalid_value_in_keeps_field_and_reason() {
+        let error = EidolonError::invalid_value_in("skin_type", "unknown 'wide'");
+        assert_eq!(error.kind(), ErrorKind::InvalidValue);
+        assert_eq!(
+            error.to_string(),
+            "Invalid value for skin_type: unknown 'wide'"
+        );
+        // The fieldless convenience constructor keeps the old message shape.
+        assert_eq!(
+            EidolonError::invalid_value("boom").to_string(),
+            "Invalid value: boom"
+        );
     }
 }

@@ -30,11 +30,7 @@ fn png_bytes(img: &RgbaImage) -> Vec<u8> {
 }
 
 fn empty_scene(background: Option<Background>) -> Scene {
-    Scene {
-        characters: Vec::new(),
-        camera: Camera::default(),
-        background,
-    }
+    Scene::with_characters_and_background(Vec::new(), Camera::default(), background)
 }
 
 fn pixel(image: &ImageBuffer<Rgba<u8>, Vec<u8>>, x: u32, y: u32) -> [u8; 4] {
@@ -163,11 +159,7 @@ fn panorama_responds_to_pitch() {
         pitch: 45.0,
         ..Camera::default()
     };
-    let scene = Scene {
-        characters: Vec::new(),
-        camera: up,
-        background: Some(panorama),
-    };
+    let scene = Scene::with_characters_and_background(Vec::new(), up, Some(panorama));
     let image = renderer.render_scene(&scene, 200, 100).expect("render up");
     let center = pixel(&image, 100, 50);
     assert!(center[0] < 40, "up center {center:?}");
@@ -202,11 +194,7 @@ fn panorama_seam_wraps_at_u_boundary() {
         yaw: 90.0,
         ..Camera::default()
     };
-    let scene = Scene {
-        characters: Vec::new(),
-        camera,
-        background: Some(panorama),
-    };
+    let scene = Scene::with_characters_and_background(Vec::new(), camera, Some(panorama));
     let image = renderer
         .render_scene(&scene, 200, 100)
         .expect("render seam");
@@ -238,17 +226,17 @@ fn panorama_ignores_camera_translation() {
         .expect("upload panorama");
 
     let render_with_target = |target: [f32; 3]| {
-        let scene = Scene {
-            characters: Vec::new(),
-            camera: Camera {
+        let scene = Scene::with_characters_and_background(
+            Vec::new(),
+            Camera {
                 yaw: 195.0,
                 pitch: 75.0,
-                scale: 1.0,
+                zoom: 1.0,
                 target,
                 projection: Default::default(),
             },
-            background: Some(panorama.clone()),
-        };
+            Some(panorama.clone()),
+        );
         renderer
             .render_scene(&scene, 120, 80)
             .expect("render panorama")
@@ -302,11 +290,8 @@ fn panorama_directional_markers_follow_yaw() {
             yaw,
             ..Camera::default()
         };
-        let scene = Scene {
-            characters: Vec::new(),
-            camera,
-            background: Some(panorama.clone()),
-        };
+        let scene =
+            Scene::with_characters_and_background(Vec::new(), camera, Some(panorama.clone()));
         let image = renderer
             .render_scene(&scene, 200, 100)
             .expect("render marker");
@@ -327,11 +312,7 @@ fn panorama_directional_markers_follow_yaw() {
         projection: Projection::Orthographic,
         ..Camera::default()
     };
-    let scene = Scene {
-        characters: Vec::new(),
-        camera,
-        background: Some(panorama),
-    };
+    let scene = Scene::with_characters_and_background(Vec::new(), camera, Some(panorama));
     let image = renderer
         .render_scene(&scene, 200, 100)
         .expect("render ortho marker");
@@ -397,11 +378,7 @@ fn opaque_background_sits_behind_the_character() {
     let camera = Camera::default();
 
     // No background: transparent corners.
-    let scene = Scene {
-        characters: vec![character.clone()],
-        camera,
-        background: None,
-    };
+    let scene = Scene::with_characters(vec![character.clone()], camera);
     let transparent = renderer.render_scene(&scene, 200, 200).expect("render");
     assert_eq!(
         pixel(&transparent, 4, 4)[3],
@@ -410,11 +387,11 @@ fn opaque_background_sits_behind_the_character() {
     );
 
     // Opaque green background: corners become opaque green.
-    let scene = Scene {
-        characters: vec![character],
+    let scene = Scene::with_characters_and_background(
+        vec![character],
         camera,
-        background: Some(Background::Color([0.0, 1.0, 0.0, 1.0])),
-    };
+        Some(Background::Color([0.0, 1.0, 0.0, 1.0])),
+    );
     let opaque = renderer.render_scene(&scene, 200, 200).expect("render");
     assert_eq!(
         pixel(&opaque, 4, 4),

@@ -1,0 +1,28 @@
+{
+  "viewport": { "width": 800, "height": 600 },
+  "camera": {
+    "target": [0.0, 1.0, 0.0],
+    "yaw": 180.0,
+    "pitch": 90.0,
+    "zoom": 100.0,
+    "projection": "perspective"
+  },
+  "characters": [
+    {
+      "texture": "skin:a",
+      "skinType": "classic",
+      "animation": "idle",
+      "loopMode": "loop",
+      "visibility": {
+        "head": { "inner": true, "outer": true },
+        "body": { "inner": true, "outer": true },
+        "rightArm": { "inner": true, "outer": true },
+        "leftArm": { "inner": true, "outer": true },
+        "rightLeg": { "inner": true, "outer": true },
+        "leftLeg": { "inner": true, "outer": true }
+      },
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0]
+    }
+  ]
+}

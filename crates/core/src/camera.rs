@@ -4,14 +4,67 @@ use cgmath::{ortho, perspective, Deg, InnerSpace, Matrix4, Point3, Vector3};
 
 /// Lens mode. Free-orbit cameras are perspective by default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum Projection {
     #[default]
     Perspective,
     Orthographic,
 }
 
+impl Projection {
+    /// Both lens modes, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Perspective, Self::Orthographic];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and serde.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Perspective => "perspective",
+            Self::Orthographic => "orthographic",
+        }
+    }
+}
+
+impl std::fmt::Display for Projection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A string did not name a [`Projection`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidProjection;
+
+impl std::fmt::Display for InvalidProjection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("expected perspective or orthographic")
+    }
+}
+
+impl std::error::Error for InvalidProjection {}
+
+impl FromStr for Projection {
+    type Err = InvalidProjection;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "perspective" => Ok(Self::Perspective),
+            "orthographic" => Ok(Self::Orthographic),
+            _ => Err(InvalidProjection),
+        }
+    }
+}
+
 /// Named, orthographic views of a character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum ViewPreset {
     Front,
     Back,
@@ -22,6 +75,28 @@ pub enum ViewPreset {
 }
 
 impl ViewPreset {
+    /// All named views, in a stable order.
+    pub const ALL: &'static [Self] = &[
+        Self::Front,
+        Self::Back,
+        Self::Left,
+        Self::Right,
+        Self::Top,
+        Self::Isometric,
+    ];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and CLI parsing.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Front => "front",
+            Self::Back => "back",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Isometric => "isometric",
+        }
+    }
+
     /// Yaw and pitch, in degrees, in the camera's orbit convention.
     pub fn angles(self) -> (f32, f32) {
         match self {
@@ -49,11 +124,17 @@ impl std::fmt::Display for InvalidViewPreset {
 
 impl std::error::Error for InvalidViewPreset {}
 
+impl std::fmt::Display for ViewPreset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 impl FromStr for ViewPreset {
     type Err = InvalidViewPreset;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
+        match value.to_ascii_lowercase().as_str() {
             "front" => Ok(Self::Front),
             "back" => Ok(Self::Back),
             "left" => Ok(Self::Left),
@@ -72,7 +153,7 @@ pub struct Camera {
     /// Orbit pitch (degrees). [`Camera::get_view_matrix`] uses `(pitch - 90°)` as polar angle from horizontal.
     pub pitch: f32,
     /// Magnification at the target plane. The orbit radius stays fixed.
-    pub scale: f32,
+    pub zoom: f32,
     /// Look-at target center in world coordinates. Defaults to (0.0, 1.0, 0.0).
     pub target: [f32; 3],
     /// Lens mode. Existing manual orbit cameras use the default Perspective.
@@ -84,7 +165,7 @@ impl Default for Camera {
         Self {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Projection::Perspective,
         }
@@ -93,8 +174,8 @@ impl Default for Camera {
 
 /// Orbit radius used by every view. Zoom is a lens zoom, not a dolly.
 const ORBIT_RADIUS: f32 = 4.0;
-/// Field of view at `scale == 1.0` (degrees).
-const DEFAULT_FOVY_DEG: f32 = 60.0;
+/// Field of view at `zoom == 1.0` (degrees).
+const DEFAULT_FOVY_DEG: f32 = crate::limits::DEFAULT_FOV_DEG;
 /// Field of view stays within [MIN_FOVY, MAX_FOVY] so extreme zooms cannot produce a
 /// degenerate (or mirroring) projection.
 const MIN_FOVY_DEG: f32 = 1.0;
@@ -115,21 +196,21 @@ impl Camera {
     }
 
     /// The screen-right and screen-up directions, including at the orbit poles.
-    pub fn screen_axes(&self) -> (Vector3<f32>, Vector3<f32>) {
+    pub fn screen_axes(&self) -> ([f32; 3], [f32; 3]) {
         let (sin_yaw, cos_yaw) = self.yaw.to_radians().sin_cos();
         let (sin_pitch, cos_pitch) = (self.pitch - 90.0).to_radians().sin_cos();
         // At the poles, continue the orientation of the orbit on [0°, 180°].
         let sign = if cos_pitch < -1.0e-5 { -1.0 } else { 1.0 };
         let right = Vector3::new(cos_yaw, 0.0, -sin_yaw) * sign;
         let up = Vector3::new(-sin_yaw * sin_pitch, cos_pitch, -cos_yaw * sin_pitch) * sign;
-        (right, up)
+        (right.into(), up.into())
     }
 
     /// Half of the vertical field of view, in radians, after the lens zoom and the
     /// [`MIN_FOVY_DEG`, `MAX_FOVY_DEG`] clamp. Shared by the projection and the pixel→world
     /// conversion so both agree at every zoom level.
     fn fov_half_angle(&self) -> f32 {
-        let half_angle = ((DEFAULT_FOVY_DEG * 0.5).to_radians().tan() / self.scale).atan();
+        let half_angle = ((DEFAULT_FOVY_DEG * 0.5).to_radians().tan() / self.zoom).atan();
         half_angle.clamp(
             (MIN_FOVY_DEG * 0.5).to_radians(),
             (MAX_FOVY_DEG * 0.5).to_radians(),
@@ -170,16 +251,13 @@ impl Camera {
     /// that keeps the point at `point` glued to the cursor: the offset lies in the view
     /// plane and scales with the point's depth (perspective) or the orbit radius
     /// (orthographic).
-    pub fn pan_offset(
-        &self,
-        dx: f32,
-        dy: f32,
-        viewport_height: u32,
-        point: Vector3<f32>,
-    ) -> Vector3<f32> {
+    pub fn pan_offset(&self, dx: f32, dy: f32, viewport_height: u32, point: [f32; 3]) -> [f32; 3] {
+        let point = Vector3::from(point);
         let distance = self.world_units_per_pixel(viewport_height, self.depth_of(point));
         let (right, up) = self.screen_axes();
-        (right * dx - up * dy) * distance
+        let right = Vector3::from(right);
+        let up = Vector3::from(up);
+        ((right * dx - up * dy) * distance).into()
     }
 
     /// Move the look-at target by a world-space offset expressed in the camera's
@@ -187,12 +265,12 @@ impl Camera {
     ///
     /// Orbit angles, magnification and projection are untouched; only the target
     /// (and therefore the eye position) shifts. Callers translate device-space
-    /// input (pixels × sensitivity ÷ scale) into world units.
+    /// input (pixels × sensitivity ÷ zoom) into world units.
     pub fn pan(&mut self, dx: f32, dy: f32) {
         let (right, up) = self.screen_axes();
-        self.target[0] += right.x * dx + up.x * dy;
-        self.target[1] += right.y * dx + up.y * dy;
-        self.target[2] += right.z * dx + up.z * dy;
+        self.target[0] += right[0] * dx + up[0] * dy;
+        self.target[1] += right[1] * dx + up[1] * dy;
+        self.target[2] += right[2] * dx + up[2] * dy;
     }
 
     /// Computes the view matrix from camera parameters.
@@ -215,7 +293,7 @@ impl Camera {
                 pitch_rad.sin(),
                 yaw_rad.cos() * pitch_rad.cos(),
             );
-            return Matrix4::look_to_rh(eye, forward, self.screen_axes().1).into();
+            return Matrix4::look_to_rh(eye, forward, Vector3::from(self.screen_axes().1)).into();
         }
         let center = Point3::new(self.target[0], self.target[1], self.target[2]);
         let up = Vector3::new(0.0, 1.0, 0.0);
@@ -276,12 +354,12 @@ mod tests {
             assert_eq!(name.parse(), Ok(preset));
             let mut camera = Camera {
                 target: [8.0, 1.0, 8.0],
-                scale: 1.75,
+                zoom: 1.75,
                 ..Camera::default()
             };
             camera.set_view_preset(preset);
             assert_eq!(camera.target, [8.0, 1.0, 8.0]);
-            assert_eq!(camera.scale, 1.75);
+            assert_eq!(camera.zoom, 1.75);
             assert_eq!(camera.yaw, yaw);
             assert!((camera.pitch - pitch).abs() < 1.0e-4);
             assert_eq!(camera.projection, Projection::Orthographic);
@@ -290,7 +368,8 @@ mod tests {
             assert!(view[3][2].is_finite());
         }
         assert!("bottom".parse::<ViewPreset>().is_err());
-        assert!("TOP".parse::<ViewPreset>().is_err());
+        // Parsing is case-insensitive, so an upper-case canonical name still works.
+        assert_eq!("TOP".parse(), Ok(ViewPreset::Top));
     }
 
     #[test]
@@ -306,8 +385,8 @@ mod tests {
             assert!(view.iter().flatten().all(|value| value.is_finite()));
             assert_eq!(view[..3], reference[..3]);
             let (right, up) = camera.screen_axes();
-            assert!((view[0][0] - right.x).abs() < 1.0e-5);
-            assert!((view[2][1] - up.z).abs() < 1.0e-5);
+            assert!((view[0][0] - right[0]).abs() < 1.0e-5);
+            assert!((view[2][1] - up[2]).abs() < 1.0e-5);
         }
         camera.pitch = 179.0;
         let near = camera.get_view_matrix();
@@ -329,7 +408,7 @@ mod tests {
         assert!(camera.target[2].abs() < 1.0e-6);
         assert_eq!(camera.yaw, 180.0);
         assert_eq!(camera.pitch, 90.0);
-        assert_eq!(camera.scale, 1.0);
+        assert_eq!(camera.zoom, 1.0);
         let after_view = camera.get_view_matrix();
         // Only the translation column moves; the rotation rows stay the same
         // up to the floating-point rounding of `eye - center` at the new target.
@@ -377,7 +456,7 @@ mod tests {
             assert!((squared_screen_length(axis) - squared_screen_length(axes[0])).abs() < 1.0e-6);
         }
         let mut zoomed = camera;
-        zoomed.scale = 2.0;
+        zoomed.zoom = 2.0;
         let wide = camera.get_projection_matrix(800, 600);
         let narrow = zoomed.get_projection_matrix(800, 600);
         assert!((narrow[1][1] / wide[1][1] - 2.0).abs() < 1.0e-5);
@@ -386,11 +465,11 @@ mod tests {
 
     #[test]
     fn view_matrix_default_looks_at_center() {
-        // yaw=180, pitch=90, scale=1.0 — default render view
+        // yaw=180, pitch=90, zoom=1.0 — default render view
         let camera = Camera {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         };
@@ -405,11 +484,11 @@ mod tests {
 
     #[test]
     fn zoom_keeps_the_field_of_view_within_bounds() {
-        let fovy = |scale: f32| {
+        let fovy = |zoom: f32| {
             let proj = Camera {
                 yaw: 0.0,
                 pitch: 90.0,
-                scale,
+                zoom,
                 target: [0.0, 1.0, 0.0],
                 projection: Default::default(),
             }
@@ -440,14 +519,14 @@ mod tests {
         let zoomed = Camera {
             yaw: 0.0,
             pitch: 90.0,
-            scale: 2.0,
+            zoom: 2.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         };
         let wide = Camera {
             yaw: 0.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         };
@@ -499,15 +578,15 @@ mod tests {
         let mut camera = Camera::default();
         let base = camera.world_units_per_pixel(600, 4.0);
 
-        camera.scale = 2.0;
+        camera.zoom = 2.0;
         assert!((camera.world_units_per_pixel(600, 4.0) - base / 2.0).abs() < 1.0e-6);
 
         // tan30°/0.25 exceeds tan60°, so the lens clamps to a 60° half angle.
-        camera.scale = 0.25;
+        camera.zoom = 0.25;
         assert!((camera.world_units_per_pixel(600, 4.0) - 0.023094011).abs() < 1.0e-6);
 
         // Extreme zoom clamps to the 0.5° half-angle floor instead of collapsing.
-        camera.scale = 10_000.0;
+        camera.zoom = 10_000.0;
         assert!((camera.world_units_per_pixel(600, 4.0) - 0.000116358).abs() < 1.0e-8);
     }
 
@@ -527,20 +606,22 @@ mod tests {
     #[test]
     fn pan_offset_glues_the_point_to_the_cursor() {
         let camera = Camera::default();
-        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        let point = [0.0, 1.0, 0.0];
         let (right, up) = camera.screen_axes();
+        let right = Vector3::from(right);
+        let up = Vector3::from(up);
         let wupp = camera.world_units_per_pixel(600, ORBIT_RADIUS);
 
         // Dragging right follows the screen-right axis…
-        let offset = camera.pan_offset(20.0, 0.0, 600, point);
+        let offset = Vector3::from(camera.pan_offset(20.0, 0.0, 600, point));
         assert!((offset - right * 20.0 * wupp).magnitude() < 1.0e-6);
         // …and dragging down opposes the screen-up axis so the character follows the cursor.
-        let offset = camera.pan_offset(0.0, 10.0, 600, point);
+        let offset = Vector3::from(camera.pan_offset(0.0, 10.0, 600, point));
         assert!((offset + up * 10.0 * wupp).magnitude() < 1.0e-6);
 
         // A point twice as deep is foreshortened: the same pixel delta moves it twice as far.
-        let deep = cgmath::Vector3::new(0.0, 1.0, 4.0);
-        let offset = camera.pan_offset(20.0, 0.0, 600, deep);
+        let deep = [0.0, 1.0, 4.0];
+        let offset = Vector3::from(camera.pan_offset(20.0, 0.0, 600, deep));
         assert!((offset - right * 20.0 * wupp * 2.0).magnitude() < 1.0e-6);
     }
 
@@ -550,14 +631,14 @@ mod tests {
             yaw: 135.0,
             ..Camera::default()
         };
-        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        let point = [0.0, 1.0, 0.0];
         let offset = camera.pan_offset(20.0, 0.0, 600, point);
-        assert!(offset.y.abs() < 1.0e-6, "horizontal pan stays level");
+        assert!(offset[1].abs() < 1.0e-6, "horizontal pan stays level");
         assert!(
-            (offset.x - offset.z).abs() < 1.0e-6,
+            (offset[0] - offset[2]).abs() < 1.0e-6,
             "yaw 135° splits the offset equally between x and z"
         );
-        assert!(offset.x < 0.0);
+        assert!(offset[0] < 0.0);
     }
 
     #[test]
@@ -570,21 +651,21 @@ mod tests {
             pitch: 180.5,
             ..Camera::default()
         };
-        let point = cgmath::Vector3::new(0.0, 1.0, 0.0);
+        let point = [0.0, 1.0, 0.0];
         // Screen-right flips once the orbit continues past the pole…
-        assert!(at_pole.screen_axes().0.x < 0.0);
-        assert!(past_pole.screen_axes().0.x > 0.0);
+        assert!(at_pole.screen_axes().0[0] < 0.0);
+        assert!(past_pole.screen_axes().0[0] > 0.0);
         // …and the pan offset follows, so the cursor direction stays continuous.
-        assert!(at_pole.pan_offset(10.0, 0.0, 600, point).x < 0.0);
-        assert!(past_pole.pan_offset(10.0, 0.0, 600, point).x > 0.0);
+        assert!(at_pole.pan_offset(10.0, 0.0, 600, point)[0] < 0.0);
+        assert!(past_pole.pan_offset(10.0, 0.0, 600, point)[0] > 0.0);
     }
 
     #[test]
     fn pan_offset_stays_finite_behind_the_camera() {
         let camera = Camera::default();
-        let eye = cgmath::Vector3::new(0.0, 1.0, -ORBIT_RADIUS);
+        let eye = [0.0, 1.0, -ORBIT_RADIUS];
         let offset = camera.pan_offset(10.0, 10.0, 600, eye);
-        assert!(offset.x.is_finite() && offset.y.is_finite() && offset.z.is_finite());
+        assert!(offset[0].is_finite() && offset[1].is_finite() && offset[2].is_finite());
     }
 
     #[test]

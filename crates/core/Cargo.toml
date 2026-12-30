@@ -21,10 +21,15 @@ harness = false
 name = "gif_quantize_benchmark"
 harness = false
 
+[[example]]
+name = "generate_scene_schema"
+required-features = ["serde"]
+
 [features]
 default = []
-winit = ["dep:winit"]
+winit = ["dep:raw-window-handle"]
 webgl = ["wgpu/webgl"]
+serde = ["dep:serde", "dep:schemars", "dep:serde_json"]
 
 [dependencies]
 ab_glyph.workspace = true
@@ -35,7 +40,10 @@ bytemuck.workspace = true
 image = { workspace = true, features = ["default"] }
 cgmath.workspace = true
 tobj.workspace = true
-winit = { workspace = true, optional = true }
+raw-window-handle = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+schemars = { version = "0.8", features = ["derive"], optional = true }
+serde_json = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 futures-channel.workspace = true
@@ -57,3 +65,6 @@ rgb.workspace = true
 criterion.workspace = true
 insta = { version = "1.49.0", default-features = false }
 image = { workspace = true }
+# Parses the shared `tests/contract/` fixtures (enums.json / errors.json) without
+# requiring the `serde` feature.
+serde_json.workspace = true

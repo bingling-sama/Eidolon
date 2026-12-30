@@ -258,7 +258,7 @@ mod tests {
         }
         // Zoom (lens FOV) must change it.
         let zoomed = Camera {
-            scale: 2.0,
+            zoom: 2.0,
             ..Camera::default()
         };
         assert_ne!(inverse_view_projection(&zoomed, 800, 600), a);

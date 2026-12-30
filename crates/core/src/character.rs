@@ -2,7 +2,6 @@ use crate::back_equipment::BackEquipment;
 use crate::body::Body;
 pub use crate::body::{InvalidSkinType, SkinType};
 use crate::visibility::BodyVisibility;
-use cgmath::Vector3;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,15 +149,15 @@ impl DefaultPostures {
 pub struct Character {
     body: Option<Body>,
     back_equipment: Option<BackEquipment>,
-    /// Optional player name rendered above the model. `None` hides the nametag.
+    /// Optional player name rendered above the character. `None` hides the nametag.
     pub nametag: Option<String>,
     /// Whether an occluded nametag remains visible at reduced opacity.
     pub nametag_see_through: bool,
     pub posture: Posture,
     /// World-space translation applied before per-part joint matrices.
-    pub position: Vector3<f32>,
+    pub position: [f32; 3],
     /// World-space rotation in degrees (Euler X, then Y, then Z) applied before joint matrices.
-    pub rotation: Vector3<f32>,
+    pub rotation: [f32; 3],
     /// Visibility of each body part's inner and outer mesh.
     pub body_visibility: BodyVisibility,
     /// Tint the body and back equipment, e.g. to mark the selected character of a scene.
@@ -174,8 +173,8 @@ impl Character {
             nametag: None,
             nametag_see_through: true,
             posture: DefaultPostures::STAND,
-            position: Vector3::new(0.0, 0.0, 0.0),
-            rotation: Vector3::new(0.0, 0.0, 0.0),
+            position: [0.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0],
             body_visibility: BodyVisibility::default(),
             highlighted: false,
         }
@@ -241,8 +240,8 @@ impl Character {
             nametag: None,
             nametag_see_through: true,
             posture: DefaultPostures::STAND,
-            position: Vector3::new(0.0, 0.0, 0.0),
-            rotation: Vector3::new(0.0, 0.0, 0.0),
+            position: [0.0, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0],
             body_visibility: BodyVisibility::default(),
             highlighted: false,
         }
@@ -413,12 +412,12 @@ mod tests {
     fn character_scene_defaults() {
         let c = Character::empty_for_test();
         assert_eq!(c.posture.head_yaw, 0.0);
-        assert_eq!(c.position.x, 0.0);
-        assert_eq!(c.position.y, 0.0);
-        assert_eq!(c.position.z, 0.0);
-        assert_eq!(c.rotation.x, 0.0);
-        assert_eq!(c.rotation.y, 0.0);
-        assert_eq!(c.rotation.z, 0.0);
+        assert_eq!(c.position[0], 0.0);
+        assert_eq!(c.position[1], 0.0);
+        assert_eq!(c.position[2], 0.0);
+        assert_eq!(c.rotation[0], 0.0);
+        assert_eq!(c.rotation[1], 0.0);
+        assert_eq!(c.rotation[2], 0.0);
         assert_eq!(c.posture.cape_pitch, 10.8);
     }
 
@@ -426,10 +425,10 @@ mod tests {
     fn character_mutation() {
         let mut c = Character::empty_for_test();
         c.posture = DefaultPostures::RUNNING;
-        c.position = Vector3::new(1.0, 2.0, 3.0);
-        c.rotation = Vector3::new(45.0, 90.0, 0.0);
+        c.position = [1.0, 2.0, 3.0];
+        c.rotation = [45.0, 90.0, 0.0];
         assert_eq!(c.posture.right_leg_pitch, -74.48);
-        assert_eq!(c.position.y, 2.0);
-        assert_eq!(c.rotation.x, 45.0);
+        assert_eq!(c.position[1], 2.0);
+        assert_eq!(c.rotation[0], 45.0);
     }
 }

@@ -192,6 +192,29 @@ fn classify_2_to_1_texture(image: &DynamicImage, scale: u32) -> TextureKind {
     }
 }
 
+/// Heuristic auto-detection for Alex (slim) skins based on arm transparency.
+///
+/// In a 64x64 Minecraft skin the classic (Steve) arm is 4px wide and the slim
+/// (Alex) arm is 3px wide; the extra column at x in `[54..56]`, y in `[20..32]`
+/// (base coordinates, scaled by the image's HD factor) is therefore unused and
+/// fully transparent on a slim skin.
+pub fn is_slim_skin(image: &DynamicImage) -> bool {
+    let (width, height) = image.dimensions();
+    if width != height || width < 64 {
+        return false;
+    }
+    let scale = width / 64;
+    for x in (54 * scale)..(56 * scale) {
+        for y in (20 * scale)..(32 * scale) {
+            let pixel = image.get_pixel(x, y);
+            if pixel[3] > 0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Returns true if region contains any pixel with alpha > 10.
 fn region_has_opaque_pixels(image: &DynamicImage, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
     let (w, h) = image.dimensions();
@@ -207,6 +230,33 @@ fn region_has_opaque_pixels(image: &DynamicImage, x0: u32, y0: u32, x1: u32, y1:
         }
     }
     false
+}
+
+/// Decode skin PNG bytes and auto-detect the arm type (`slim` vs `classic`).
+///
+/// Returns `None` when the bytes do not decode as a valid skin (wrong container,
+/// dimensions, or HD scale). This is the public decode+classify entry point for
+/// entry points that must pick a [`crate::character::SkinType`] from resolved texture bytes.
+pub fn detect_skin_type(bytes: &[u8]) -> Option<crate::character::SkinType> {
+    let image = crate::assets::decode_skin_image(bytes).ok()?;
+    Some(if is_slim_skin(&image) {
+        crate::character::SkinType::Slim
+    } else {
+        crate::character::SkinType::Classic
+    })
+}
+
+/// Convert a legacy single-layer skin file to a square double-layer skin, writing the
+/// result to `output`.
+///
+/// The input must be a valid PNG with single-layer layout (`width == 2 * height`);
+/// decoding and writing run under the same bounds as every other asset loader.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn convert_skin_file(
+    input: impl AsRef<std::path::Path>,
+    output: impl AsRef<std::path::Path>,
+) -> Result<(), EidolonError> {
+    crate::assets::RawSkin::convert_file(input, output)
 }
 
 #[cfg(test)]
@@ -275,6 +325,34 @@ mod tests {
         let rep = inspect_image(&img);
         println!("rep: {:?}", rep);
         assert_eq!(rep.kind, TextureKind::Cape);
+    }
+
+    #[test]
+    fn is_slim_skin_detects_the_transparent_arm_column() {
+        // Fully opaque 64x64: the [54..56]x[20..32] column is opaque -> classic.
+        let classic = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            64,
+            64,
+            image::Rgba([255, 0, 0, 255]),
+        ));
+        assert!(!is_slim_skin(&classic));
+
+        // The same image with the arm column cleared -> slim.
+        let mut slim_img = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]));
+        for y in 20..32 {
+            for x in 54..56 {
+                slim_img.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+            }
+        }
+        assert!(is_slim_skin(&DynamicImage::ImageRgba8(slim_img)));
+
+        // Non-square images are never slim by this heuristic.
+        let legacy = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            64,
+            32,
+            image::Rgba([255, 0, 0, 255]),
+        ));
+        assert!(!is_slim_skin(&legacy));
     }
 
     #[test]

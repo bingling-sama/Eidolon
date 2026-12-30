@@ -88,10 +88,10 @@ fn highlight(character: &Character) -> [f32; 4] {
 }
 
 pub(crate) fn compute_base_model_matrix(character: &Character) -> Matrix4<f32> {
-    let translation = Matrix4::from_translation(character.position);
-    let character_rotation = Matrix4::from_angle_x(Rad(character.rotation.x.to_radians()))
-        * Matrix4::from_angle_y(Rad(character.rotation.y.to_radians()))
-        * Matrix4::from_angle_z(Rad(character.rotation.z.to_radians()));
+    let translation = Matrix4::from_translation(Vector3::from(character.position));
+    let character_rotation = Matrix4::from_angle_x(Rad(character.rotation[0].to_radians()))
+        * Matrix4::from_angle_y(Rad(character.rotation[1].to_radians()))
+        * Matrix4::from_angle_z(Rad(character.rotation[2].to_radians()));
     let body_rotation = Matrix4::from_translation(BODY_PIVOT)
         * Matrix4::from_angle_x(Rad(character.posture.body_pitch.to_radians()))
         * Matrix4::from_translation(-BODY_PIVOT);

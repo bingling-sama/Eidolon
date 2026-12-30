@@ -13,9 +13,8 @@ name = "eidolon"
 path = "src/main.rs"
 
 [dependencies]
-eidolon-core = { workspace = true, features = ["winit"] }
+eidolon-core = { workspace = true, features = ["winit", "serde"] }
 clap.workspace = true
-cgmath.workspace = true
 env_logger.workspace = true
 log.workspace = true
 pollster.workspace = true
@@ -24,6 +23,9 @@ winit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml = "0.8"
+
+[dev-dependencies]
+image = { workspace = true, features = ["default"] }
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

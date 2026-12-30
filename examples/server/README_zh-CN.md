@@ -194,32 +194,32 @@ curl "http://127.0.0.1:8080/render?skinUrl=https://textures.minecraft.net/textur
 
 ```json
 {
-  "width": 800,
-  "height": 600,
-  "format": "png",
-  "transparent": true,
+  "viewport": { "width": 800, "height": 600 },
   "camera": {
     "yaw": 180.0,
     "pitch": 90.0,
-    "scale": 1.0,
+    "zoom": 1.0,
     "target": [0.0, 1.0, 0.0]
   },
   "characters": [
     {
-      "skin": "https://textures.minecraft.net/texture/xxx",
-      "skin_type": "classic",
+      "texture": "https://textures.minecraft.net/texture/xxx",
+      "skinType": "classic",
       "position": [-0.8, 0.0, 0.0],
       "rotation": [0.0, 15.0, 0.0],
-      "posture": "wave",
+      "animation": "wave",
       "nametag": "Alex"
     },
     {
-      "skin": "https://textures.minecraft.net/texture/yyy",
-      "cape": "https://textures.minecraft.net/texture/zzz",
-      "skin_type": "slim",
+      "texture": "https://textures.minecraft.net/texture/yyy",
+      "backEquipment": {
+        "texture": "https://textures.minecraft.net/texture/zzz",
+        "kind": "cape"
+      },
+      "skinType": "slim",
       "position": [0.8, 0.0, 0.0],
       "rotation": [0.0, -15.0, 0.0],
-      "posture": "walk",
+      "animation": "walk",
       "nametag": "Steve"
     }
   ]
@@ -227,8 +227,8 @@ curl "http://127.0.0.1:8080/render?skinUrl=https://textures.minecraft.net/textur
 ```
 
 - 一个场景包含 1 到 64 个角色。
-- 每个角色支持：`skin`（或 `skinUrl`）、`cape`（或 `capeUrl`）、`elytra`（或 `elytraUrl`）、`skin_type`（或 `slim`）、`position`（或 `pos_x`, `pos_y`, `pos_z`）、`rotation`（或 `rot_x`, `rot_y`, `rot_z`）、`posture`、`nametag` 及关节微调参数。
-- 支持返回 `image/png` 或 `image/webp`。
+- 每个角色支持：`texture`（皮肤）、`skinType`（`classic` 或 `slim`）、`animation`（`idle`、`walk`、`run`、`wave`、`fly`）、`loopMode`、`position`、`rotation`、`visibility`、`nametag`、`nametagSeeThrough`，以及 `backEquipment`（披风或鞘翅）。
+- 输出格式通过 `?format=png|webp` 查询参数指定。
 
 ### 2. `GET /health`
 

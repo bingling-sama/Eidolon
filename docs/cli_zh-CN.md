@@ -13,8 +13,11 @@ cargo run -- render [选项] <皮肤 PNG> [输出]
 选项：
 
 - `[输出]` 静态输出接受 `.png`/`.webp`；动画输出接受 `.gif`/`.webp`/`.apng`/`.avif`。静态默认
-  `output.png`，`--animate` 时默认 `output.webp`
-- `--scene-config <PATH>` 场景配置文件路径（JSON 或 TOML）。提供时 `<皮肤 PNG>` 可选
+  `output.png`，`--animate` 时默认 `output.webp`。也可用 `-o/--output` 指定
+- `--scene-config <PATH>` 场景配置文件路径（JSON 或 TOML）。提供时 `<皮肤 PNG>` 省略，且与
+  `<皮肤 PNG>` 互斥；此时输出只能用 `-o/--output` 指定（否则默认 `output.png`/`output.webp`）
+- `-o, --output <PATH>` 输出路径，等价于位置参数 `[输出]`；与位置参数 `[输出]` 互斥。使用
+  `--scene-config` 时必须用它指定输出
 - `--width <PX>` 输出宽度（像素）。默认：`800`
 - `--height <PX>` 输出高度（像素）。默认：`600`
 - `--animate` 输出所有角色的一个完整动画周期，而不是单帧
@@ -35,7 +38,7 @@ cargo run -- render [选项] <皮肤 PNG> [输出]
 - `--view <PRESET>` 正交预设视角：`front`、`back`、`left`、`right`、`top`、`isometric`；不选则为透视投影
 - `--cam-yaw <DEG>` 相机 yaw。默认：`180`
 - `--cam-pitch <DEG>` 相机 pitch。默认：`90`
-- `--cam-zoom <FLOAT>` 相机缩放（必须 > 0），改变画面放大率，不移动相机。默认：自动取景，框住所有角色
+- `--cam-zoom <FLOAT>` 相机缩放（须在 0.1–10），改变画面放大率，不移动相机。默认：自动取景，框住所有角色
 - `--background-image <PATH>` 在角色之后的 2D 背景图（PNG/JPEG/WebP/…）；与 `--panorama` 互斥
 - `--panorama <PATH>` 随相机 yaw/pitch 旋转的 equirectangular 全景/天空盒（忽略平移）；与 `--background-image` 互斥
 - `--background-fit <cover|contain|stretch>` 背景图填充模式（需要 `--background-image`）。默认：`cover`
@@ -63,7 +66,7 @@ cargo run -- render resources/bingling_sama.png --nametag Steve
 cargo run -- render resources/bingling_sama.png --nametag Steve --disable-nametag-see-through
 cargo run -- render resources/bingling_sama.png --hide-outer
 cargo run -- render resources/bingling_sama.png --hide-parts body,right-arm,left-arm,right-leg,left-leg
-cargo run -- render --scene-config scene.json output.png
+cargo run -- render --scene-config scene.json -o output.png
 
 # 角色之后的 2D 背景图（与 --panorama 互斥）
 cargo run -- render resources/bingling_sama.png --background-image bg.png --background-fit contain
@@ -99,27 +102,26 @@ eidolon render skin.png dance.avif --animate --posture dance
 
 ```json
 {
-  "$schema": "./schemas/scene.json",
   "camera": {
     "yaw": 200.0,
     "pitch": 80.0,
-    "scale": 1.2,
+    "zoom": 1.2,
     "target": [0.0, 1.0, 0.0]
   },
   "characters": [
     {
-      "skin": "steve.png",
-      "skin_type": "classic",
+      "texture": "steve.png",
+      "skinType": "classic",
       "position": [-1.0, 0.0, 0.0],
-      "posture": "walk",
+      "animation": "walk",
       "nametag": "Steve",
-      "cape": "cape.png"
+      "backEquipment": { "texture": "cape.png", "kind": "cape" }
     },
     {
-      "skin": "alex.png",
-      "skin_type": "slim",
+      "texture": "alex.png",
+      "skinType": "slim",
       "position": [1.0, 0.0, 0.0],
-      "posture": "wave",
+      "animation": "wave",
       "nametag": "Alex"
     }
   ]
@@ -136,20 +138,20 @@ eidolon render skin.png dance.avif --animate --posture dance
 
 ```json
 {
-  "background": { "image": { "path": "bg.png", "fit": "contain" } },
-  "characters": [{ "skin": "steve.png" }]
+  "background": { "image": { "texture": "bg.png", "fit": "contain" } },
+  "characters": [{ "texture": "steve.png" }]
 }
 ```
 
 ```json
 {
   "background": { "color": [0.09, 0.11, 0.13, 1.0] },
-  "characters": [{ "skin": "steve.png" }]
+  "characters": [{ "texture": "steve.png" }]
 }
 ```
 
 ```json
-{ "background": { "panorama": "sky.jpg" }, "characters": [{ "skin": "steve.png" }] }
+{ "background": { "panorama": "sky.jpg" }, "characters": [{ "texture": "steve.png" }] }
 ```
 
 `fit` 为 `cover`（默认）、`contain`、`stretch`；`contain` 的信箱区域露出底色；`color` 为 0.0–1.0 的

@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn nametag_billboard_anchor_follows_character_position() {
         let mut character = Character::empty_for_test();
-        character.position = Vector3::new(1.0, 2.0, 3.0);
+        character.position = [1.0, 2.0, 3.0];
         let uniform = compute_nametag_uniform(&character, &Camera::default(), 800, 600);
         let model: Matrix4<f32> = uniform.model.into();
         let anchor = model.transform_point(Point3::new(0.0, 0.0, 0.0));
@@ -381,8 +381,8 @@ mod tests {
         ] {
             let mut character = Character::empty_for_test();
             character.posture = posture;
-            character.position = Vector3::new(1.0, 2.0, 3.0);
-            character.rotation = Vector3::new(10.0, 25.0, 5.0);
+            character.position = [1.0, 2.0, 3.0];
+            character.rotation = [10.0, 25.0, 5.0];
 
             let base = compute_base_model_matrix(&character);
             let corners = [-0.5, 0.5].into_iter().flat_map(|x| {

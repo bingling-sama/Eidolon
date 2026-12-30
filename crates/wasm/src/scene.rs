@@ -1,45 +1,48 @@
 //! The scene behind a canvas, independent of browser types so that it can be tested natively.
+//!
+//! This is a thin wrapper over core's [`Scene`] and [`SceneController`]: every character is
+//! addressed by its stable [`CharacterId`], the shared clock, camera and background live in the
+//! core scene, and camera/playback interaction is delegated to the controller. The only state
+//! that stays here is what the browser adds on top of core: the elytra override (which the Studio
+//! can fix while the animation plays) and the loop mode the caller last requested.
 
+// The renderer-facing accessors are only exercised from `renderer.rs`, which is compiled for the
+// wasm32 target; the native build keeps this module around purely for its unit tests.
+#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+
+use std::collections::HashMap;
 use std::time::Duration;
 
-use eidolon_core::animation::{AnimationClock, AnimationPreset, LoopMode, SceneAnimation};
+use eidolon_core::animation::{AnimationClock, AnimationPreset, LoopMode};
 use eidolon_core::background::{Background, BackgroundFit};
 use eidolon_core::camera::Camera;
 use eidolon_core::character::{Character, SkinType};
+use eidolon_core::controller::SceneController;
 use eidolon_core::error::EidolonError;
-use eidolon_core::scene::Scene;
+use eidolon_core::limits::DEFAULT_FOV_DEG;
+use eidolon_core::scene::{CharacterId, Scene};
 use eidolon_core::visibility::BodyPartId;
 
-/// Vertical offset from `Character::position` (the feet origin) to the middle of the
-/// rendered silhouette. Matches the 2.2-unit framing box in core's auto-frame.
-const CHARACTER_CENTER_Y: f32 = 1.1;
-
-/// Characters addressed by ID, with their shared animation clock, camera and background.
+/// The scene behind a canvas: core's [`Scene`] wrapped by a [`SceneController`], plus the
+/// browser-only extras that core does not model.
 pub struct CanvasScene {
-    scene: Scene,
-    /// What this module adds to each of the scene's characters, in the same order.
-    entities: Vec<Entity>,
-    next_id: u32,
-    animation: SceneAnimation,
+    controller: SceneController,
+    /// Elytra pitch and spread that replace the animated values, keyed by character.
+    elytra_overrides: HashMap<CharacterId, (f32, f32)>,
+    /// The loop mode the caller last requested for each character (default [`LoopMode::Loop`]).
+    loop_modes: HashMap<CharacterId, LoopMode>,
     /// Whether the caller has chosen a camera, which stops new characters from reframing it.
     camera_chosen: bool,
     canvas_size: (u32, u32),
     background_fit: BackgroundFit,
 }
 
-struct Entity {
-    id: u32,
-    /// Elytra pitch and spread that replace the animated values.
-    elytra_override: Option<(f32, f32)>,
-}
-
 impl CanvasScene {
     pub fn new(canvas_size: (u32, u32)) -> Self {
         Self {
-            scene: Scene::new(Camera::default()),
-            entities: Vec::new(),
-            next_id: 0,
-            animation: SceneAnimation::new([]),
+            controller: SceneController::new(Scene::new(Camera::default())),
+            elytra_overrides: HashMap::new(),
+            loop_modes: HashMap::new(),
             camera_chosen: false,
             canvas_size,
             background_fit: BackgroundFit::default(),
@@ -48,68 +51,74 @@ impl CanvasScene {
 
     /// The scene to draw, or an error while it has no characters.
     pub fn renderable(&self) -> Result<&Scene, EidolonError> {
-        if self.scene.characters.is_empty() {
+        let scene = self.controller.scene();
+        if scene.is_empty() {
             return Err(EidolonError::invalid_state(
                 "the scene has no characters; call add_character first",
             ));
         }
-        Ok(&self.scene)
+        Ok(scene)
+    }
+
+    /// The underlying core scene, for read-only inspection (`toSceneSpec`).
+    pub fn scene(&self) -> &Scene {
+        self.controller.scene()
     }
 
     // ── Characters ──
 
     /// Add an idle character and, unless the caller has chosen a camera, frame all characters.
-    pub fn add(&mut self, character: Character) -> u32 {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.entities.push(Entity {
-            id,
-            elytra_override: None,
-        });
-        self.scene.add_character(character);
-        self.animation.push(AnimationPreset::Idle, LoopMode::Loop);
+    pub fn add(&mut self, character: Character) -> CharacterId {
+        let id = self.controller.scene_mut().add_character(character);
+        self.loop_modes.insert(id, LoopMode::Loop);
         self.pose();
         if !self.camera_chosen {
             let (width, height) = self.canvas_size;
             let aspect = width.max(1) as f32 / height.max(1) as f32;
-            self.scene.auto_frame_camera(60.0, aspect);
+            self.controller
+                .scene_mut()
+                .auto_frame_camera(DEFAULT_FOV_DEG, aspect);
         }
         id
     }
 
-    pub fn remove(&mut self, id: u32) -> Result<(), EidolonError> {
-        let index = self.index(id)?;
-        self.entities.remove(index);
-        self.scene.characters.remove(index);
-        self.animation.remove(index);
+    pub fn remove(&mut self, id: CharacterId) -> Result<(), EidolonError> {
+        self.controller.scene_mut().remove_character(id)?;
+        self.elytra_overrides.remove(&id);
+        self.loop_modes.remove(&id);
         Ok(())
     }
 
-    /// Remove every character and let the next one frame the camera again.
+    /// Remove every character and let the next one frame the camera again. The camera,
+    /// background, and animation clock stay as they are; IDs start over because the underlying
+    /// scene is replaced.
     pub fn clear(&mut self) {
-        self.entities.clear();
-        self.next_id = 0;
-        self.scene.characters.clear();
-        self.animation.clear();
+        let camera = self.controller.scene().camera;
+        let background = self.controller.scene_mut().background.take();
+        let clock = *self.controller.scene().clock();
+        self.controller = SceneController::new(Scene::new(camera));
+        self.controller.scene_mut().background = background;
+        *self.controller.scene_mut().clock_mut() = clock;
+        self.elytra_overrides.clear();
+        self.loop_modes.clear();
         self.camera_chosen = false;
     }
 
     pub fn len(&self) -> usize {
-        self.entities.len()
+        self.controller.scene().len()
     }
 
-    pub fn character_mut(&mut self, id: u32) -> Result<&mut Character, EidolonError> {
-        let index = self.index(id)?;
-        Ok(&mut self.scene.characters[index])
+    pub fn character_mut(&mut self, id: CharacterId) -> Result<&mut Character, EidolonError> {
+        self.controller.scene_mut().get_mut(id)
     }
 
     /// Set a character's world position, rejecting non-finite coordinates.
     pub fn set_character_position(
         &mut self,
-        id: u32,
-        position: cgmath::Vector3<f32>,
+        id: CharacterId,
+        position: [f32; 3],
     ) -> Result<(), EidolonError> {
-        if !position.x.is_finite() || !position.y.is_finite() || !position.z.is_finite() {
+        if !position.iter().all(|value| value.is_finite()) {
             return Err(EidolonError::invalid_value(
                 "character position must be finite",
             ));
@@ -121,10 +130,10 @@ impl CanvasScene {
     /// Set a character's world rotation in degrees, rejecting non-finite angles.
     pub fn set_character_rotation(
         &mut self,
-        id: u32,
-        rotation: cgmath::Vector3<f32>,
+        id: CharacterId,
+        rotation: [f32; 3],
     ) -> Result<(), EidolonError> {
-        if !rotation.x.is_finite() || !rotation.y.is_finite() || !rotation.z.is_finite() {
+        if !rotation.iter().all(|value| value.is_finite()) {
             return Err(EidolonError::invalid_value(
                 "character rotation must be finite",
             ));
@@ -134,13 +143,13 @@ impl CanvasScene {
     }
 
     /// A character's current world position.
-    pub fn character_position(&self, id: u32) -> Result<cgmath::Vector3<f32>, EidolonError> {
-        Ok(self.scene.characters[self.index(id)?].position)
+    pub fn character_position(&self, id: CharacterId) -> Result<[f32; 3], EidolonError> {
+        Ok(self.controller.scene().get(id)?.position)
     }
 
     /// A character's current world rotation in degrees.
-    pub fn character_rotation(&self, id: u32) -> Result<cgmath::Vector3<f32>, EidolonError> {
-        Ok(self.scene.characters[self.index(id)?].rotation)
+    pub fn character_rotation(&self, id: CharacterId) -> Result<[f32; 3], EidolonError> {
+        Ok(self.controller.scene().get(id)?.rotation)
     }
 
     /// Pan a character along the camera's view plane so it follows the cursor: `(dx, dy)` are
@@ -148,129 +157,160 @@ impl CanvasScene {
     /// across.
     pub fn pan_character(
         &mut self,
-        id: u32,
+        id: CharacterId,
         dx: f32,
         dy: f32,
         viewport_height: u32,
     ) -> Result<(), EidolonError> {
-        if !dx.is_finite() || !dy.is_finite() {
-            return Err(EidolonError::invalid_value("pan delta must be finite"));
-        }
-        if viewport_height == 0 {
-            return Err(EidolonError::invalid_value(
-                "viewport height must be positive",
-            ));
-        }
-        let index = self.index(id)?;
-        let position = self.scene.characters[index].position;
-        // Scale the pixel→world offset from the character's centre, not its feet origin:
-        // the silhouette centre (position.y + 1.1) is what the auto-framer centres on and
-        // what the cursor is perceived to grab.
-        let center = cgmath::Vector3::new(position.x, position.y + CHARACTER_CENTER_Y, position.z);
-        let offset = self
-            .scene
-            .camera
-            .pan_offset(dx, dy, viewport_height, center);
-        let moved = position + offset;
-        if !moved.x.is_finite() || !moved.y.is_finite() || !moved.z.is_finite() {
-            return Err(EidolonError::invalid_state(
-                "camera state is not finite; cannot pan the character",
-            ));
-        }
-        self.scene.characters[index].position = moved;
-        Ok(())
-    }
-
-    fn index(&self, id: u32) -> Result<usize, EidolonError> {
-        self.entities
-            .iter()
-            .position(|entity| entity.id == id)
-            .ok_or_else(|| EidolonError::not_found(format!("character {id}")))
+        self.controller.pan_character(id, dx, dy, viewport_height)
     }
 
     // ── Animation ──
 
     pub fn clock(&self) -> &AnimationClock {
-        self.animation.clock()
+        self.controller.scene().clock()
     }
 
     /// Change the shared clock, then pose the characters accordingly.
     pub fn update_clock(&mut self, change: impl FnOnce(&mut AnimationClock)) {
-        change(self.animation.clock_mut());
+        change(self.controller.scene_mut().clock_mut());
         self.pose();
     }
 
     /// The time after which every looping character is back at its starting pose.
     pub fn cycle_duration(&self) -> Duration {
-        self.animation.cycle_duration()
+        self.controller.scene().cycle_duration()
     }
 
     /// Whether every character has played its animation once and holds its last pose.
     pub fn is_finished(&self) -> bool {
-        self.animation.is_finished()
+        self.controller.scene().is_finished()
     }
 
     /// Animate a character with `preset`, starting at `phase` of its cycle now.
     pub fn animate(
         &mut self,
-        id: u32,
+        id: CharacterId,
         preset: AnimationPreset,
         phase: Duration,
     ) -> Result<(), EidolonError> {
-        let index = self.index(id)?;
-        self.animation.switch(index, preset, phase);
+        self.controller.scene_mut().switch(id, preset, phase)?;
         self.pose();
         Ok(())
     }
 
     /// Choose whether a character repeats its animation or holds the last pose.
-    pub fn set_loop_mode(&mut self, id: u32, loop_mode: LoopMode) -> Result<(), EidolonError> {
-        let index = self.index(id)?;
-        self.animation.set_loop_mode(index, loop_mode);
+    pub fn set_loop_mode(
+        &mut self,
+        id: CharacterId,
+        loop_mode: LoopMode,
+    ) -> Result<(), EidolonError> {
+        self.controller.scene_mut().set_loop_mode(id, loop_mode)?;
+        self.loop_modes.insert(id, loop_mode);
         self.pose();
         Ok(())
+    }
+
+    /// The loop mode a character currently uses.
+    pub fn loop_mode(&self, id: CharacterId) -> Result<LoopMode, EidolonError> {
+        self.controller.scene().get(id)?;
+        Ok(self.loop_modes.get(&id).copied().unwrap_or(LoopMode::Loop))
     }
 
     /// Fix a character's elytra pitch and spread, or return them to its animation.
     pub fn set_elytra_override(
         &mut self,
-        id: u32,
+        id: CharacterId,
         angles: Option<(f32, f32)>,
     ) -> Result<(), EidolonError> {
-        let index = self.index(id)?;
-        self.entities[index].elytra_override = angles;
+        self.controller.scene().get(id)?;
+        match angles {
+            Some(angles) => {
+                self.elytra_overrides.insert(id, angles);
+            }
+            None => {
+                self.elytra_overrides.remove(&id);
+            }
+        }
         self.pose();
         Ok(())
     }
 
     /// A character's current elytra pitch and spread.
-    pub fn elytra_angles(&self, id: u32) -> Result<(f32, f32), EidolonError> {
-        let posture = self.scene.characters[self.index(id)?].posture;
+    pub fn elytra_angles(&self, id: CharacterId) -> Result<(f32, f32), EidolonError> {
+        let posture = self.controller.scene().get(id)?.posture;
         Ok((posture.elytra_pitch, posture.elytra_roll))
     }
 
     fn pose(&mut self) {
-        let postures = self.animation.postures();
-        let characters = self.scene.characters.iter_mut().zip(&self.entities);
-        for ((character, entity), mut posture) in characters.zip(postures) {
-            if let Some((pitch, spread)) = entity.elytra_override {
-                posture.elytra_pitch = pitch;
-                posture.elytra_roll = spread;
+        self.controller.scene_mut().apply_animation();
+        let overrides: Vec<(CharacterId, (f32, f32))> = self
+            .elytra_overrides
+            .iter()
+            .map(|(&id, &angles)| (id, angles))
+            .collect();
+        for (id, (pitch, spread)) in overrides {
+            if let Ok(character) = self.controller.scene_mut().get_mut(id) {
+                character.posture.elytra_pitch = pitch;
+                character.posture.elytra_roll = spread;
             }
-            character.posture = posture;
         }
+    }
+
+    // ── Camera interaction (delegated to the controller) ──
+
+    /// Orbit the camera by a pointer drag `(dx right, dy down)` in pixels.
+    pub fn orbit(&mut self, dx: f32, dy: f32) -> Result<(), EidolonError> {
+        self.camera_chosen = true;
+        self.controller.orbit(dx, dy)
+    }
+
+    /// Multiply the camera's lens zoom by `factor`, clamping to the core zoom range.
+    pub fn zoom(&mut self, factor: f32) -> Result<(), EidolonError> {
+        self.camera_chosen = true;
+        self.controller.zoom(factor)
+    }
+
+    /// Pan the camera target by a pointer drag, keeping the scene glued to the cursor.
+    pub fn pan_camera(
+        &mut self,
+        dx: f32,
+        dy: f32,
+        viewport_height: u32,
+    ) -> Result<(), EidolonError> {
+        self.camera_chosen = true;
+        self.controller.pan_camera(dx, dy, viewport_height)
+    }
+
+    pub fn canvas_size(&self) -> (u32, u32) {
+        self.canvas_size
+    }
+
+    pub fn background_fit(&self) -> BackgroundFit {
+        self.background_fit
     }
 
     // ── Camera and background ──
 
     pub fn camera(&self) -> &Camera {
-        &self.scene.camera
+        &self.controller.scene().camera
     }
 
     /// The camera, for a change that the caller asked for. New characters no longer reframe it.
     pub fn choose_camera(&mut self) -> &mut Camera {
         self.camera_chosen = true;
-        &mut self.scene.camera
+        &mut self.controller.scene_mut().camera
+    }
+
+    /// Re-frame all characters with the current canvas aspect ratio, and let the next added
+    /// character frame the camera again.
+    pub fn frame_camera(&mut self) {
+        let (width, height) = self.canvas_size;
+        let aspect = width.max(1) as f32 / height.max(1) as f32;
+        self.controller
+            .scene_mut()
+            .auto_frame_camera(DEFAULT_FOV_DEG, aspect);
+        self.camera_chosen = false;
     }
 
     /// Record the canvas size used to frame the next character. The camera stays as it is.
@@ -279,13 +319,13 @@ impl CanvasScene {
     }
 
     pub fn set_background(&mut self, background: Option<Background>) {
-        self.scene.background =
+        self.controller.scene_mut().background =
             background.map(|background| background.with_fit(self.background_fit));
     }
 
     pub fn set_background_fit(&mut self, fit: BackgroundFit) {
         self.background_fit = fit;
-        let background = self.scene.background.take();
+        let background = self.controller.scene_mut().background.take();
         self.set_background(background);
     }
 }
@@ -306,19 +346,14 @@ pub fn parse_skin_type(name: &str) -> Result<SkinType, EidolonError> {
         })
 }
 
+/// Parse a body part from its canonical kebab-case name (case-insensitive).
 pub fn parse_body_part(name: &str) -> Result<BodyPartId, EidolonError> {
-    match name {
-        "head" => Ok(BodyPartId::Head),
-        "body" => Ok(BodyPartId::Body),
-        "rightArm" => Ok(BodyPartId::RightArm),
-        "leftArm" => Ok(BodyPartId::LeftArm),
-        "rightLeg" => Ok(BodyPartId::RightLeg),
-        "leftLeg" => Ok(BodyPartId::LeftLeg),
-        _ => Err(EidolonError::invalid_value(format!(
+    name.parse::<BodyPartId>().map_err(|_| {
+        EidolonError::invalid_value(format!(
             "unknown body part: '{name}' \
-             (expected head, body, rightArm, leftArm, rightLeg, or leftLeg)"
-        ))),
-    }
+             (expected head, body, right-arm, left-arm, right-leg, or left-leg)"
+        ))
+    })
 }
 
 /// Convert a JavaScript number of seconds, which may be negative, infinite, or NaN.
@@ -357,8 +392,12 @@ mod tests {
     }
 
     fn postures(scene: &CanvasScene) -> Vec<Posture> {
-        let characters = &scene.scene.characters;
-        characters.iter().map(|c| c.posture).collect()
+        scene
+            .controller
+            .scene()
+            .characters()
+            .map(|c| c.posture)
+            .collect()
     }
 
     #[test]
@@ -383,34 +422,49 @@ mod tests {
         let renderer = renderer();
         let mut scene = CanvasScene::new(CANVAS);
         let ids: Vec<_> = (0..3).map(|_| scene.add(character(&renderer))).collect();
-        assert_eq!(ids, [0, 1, 2]);
-        scene.character_mut(2).unwrap().nametag = Some("third".into());
+        assert_eq!(ids, [0, 1, 2].map(CharacterId::from_raw));
         scene
-            .animate(2, AnimationPreset::Walk, millis(250))
+            .character_mut(CharacterId::from_raw(2))
+            .unwrap()
+            .nametag = Some("third".into());
+        scene
+            .animate(CharacterId::from_raw(2), AnimationPreset::Walk, millis(250))
             .unwrap();
 
-        scene.remove(1).unwrap();
+        scene.remove(CharacterId::from_raw(1)).unwrap();
         assert_eq!(scene.len(), 2);
         assert_eq!(
-            scene.character_mut(2).unwrap().nametag.as_deref(),
+            scene
+                .character_mut(CharacterId::from_raw(2))
+                .unwrap()
+                .nametag
+                .as_deref(),
             Some("third")
         );
         assert_eq!(
-            scene.character_mut(2).unwrap().posture,
+            scene
+                .character_mut(CharacterId::from_raw(2))
+                .unwrap()
+                .posture,
             AnimationPreset::Walk.sample(millis(250))
         );
         for result in [
-            scene.remove(1),
-            scene.character_mut(1).map(|_| ()),
-            scene.animate(1, AnimationPreset::Run, Duration::ZERO),
+            scene.remove(CharacterId::from_raw(1)),
+            scene.character_mut(CharacterId::from_raw(1)).map(|_| ()),
+            scene.animate(
+                CharacterId::from_raw(1),
+                AnimationPreset::Run,
+                Duration::ZERO,
+            ),
         ] {
             assert!(matches!(result, Err(EidolonError::NotFound(_))));
         }
-        assert_eq!(scene.add(character(&renderer)), 3);
+        // A removed ID is never reused within a scene.
+        assert_eq!(scene.add(character(&renderer)), CharacterId::from_raw(3));
 
         scene.clear();
         assert_eq!(scene.len(), 0);
-        assert_eq!(scene.add(character(&renderer)), 0);
+        assert_eq!(scene.add(character(&renderer)), CharacterId::from_raw(0));
     }
 
     #[test]
@@ -483,6 +537,7 @@ mod tests {
         assert!(scene.is_finished());
         scene.set_loop_mode(once, LoopMode::Loop).unwrap();
         assert!(!scene.is_finished());
+        assert_eq!(scene.loop_mode(once).unwrap(), LoopMode::Loop);
     }
 
     #[test]
@@ -527,14 +582,14 @@ mod tests {
         assert_ne!(framed, Camera::default());
 
         // Moving a character or resizing the canvas does not reframe.
-        scene.character_mut(first).unwrap().position.x = 6.0;
+        scene.character_mut(first).unwrap().position[0] = 6.0;
         scene.set_canvas_size(300, 600);
         assert_eq!(*scene.camera(), framed);
 
         // The next character does, for the current canvas.
         let second = scene.add(character(&renderer));
-        let mut expected = scene.scene.clone();
-        expected.auto_frame_camera(60.0, 0.5);
+        let mut expected = scene.controller.scene().clone();
+        expected.auto_frame_camera(DEFAULT_FOV_DEG, 0.5);
         assert_eq!(*scene.camera(), expected.camera);
         assert_eq!(scene.camera().target[0], 3.0);
         scene.remove(second).unwrap();
@@ -545,7 +600,7 @@ mod tests {
         let chosen = *scene.camera();
         scene.add(character(&renderer));
         assert_eq!(*scene.camera(), chosen);
-        for id in [first, 2] {
+        for id in [first, CharacterId::from_raw(2)] {
             scene.remove(id).unwrap();
         }
         scene.add(character(&renderer));
@@ -562,7 +617,7 @@ mod tests {
     fn background_fit_applies_to_present_and_future_images() {
         let renderer = renderer();
         let image = || renderer.load_background_image_from_memory(SKIN).unwrap();
-        let fit = |scene: &CanvasScene| match &scene.scene.background {
+        let fit = |scene: &CanvasScene| match &scene.controller.scene().background {
             Some(Background::Image { fit, .. }) => *fit,
             _ => panic!("expected a background image"),
         };
@@ -573,7 +628,7 @@ mod tests {
         scene.set_background(Some(image()));
         assert_eq!(fit(&scene), BackgroundFit::Contain);
         scene.set_background(None);
-        assert!(scene.scene.background.is_none());
+        assert!(scene.controller.scene().background.is_none());
     }
 
     #[test]
@@ -582,44 +637,30 @@ mod tests {
         let mut scene = CanvasScene::new(CANVAS);
         let id = scene.add(character(&renderer));
 
-        scene
-            .set_character_position(id, cgmath::Vector3::new(1.0, 2.0, 3.0))
-            .unwrap();
-        assert_eq!(
-            scene.character_position(id).unwrap(),
-            cgmath::Vector3::new(1.0, 2.0, 3.0)
-        );
+        scene.set_character_position(id, [1.0, 2.0, 3.0]).unwrap();
+        assert_eq!(scene.character_position(id).unwrap(), [1.0, 2.0, 3.0]);
 
         scene
-            .set_character_rotation(id, cgmath::Vector3::new(10.0, 20.0, 30.0))
+            .set_character_rotation(id, [10.0, 20.0, 30.0])
             .unwrap();
-        assert_eq!(
-            scene.character_rotation(id).unwrap(),
-            cgmath::Vector3::new(10.0, 20.0, 30.0)
-        );
+        assert_eq!(scene.character_rotation(id).unwrap(), [10.0, 20.0, 30.0]);
 
         for invalid in [
-            cgmath::Vector3::new(f32::NAN, 0.0, 0.0),
-            cgmath::Vector3::new(0.0, f32::INFINITY, 0.0),
-            cgmath::Vector3::new(0.0, 0.0, f32::NEG_INFINITY),
+            [f32::NAN, 0.0, 0.0],
+            [0.0, f32::INFINITY, 0.0],
+            [0.0, 0.0, f32::NEG_INFINITY],
         ] {
             assert!(matches!(
                 scene.set_character_position(id, invalid),
-                Err(EidolonError::InvalidValue(_))
+                Err(EidolonError::InvalidValue { .. })
             ));
             assert!(matches!(
                 scene.set_character_rotation(id, invalid),
-                Err(EidolonError::InvalidValue(_))
+                Err(EidolonError::InvalidValue { .. })
             ));
         }
-        assert_eq!(
-            scene.character_position(id).unwrap(),
-            cgmath::Vector3::new(1.0, 2.0, 3.0)
-        );
-        assert_eq!(
-            scene.character_rotation(id).unwrap(),
-            cgmath::Vector3::new(10.0, 20.0, 30.0)
-        );
+        assert_eq!(scene.character_position(id).unwrap(), [1.0, 2.0, 3.0]);
+        assert_eq!(scene.character_rotation(id).unwrap(), [10.0, 20.0, 30.0]);
     }
 
     #[test]
@@ -630,26 +671,46 @@ mod tests {
         let camera = scene.choose_camera();
         camera.yaw = 180.0;
         camera.pitch = 90.0;
-        camera.scale = 1.0;
+        camera.zoom = 1.0;
 
         let before = scene.character_position(id).unwrap();
-        let center = cgmath::Vector3::new(before.x, before.y + CHARACTER_CENTER_Y, before.z);
-        let expected = scene.camera().pan_offset(20.0, 10.0, CANVAS.1, center);
+        let center = cgmath::Vector3::new(before[0], before[1] + 1.1, before[2]);
+        let expected = cgmath::Vector3::from(scene.camera().pan_offset(
+            20.0,
+            10.0,
+            CANVAS.1,
+            center.into(),
+        ));
         scene.pan_character(id, 20.0, 10.0, CANVAS.1).unwrap();
         let after = scene.character_position(id).unwrap();
-        assert!((after - before - expected).magnitude() < 1.0e-6);
+        assert!(
+            (cgmath::Vector3::from(after) - cgmath::Vector3::from(before) - expected).magnitude()
+                < 1.0e-6
+        );
 
         // Depth is measured at the silhouette centre, so a pitched camera gives a
         // different scale than the feet origin would.
         let pitched = scene.choose_camera();
         pitched.pitch = 45.0;
-        let center_after = cgmath::Vector3::new(after.x, after.y + CHARACTER_CENTER_Y, after.z);
-        let expected_pitched = scene.camera().pan_offset(20.0, 0.0, CANVAS.1, center_after);
-        let feet_expected = scene.camera().pan_offset(20.0, 0.0, CANVAS.1, after);
+        let center_after = cgmath::Vector3::new(after[0], after[1] + 1.1, after[2]);
+        let expected_pitched = cgmath::Vector3::from(scene.camera().pan_offset(
+            20.0,
+            0.0,
+            CANVAS.1,
+            center_after.into(),
+        ));
+        let feet_expected =
+            cgmath::Vector3::from(scene.camera().pan_offset(20.0, 0.0, CANVAS.1, after));
         assert!((expected_pitched.x - feet_expected.x).abs() > 1.0e-4);
         scene.pan_character(id, 20.0, 0.0, CANVAS.1).unwrap();
         let after_pitched = scene.character_position(id).unwrap();
-        assert!((after_pitched - after - expected_pitched).magnitude() < 1.0e-6);
+        assert!(
+            (cgmath::Vector3::from(after_pitched)
+                - cgmath::Vector3::from(after)
+                - expected_pitched)
+                .magnitude()
+                < 1.0e-6
+        );
 
         // Non-finite deltas and a zero viewport are rejected without moving the character.
         for call in [
@@ -657,7 +718,7 @@ mod tests {
             scene.pan_character(id, 0.0, f32::INFINITY, CANVAS.1),
             scene.pan_character(id, 1.0, 0.0, 0),
         ] {
-            assert!(matches!(call, Err(EidolonError::InvalidValue(_))));
+            assert!(matches!(call, Err(EidolonError::InvalidValue { .. })));
         }
         assert_eq!(scene.character_position(id).unwrap(), after_pitched);
 
@@ -672,11 +733,11 @@ mod tests {
 
         // Unknown IDs report NotFound on every new entry point.
         assert!(matches!(
-            scene.character_position(id + 1),
+            scene.character_position(CharacterId::from_raw(id.raw() + 1)),
             Err(EidolonError::NotFound(_))
         ));
         assert!(matches!(
-            scene.pan_character(id + 1, 1.0, 0.0, CANVAS.1),
+            scene.pan_character(CharacterId::from_raw(id.raw() + 1), 1.0, 0.0, CANVAS.1),
             Err(EidolonError::NotFound(_))
         ));
     }
@@ -685,7 +746,8 @@ mod tests {
     fn names_and_times_are_validated() {
         assert_eq!(parse_preset("fly").unwrap(), AnimationPreset::Fly);
         assert_eq!(parse_skin_type("Slim").unwrap(), SkinType::Slim);
-        assert_eq!(parse_body_part("leftLeg").unwrap(), BodyPartId::LeftLeg);
+        assert_eq!(parse_body_part("left-leg").unwrap(), BodyPartId::LeftLeg);
+        assert_eq!(parse_body_part("RIGHT-ARM").unwrap(), BodyPartId::RightArm);
         assert_eq!(parse_seconds(0.25).unwrap(), millis(250));
 
         let errors = [
@@ -693,12 +755,13 @@ mod tests {
             parse_preset("stand").err(),
             parse_skin_type("wide").err(),
             parse_body_part("right_arm").err(),
+            parse_body_part("rightArm").err(),
             parse_seconds(-1.0).err(),
             parse_seconds(f64::NAN).err(),
             parse_seconds(f64::INFINITY).err(),
         ];
         for error in errors {
-            assert!(matches!(error, Some(EidolonError::InvalidValue(_))));
+            assert!(matches!(error, Some(EidolonError::InvalidValue { .. })));
         }
     }
 }

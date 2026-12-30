@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use image::{ImageBuffer, Rgba};
-use wgpu::util::DeviceExt;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-use winit::window::Window;
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use wgpu::util::DeviceExt;
 
 use crate::back_equipment::{BackEquipmentAtlas, BackEquipmentKind};
 use crate::background::{Background, BackgroundFit, BackgroundTexture};
@@ -173,18 +173,25 @@ impl Renderer {
         Self::init_with_device(device, queue, None)
     }
 
-    /// Windowed renderer: creates a surface and optional second pipeline if the swapchain format differs.
+    /// Windowed renderer: creates a surface from a raw-window-handle provider and an optional
+    /// second pipeline if the swapchain format differs.
+    ///
+    /// `window` is any owned value that exposes window + display handles (for example an
+    /// `Arc`-wrapped window from a windowing library); core takes ownership so the handle stays
+    /// valid for the surface's lifetime. `width`/`height` are the initial surface extent.
     #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
-    pub fn new_windowed(window: Arc<Window>) -> Result<Self, EidolonError> {
+    pub fn new_windowed<W>(window: W, width: u32, height: u32) -> Result<Self, EidolonError>
+    where
+        W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
+    {
         let instance = wgpu::Instance::default();
         let surface = instance
-            .create_surface(window.clone())
+            .create_surface(window)
             .map_err(|e| EidolonError::gpu(format!("failed to create surface: {e}")))?;
         let (device, queue, adapter) = Self::create_wgpu_device(&instance, Some(&surface))?;
 
-        let size = window.inner_size();
         let (config, surface_format) =
-            Self::windowed_surface_config(&surface, &adapter, &device, size.width, size.height);
+            Self::windowed_surface_config(&surface, &adapter, &device, width, height);
 
         Self::init_with_device(device, queue, Some((surface, config, surface_format)))
     }
@@ -672,10 +679,10 @@ impl Renderer {
         })
     }
 
-    /// Upload a pre-loaded/validated [`RawCapeAtlas`] to GPU texture.
-    pub fn upload_cape_atlas(
+    /// Upload a pre-loaded/validated `RawBackEquipmentAtlas` to GPU texture.
+    pub fn upload_back_equipment_atlas(
         &self,
-        atlas: &crate::assets::RawCapeAtlas,
+        atlas: &crate::assets::RawBackEquipmentAtlas,
     ) -> Result<BackEquipmentAtlas, EidolonError> {
         let texture = Texture::upload_raw(
             &self.device,
@@ -690,7 +697,7 @@ impl Renderer {
         Ok(BackEquipmentAtlas::new(texture, self.context_id))
     }
 
-    /// Upload a pre-loaded/validated [`RawSkin`] to GPU texture.
+    /// Upload a pre-loaded/validated `RawSkin` to GPU texture.
     pub fn upload_skin(
         &self,
         skin: &crate::assets::RawSkin,
@@ -715,8 +722,8 @@ impl Renderer {
         &self,
         path: &str,
     ) -> Result<BackEquipmentAtlas, EidolonError> {
-        let raw = crate::assets::RawCapeAtlas::from_file(path)?;
-        self.upload_cape_atlas(&raw)
+        let raw = crate::assets::RawBackEquipmentAtlas::from_file(path)?;
+        self.upload_back_equipment_atlas(&raw)
     }
 
     /// Load a back-equipment atlas from PNG bytes.
@@ -724,8 +731,8 @@ impl Renderer {
         &self,
         bytes: &[u8],
     ) -> Result<BackEquipmentAtlas, EidolonError> {
-        let raw = crate::assets::RawCapeAtlas::from_memory(bytes)?;
-        self.upload_cape_atlas(&raw)
+        let raw = crate::assets::RawBackEquipmentAtlas::from_memory(bytes)?;
+        self.upload_back_equipment_atlas(&raw)
     }
 
     /// Load a body skin and bind its classic or slim geometry selection.
@@ -818,9 +825,11 @@ impl Renderer {
         self.body_draw_count.store(0, Ordering::Relaxed);
         let uniform_size = std::mem::size_of::<uniforms::Uniforms>() as u32;
 
+        // Collect the characters once so the rest of the pass can index and chunk them.
+        let characters: Vec<&Character> = scene.characters().collect();
+
         // Resolve / cache nametags for all characters
-        let cached_nametags: Vec<Option<Arc<CachedNametag>>> = scene
-            .characters
+        let cached_nametags: Vec<Option<Arc<CachedNametag>>> = characters
             .iter()
             .map(|character| {
                 character
@@ -852,7 +861,7 @@ impl Renderer {
         let mut chunk_bind_groups = Vec::new();
         let mut _chunk_buffers = Vec::new();
 
-        for (chunk_idx, chunk) in scene.characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
+        for (chunk_idx, chunk) in characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
             let chunk_bytes_len =
                 chunk.len() * UNIFORM_SLOTS_PER_CHARACTER * (self.uniform_aligned_size as usize);
             let mut uniform_bytes = vec![0u8; chunk_bytes_len];
@@ -997,7 +1006,7 @@ impl Renderer {
             // Phase 1: Opaque & Masked Geometry
             render_pass.set_pipeline(pipeline);
 
-            for (chunk_idx, chunk) in scene.characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
+            for (chunk_idx, chunk) in characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
                 let chunk_bind_group = &chunk_bind_groups[chunk_idx];
 
                 for (k, character) in chunk.iter().enumerate() {
@@ -1077,7 +1086,7 @@ impl Renderer {
 
             // Phase 2: Nametag See-Through Pass
             render_pass.set_pipeline(nametag_see_through_pipeline);
-            for (chunk_idx, chunk) in scene.characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
+            for (chunk_idx, chunk) in characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
                 let chunk_bind_group = &chunk_bind_groups[chunk_idx];
 
                 for (k, character) in chunk.iter().enumerate() {
@@ -1099,7 +1108,7 @@ impl Renderer {
 
             // Phase 3: Nametag Normal Pass
             render_pass.set_pipeline(nametag_pipeline);
-            for (chunk_idx, chunk) in scene.characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
+            for (chunk_idx, chunk) in characters.chunks(MAX_SCENE_CHARACTERS).enumerate() {
                 let chunk_bind_group = &chunk_bind_groups[chunk_idx];
 
                 for (k, _character) in chunk.iter().enumerate() {
@@ -1165,7 +1174,7 @@ impl Renderer {
     }
 
     fn validate_scene_context(&self, scene: &Scene) -> Result<(), EidolonError> {
-        for (i, character) in scene.characters.iter().enumerate() {
+        for (i, character) in scene.characters().enumerate() {
             self.validate_character_context(character)
                 .map_err(|e| EidolonError::gpu(format!("character[{i}]: {e}")))?;
         }
@@ -1413,16 +1422,6 @@ impl Renderer {
         Ok(())
     }
 
-    /// Present one frame to the window surface (expects `new_windowed`).
-    ///
-    /// This single-character entry point cannot carry a [`Background`]; prefer
-    /// [`Renderer::render_scene_frame`] with a [`Scene`] that sets `Scene::background`.
-    #[deprecated(note = "use render_scene_frame with a Scene that carries a background")]
-    pub fn render_frame(&self, character: &Character, camera: &Camera) -> Result<(), EidolonError> {
-        let scene = Scene::with_characters(vec![character.clone()], *camera);
-        self.render_scene_frame(&scene)
-    }
-
     /// Set the render pass clear color (RGBA, 0.0–1.0). Default is transparent black.
     pub fn set_clear_color(&mut self, r: f64, g: f64, b: f64, a: f64) {
         self.clear_color = [r, g, b, a];
@@ -1483,7 +1482,7 @@ mod tests {
                     let camera = Camera {
                         yaw: 180.0 + (i as f32) * 10.0,
                         pitch: 90.0,
-                        scale: 1.0,
+                        zoom: 1.0,
                         target: [0.0, 1.0, 0.0],
                         projection: Default::default(),
                     };

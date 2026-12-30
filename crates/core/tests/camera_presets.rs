@@ -26,7 +26,7 @@ fn render_six_camera_presets() {
         // Keep the model in frame, but test the vertical pole at a panned
         // coordinate where a rounded eye-target difference would be zero.
         camera.target = [offset, 1.0, offset];
-        character.position = cgmath::Vector3::new(offset, 0.0, offset);
+        character.position = [offset, 0.0, offset];
         camera.set_view_preset(preset);
         let actual = renderer
             .render(&character, &camera, 256, 256)

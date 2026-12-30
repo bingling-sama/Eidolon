@@ -1,11 +1,71 @@
+use std::fmt::Display;
 use std::path::PathBuf;
+use std::str::FromStr;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::builder::TypedValueParser;
+use clap::{Parser, Subcommand};
 use eidolon_core::animation::AnimationPreset;
 use eidolon_core::background::BackgroundFit;
 use eidolon_core::camera::ViewPreset;
 use eidolon_core::check::{CheckKind, Severity};
+use eidolon_core::error::EidolonError;
+use eidolon_core::limits::{FPS_RANGE, MAX_ANIMATION_DIMENSION, SPEED_RANGE};
 use eidolon_core::visibility::BodyPartId;
+
+/// The canonical `&'static str` name of a core enum, matching its `as_str`.
+trait CanonicalName: Copy {
+    fn canonical_name(self) -> &'static str;
+}
+
+impl CanonicalName for AnimationPreset {
+    fn canonical_name(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+impl CanonicalName for BodyPartId {
+    fn canonical_name(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+impl CanonicalName for ViewPreset {
+    fn canonical_name(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+impl CanonicalName for BackgroundFit {
+    fn canonical_name(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+impl CanonicalName for CheckKind {
+    fn canonical_name(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+impl CanonicalName for Severity {
+    fn canonical_name(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+/// A [`TypedValueParser`] that offers a core enum's canonical names as possible
+/// values (for `--help`) and parses them through the enum's case-insensitive
+/// [`FromStr`]. The name list comes from core's `ALL`, so the CLI no longer
+/// maintains its own per-enum vocabulary.
+fn enum_parser<T>(all: &'static [T]) -> impl TypedValueParser<Value = T>
+where
+    T: FromStr + CanonicalName + Clone + Send + Sync + 'static,
+    T::Err: Display,
+{
+    let names: Vec<&'static str> = all.iter().map(|v| v.canonical_name()).collect();
+    clap::builder::PossibleValuesParser::new(names)
+        .try_map(|s| s.parse::<T>().map_err(|e| e.to_string()))
+}
 
 /// Minecraft skin renderer and skin-atlas utilities.
 #[derive(Parser, Debug)]
@@ -25,166 +85,48 @@ pub struct Args {
     pub command: Command,
 }
 
-#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
-pub enum PostureCli {
-    Idle,
-    Walk,
-    Run,
-    Wave,
-    Fly,
-}
-
-#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
-pub enum BodyPartCli {
-    Head,
-    Body,
-    RightArm,
-    LeftArm,
-    RightLeg,
-    LeftLeg,
-}
-
-/// Named camera view for `--view`.
-#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
-pub enum ViewPresetCli {
-    Front,
-    Back,
-    Left,
-    Right,
-    Top,
-    Isometric,
-}
-
-impl From<ViewPresetCli> for ViewPreset {
-    fn from(value: ViewPresetCli) -> Self {
-        match value {
-            ViewPresetCli::Front => Self::Front,
-            ViewPresetCli::Back => Self::Back,
-            ViewPresetCli::Left => Self::Left,
-            ViewPresetCli::Right => Self::Right,
-            ViewPresetCli::Top => Self::Top,
-            ViewPresetCli::Isometric => Self::Isometric,
-        }
-    }
-}
-
-/// How the `--background-image` fills the viewport.
-#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
-pub enum BackgroundFitCli {
-    Cover,
-    Contain,
-    Stretch,
-}
-
-impl From<BackgroundFitCli> for BackgroundFit {
-    fn from(value: BackgroundFitCli) -> Self {
-        match value {
-            BackgroundFitCli::Cover => Self::Cover,
-            BackgroundFitCli::Contain => Self::Contain,
-            BackgroundFitCli::Stretch => Self::Stretch,
-        }
-    }
-}
-
-/// Texture kind for the `check` subcommand.
-#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
-pub enum KindCli {
-    Classic,
-    Slim,
-    Cape,
-}
-impl From<KindCli> for CheckKind {
-    fn from(value: KindCli) -> Self {
-        match value {
-            KindCli::Classic => Self::Classic,
-            KindCli::Slim => Self::Slim,
-            KindCli::Cape => Self::Cape,
-        }
-    }
-}
-
-/// Minimum severity shown by the `check` subcommand.
-#[derive(Clone, Copy, ValueEnum, Debug, PartialEq, Eq)]
-pub enum LevelCli {
-    Error,
-    Warn,
-    Info,
-}
-
-impl From<LevelCli> for Severity {
-    fn from(value: LevelCli) -> Self {
-        match value {
-            LevelCli::Error => Self::Error,
-            LevelCli::Warn => Self::Warn,
-            LevelCli::Info => Self::Info,
-        }
-    }
-}
-
-impl From<BodyPartCli> for BodyPartId {
-    fn from(value: BodyPartCli) -> Self {
-        match value {
-            BodyPartCli::Head => Self::Head,
-            BodyPartCli::Body => Self::Body,
-            BodyPartCli::RightArm => Self::RightArm,
-            BodyPartCli::LeftArm => Self::LeftArm,
-            BodyPartCli::RightLeg => Self::RightLeg,
-            BodyPartCli::LeftLeg => Self::LeftLeg,
-        }
-    }
-}
-
-impl PostureCli {
-    #[cfg(test)]
-    pub const ALL: [Self; 5] = [Self::Idle, Self::Walk, Self::Run, Self::Wave, Self::Fly];
-
-    pub const fn animation_preset(self) -> AnimationPreset {
-        match self {
-            PostureCli::Idle => AnimationPreset::Idle,
-            PostureCli::Walk => AnimationPreset::Walk,
-            PostureCli::Run => AnimationPreset::Run,
-            PostureCli::Wave => AnimationPreset::Wave,
-            PostureCli::Fly => AnimationPreset::Fly,
-        }
-    }
-}
-
-impl From<PostureCli> for AnimationPreset {
-    fn from(value: PostureCli) -> Self {
-        value.animation_preset()
-    }
-}
-
-pub fn parse_positive_scale(s: &str) -> Result<f32, String> {
-    let value: f32 = s
-        .parse()
-        .map_err(|_| format!("'{}' is not a valid number", s))?;
-    if value > 0.0 {
-        Ok(value)
-    } else {
-        Err(format!("scale must be greater than 0, got {}", value))
-    }
-}
-
 pub fn parse_animation_speed(s: &str) -> Result<f32, String> {
     let value: f32 = s
         .parse()
         .map_err(|_| format!("'{s}' is not a valid number"))?;
-    if value.is_finite() && (0.25..=4.0).contains(&value) {
+    if value.is_finite() && SPEED_RANGE.contains(&value) {
         Ok(value)
     } else {
-        Err(format!("speed must be between 0.25 and 4.0, got {value}"))
+        Err(format!(
+            "speed must be between {} and {}, got {value}",
+            SPEED_RANGE.start(),
+            SPEED_RANGE.end()
+        ))
     }
 }
 
 #[derive(Parser, Debug)]
 pub struct ViewportArgs {
     /// Output image or window width in pixels.
-    #[arg(long, default_value_t = 800, value_parser = clap::value_parser!(u32).range(1..))]
-    pub width: u32,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub width: Option<u32>,
     /// Output image or window height in pixels.
-    #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u32).range(1..))]
-    pub height: u32,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub height: Option<u32>,
+}
+
+impl ViewportArgs {
+    /// The effective output size, falling back to the 800×600 default when a side is unset.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width.unwrap_or(800), self.height.unwrap_or(600))
+    }
+
+    /// The sides the caller named, or `None` when neither `--width` nor `--height` was given.
+    ///
+    /// A side is `None` when its flag is absent, so a caller can override only the named side of a
+    /// scene-config viewport and leave the other untouched.
+    pub fn explicit(&self) -> Option<(Option<u32>, Option<u32>)> {
+        if self.width.is_none() && self.height.is_none() {
+            None
+        } else {
+            Some((self.width, self.height))
+        }
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -195,7 +137,7 @@ pub struct RenderAnimationArgs {
     pub animate: bool,
 
     /// Animation frames per second.
-    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=60), requires = "animate")]
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range((*FPS_RANGE.start() as i64)..=(*FPS_RANGE.end() as i64)), requires = "animate")]
     pub fps: u32,
 
     /// Animation playback speed multiplier.
@@ -211,7 +153,7 @@ pub fn resolve_render_output(
     output: Option<String>,
     viewport: &ViewportArgs,
     animation: &RenderAnimationArgs,
-) -> Result<String, String> {
+) -> Result<String, EidolonError> {
     let output = output.unwrap_or_else(|| {
         if animation.animate {
             "output.webp".to_owned()
@@ -223,8 +165,11 @@ pub fn resolve_render_output(
     if !animation.animate {
         return Ok(output);
     }
-    if viewport.width > 2_048 || viewport.height > 2_048 {
-        return Err("animated output dimensions must not exceed 2048 pixels".to_owned());
+    let (width, height) = viewport.size();
+    if width > MAX_ANIMATION_DIMENSION || height > MAX_ANIMATION_DIMENSION {
+        return Err(EidolonError::invalid_value(format!(
+            "animated output dimensions must not exceed {MAX_ANIMATION_DIMENSION} pixels"
+        )));
     }
 
     Ok(output)
@@ -234,23 +179,23 @@ pub fn resolve_render_output(
 #[derive(Parser, Debug)]
 pub struct SceneArgs {
     /// Use slim arm geometry (Alex-style, 3px arms). Default is classic (Steve, 4px).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub slim: bool,
 
-    /// Render a Minecraft-style player name above the model.
-    #[arg(long)]
+    /// Render a Minecraft-style player name above the character.
+    #[arg(long, conflicts_with = "scene_config")]
     pub nametag: Option<String>,
 
     /// Hide nametag pixels completely when they are behind scene geometry.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub disable_nametag_see_through: bool,
 
     /// Render a cape using the specified 64x32 PNG texture.
-    #[arg(long, conflicts_with = "elytra")]
+    #[arg(long, conflicts_with_all = ["elytra", "scene_config"])]
     pub cape: Option<String>,
 
     /// Render elytra using the specified 64x32 PNG texture.
-    #[arg(long, conflicts_with = "cape")]
+    #[arg(long, conflicts_with_all = ["cape", "scene_config"])]
     pub elytra: Option<String>,
 
     /// Hide all inner/base body meshes. Cannot be combined with --scene-config.
@@ -262,24 +207,24 @@ pub struct SceneArgs {
     pub hide_outer: bool,
 
     /// Hide both layers of one or more body parts. Cannot be combined with --scene-config.
-    #[arg(long, value_delimiter = ',', conflicts_with = "scene_config")]
-    pub hide_parts: Vec<BodyPartCli>,
+    #[arg(long, value_delimiter = ',', ignore_case = true, value_parser = enum_parser(BodyPartId::ALL), conflicts_with = "scene_config")]
+    pub hide_parts: Vec<BodyPartId>,
 
     /// Override the posture's cape pitch in degrees.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub cape_pitch: Option<f32>,
 
     /// Override the posture's elytra pitch in degrees.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub elytra_pitch: Option<f32>,
 
     /// Override the posture's elytra opening angle in degrees.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub elytra_spread: Option<f32>,
 
     /// Named orthographic camera view: front, back, left, right, top, isometric.
-    #[arg(long, value_enum)]
-    pub view: Option<ViewPresetCli>,
+    #[arg(long, ignore_case = true, value_parser = enum_parser(ViewPreset::ALL))]
+    pub view: Option<ViewPreset>,
 
     /// Override camera orbit yaw in degrees (default camera: 180).
     #[arg(long)]
@@ -290,7 +235,8 @@ pub struct SceneArgs {
     pub cam_pitch: Option<f32>,
 
     /// Override camera magnification; higher = larger (default: frame all characters).
-    #[arg(long, value_parser = parse_positive_scale)]
+    /// The zoom range is validated by core's scene specification.
+    #[arg(long)]
     pub cam_zoom: Option<f32>,
 
     /// Render a 2D background image (PNG/JPEG/WebP/...) behind the scene.
@@ -302,44 +248,74 @@ pub struct SceneArgs {
     pub panorama: Option<String>,
 
     /// How the background image fills the viewport: cover, contain, or stretch.
-    #[arg(long, value_enum, default_value_t = BackgroundFitCli::Cover, requires = "background_image")]
-    pub background_fit: BackgroundFitCli,
+    #[arg(long, ignore_case = true, value_parser = enum_parser(BackgroundFit::ALL), default_value_t = BackgroundFit::Cover, requires = "background_image")]
+    pub background_fit: BackgroundFit,
 
     /// Action posture: idle, walk, run, wave, fly.
-    #[arg(long, value_enum, default_value_t = PostureCli::Idle)]
-    pub posture: PostureCli,
+    #[arg(long, ignore_case = true, value_parser = enum_parser(&AnimationPreset::ALL), default_value_t = AnimationPreset::Idle, conflicts_with = "scene_config")]
+    pub posture: AnimationPreset,
 
     // ── per-joint overrides (power-user; shown in --help --long) ──
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub head_yaw: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub head_pitch: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub left_arm_roll: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub left_arm_pitch: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub right_arm_roll: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub right_arm_pitch: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub left_leg_pitch: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub right_leg_pitch: Option<f32>,
 
     // ── world-space transform (power-user) ──
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub pos_x: f32,
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub pos_y: f32,
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub pos_z: f32,
 
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub rot_x: f32,
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub rot_y: f32,
-    #[arg(long, hide_short_help = true, default_value_t = 0.0)]
+    #[arg(
+        long,
+        hide_short_help = true,
+        default_value_t = 0.0,
+        conflicts_with = "scene_config"
+    )]
     pub rot_z: f32,
 }
 
@@ -350,8 +326,12 @@ pub enum Command {
     /// Static output accepts PNG or WebP. With --animate, output accepts
     /// GIF or Animated WebP.
     Render {
-        /// Path to the skin PNG file. Required unless --scene-config is specified.
-        #[arg(required_unless_present = "scene_config")]
+        /// Path to the skin PNG file. Required unless --scene-config is specified, and mutually
+        /// exclusive with it (the config names its own skins).
+        #[arg(
+            required_unless_present = "scene_config",
+            conflicts_with = "scene_config"
+        )]
         skin: Option<String>,
 
         /// Path to scene configuration file (JSON or TOML).
@@ -360,6 +340,15 @@ pub enum Command {
 
         /// Output path. Defaults to output.png, or output.webp with --animate.
         output: Option<String>,
+
+        /// Output path, as an alternative to the positional OUTPUT argument.
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "PATH",
+            conflicts_with = "output"
+        )]
+        output_flag: Option<String>,
 
         #[command(flatten)]
         viewport: ViewportArgs,
@@ -415,8 +404,8 @@ pub enum Command {
         /// Path to the texture PNG image.
         texture: PathBuf,
         /// Texture kind the image must conform to.
-        #[arg(long, value_enum)]
-        kind: KindCli,
+        #[arg(long, ignore_case = true, value_parser = enum_parser(CheckKind::ALL))]
+        kind: CheckKind,
         /// Output findings as JSON.
         #[arg(long)]
         json: bool,
@@ -429,8 +418,8 @@ pub enum Command {
         ignore: Vec<String>,
         /// Only show findings at this severity or above; does not change the
         /// judgment or the exit code. Defaults to info (everything).
-        #[arg(long, value_enum)]
-        level: Option<LevelCli>,
+        #[arg(long, ignore_case = true, value_parser = enum_parser(Severity::ALL))]
+        level: Option<Severity>,
     },
 }
 
@@ -444,9 +433,11 @@ mod tests {
 
     #[test]
     fn view_names_match_core_preset_names() {
-        for &view in ViewPresetCli::value_variants() {
-            let name = view.to_possible_value().unwrap().get_name().to_string();
-            assert_eq!(name.parse(), Ok(ViewPreset::from(view)), "{name}");
+        // The CLI parser is built from core's `ALL`, so the accepted names are
+        // exactly core's canonical names; verify each one round-trips.
+        for &view in ViewPreset::ALL {
+            let name = view.to_string();
+            assert_eq!(name.parse(), Ok(view), "{name}");
         }
     }
 
@@ -470,30 +461,15 @@ mod tests {
         }
     }
 
-    // ── parse_positive_scale ──
+    // ── parse_animation_speed ──
 
     #[test]
-    fn parse_scale_valid() {
-        assert_eq!(parse_positive_scale("1.0").unwrap(), 1.0);
-        assert_eq!(parse_positive_scale("0.5").unwrap(), 0.5);
-        assert_eq!(parse_positive_scale("42").unwrap(), 42.0);
-    }
-
-    #[test]
-    fn parse_scale_zero_fails() {
-        assert!(parse_positive_scale("0").is_err());
-        assert!(parse_positive_scale("0.0").is_err());
-    }
-
-    #[test]
-    fn parse_scale_negative_fails() {
-        assert!(parse_positive_scale("-1.0").is_err());
-    }
-
-    #[test]
-    fn parse_scale_not_a_number_fails() {
-        assert!(parse_positive_scale("abc").is_err());
-        assert!(parse_positive_scale("").is_err());
+    fn parse_speed_uses_the_shared_limits() {
+        assert_eq!(parse_animation_speed("0.25").unwrap(), 0.25);
+        assert_eq!(parse_animation_speed("4.0").unwrap(), 4.0);
+        assert!(parse_animation_speed("0.24").is_err());
+        assert!(parse_animation_speed("4.01").is_err());
+        assert!(parse_animation_speed("abc").is_err());
     }
 
     // ── CLI arg parsing ──
@@ -526,6 +502,121 @@ mod tests {
         }
     }
 
+    // ── #93: --scene-config must never reuse the positional skin as output ──
+
+    #[test]
+    fn cli_scene_config_rejects_positional_skin() {
+        // With --scene-config the characters come from the config, so a positional SKIN is
+        // rejected up front instead of being silently reused as the output path (which used to
+        // overwrite the source skin).
+        assert!(Args::try_parse_from([
+            "eidolon",
+            "render",
+            "--scene-config",
+            "cfg.toml",
+            "skin.png",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn cli_scene_config_conflicts_with_single_skin_flags() {
+        for flags in [
+            &["--posture", "wave"][..],
+            &["--slim"][..],
+            &["--nametag", "Steve"][..],
+            &["--cape", "cape.png"][..],
+            &["--elytra", "cape.png"][..],
+            &["--cape-pitch", "25"][..],
+            &["--elytra-pitch", "18"][..],
+            &["--elytra-spread", "42"][..],
+            &["--pos-x", "1"][..],
+            &["--pos-y", "1"][..],
+            &["--pos-z", "1"][..],
+            &["--rot-x", "1"][..],
+            &["--rot-y", "1"][..],
+            &["--rot-z", "1"][..],
+        ] {
+            let mut argv = vec!["eidolon", "render", "--scene-config", "cfg.toml"];
+            argv.extend_from_slice(flags);
+            assert!(
+                Args::try_parse_from(argv).is_err(),
+                "{flags:?} should conflict with --scene-config"
+            );
+        }
+    }
+
+    #[test]
+    fn cli_scene_config_output_only_via_output_flag() {
+        // With --scene-config the output is named by -o/--output; the positional OUTPUT is
+        // unreachable because SKIN conflicts with --scene-config.
+        let args = Args::try_parse_from([
+            "eidolon",
+            "render",
+            "--scene-config",
+            "cfg.toml",
+            "--output",
+            "out.png",
+        ])
+        .expect("--output should name the output with --scene-config");
+        let Command::Render {
+            skin,
+            scene_config,
+            output,
+            output_flag,
+            ..
+        } = args.command
+        else {
+            panic!("Expected Render");
+        };
+        assert_eq!(skin, None);
+        assert_eq!(scene_config, Some(PathBuf::from("cfg.toml")));
+        assert_eq!(output, None);
+        assert_eq!(output_flag, Some("out.png".to_owned()));
+
+        let args = Args::try_parse_from([
+            "eidolon",
+            "render",
+            "--scene-config",
+            "cfg.toml",
+            "-o",
+            "out.webp",
+        ])
+        .expect("-o should name the output with --scene-config");
+        let Command::Render {
+            output,
+            output_flag,
+            ..
+        } = args.command
+        else {
+            panic!("Expected Render");
+        };
+        assert_eq!(output, None);
+        assert_eq!(output_flag, Some("out.webp".to_owned()));
+
+        // Without --scene-config the positional OUTPUT still works, but -o and the positional
+        // OUTPUT are mutually exclusive.
+        let args = Args::try_parse_from(["eidolon", "render", "skin.png", "out.png"])
+            .expect("positional output should still parse");
+        let Command::Render { output, .. } = args.command else {
+            panic!("Expected Render");
+        };
+        assert_eq!(output, Some("out.png".to_owned()));
+    }
+
+    #[test]
+    fn cli_output_flag_conflicts_with_positional_output() {
+        assert!(Args::try_parse_from([
+            "eidolon",
+            "render",
+            "skin.png",
+            "out.png",
+            "-o",
+            "other.png",
+        ])
+        .is_err());
+    }
+
     #[test]
     fn cli_render_minimal() {
         let args =
@@ -535,6 +626,7 @@ mod tests {
                 skin,
                 scene_config,
                 output,
+                output_flag,
                 viewport,
                 scene,
                 animation,
@@ -542,10 +634,11 @@ mod tests {
                 assert_eq!(skin, Some("skin.png".to_owned()));
                 assert_eq!(scene_config, None);
                 assert_eq!(output, None);
-                assert_eq!(viewport.width, 800);
-                assert_eq!(viewport.height, 600);
+                assert_eq!(output_flag, None);
+                assert_eq!(viewport.width, None);
+                assert_eq!(viewport.height, None);
                 assert_eq!(scene.cam_yaw, None);
-                assert!(matches!(scene.posture, PostureCli::Idle));
+                assert!(matches!(scene.posture, AnimationPreset::Idle));
                 assert!(!animation.animate);
                 assert_eq!(scene.nametag, None);
                 assert_eq!(scene.cape, None);
@@ -577,7 +670,7 @@ mod tests {
         assert!(scene.hide_outer);
         assert_eq!(
             scene.hide_parts,
-            vec![BodyPartCli::Head, BodyPartCli::RightArm]
+            vec![BodyPartId::Head, BodyPartId::RightArm]
         );
 
         assert!(Args::try_parse_from([
@@ -603,6 +696,7 @@ mod tests {
                 skin,
                 scene_config,
                 output,
+                output_flag,
                 viewport,
                 scene,
                 animation,
@@ -610,7 +704,8 @@ mod tests {
                 assert_eq!(skin, Some("skin.png".to_owned()));
                 assert_eq!(scene_config, None);
                 assert_eq!(output, None);
-                assert_eq!(scene.posture, PostureCli::Idle);
+                assert_eq!(output_flag, None);
+                assert_eq!(scene.posture, AnimationPreset::Idle);
                 assert!(animation.animate);
                 assert_eq!(animation.fps, 30);
                 assert_eq!(animation.speed, 1.0);
@@ -661,7 +756,7 @@ mod tests {
             panic!("Expected Render");
         };
         assert!(animation.animate);
-        assert_eq!(scene.posture.animation_preset(), AnimationPreset::Wave);
+        assert_eq!(scene.posture, AnimationPreset::Wave);
     }
 
     #[test]
@@ -705,7 +800,7 @@ mod tests {
             animation.fps,
             animation.speed,
             animation.loop_count,
-            (viewport.width, viewport.height),
+            viewport.size(),
         )
         .is_err());
 
@@ -729,7 +824,7 @@ mod tests {
                 animation.fps,
                 animation.speed,
                 animation.loop_count,
-                (viewport.width, viewport.height),
+                viewport.size(),
             )
             .is_ok());
         }
@@ -793,7 +888,7 @@ mod tests {
             panic!("Expected Render");
         };
         assert_eq!(scene.background_image.as_deref(), Some("bg.png"));
-        assert_eq!(scene.background_fit, BackgroundFitCli::Contain);
+        assert_eq!(scene.background_fit, BackgroundFit::Contain);
 
         let panorama =
             Args::try_parse_from(["eidolon", "render", "skin.png", "--panorama", "p.jpg"])
@@ -995,13 +1090,13 @@ mod tests {
                 assert_eq!(skin.as_deref(), Some("skin.png"));
                 assert_eq!(output.as_deref(), Some("out.webp"));
                 assert!(!animation.animate);
-                assert_eq!(viewport.width, 400);
-                assert_eq!(viewport.height, 300);
+                assert_eq!(viewport.width, Some(400));
+                assert_eq!(viewport.height, Some(300));
                 assert!(scene.slim);
                 assert_eq!(scene.cam_yaw, Some(90.0));
                 assert_eq!(scene.cam_pitch, Some(45.0));
                 assert_eq!(scene.cam_zoom, Some(2.0));
-                assert!(matches!(scene.posture, PostureCli::Wave));
+                assert!(matches!(scene.posture, AnimationPreset::Wave));
                 assert_eq!(scene.head_yaw, Some(15.0));
                 assert_eq!(scene.left_arm_pitch, Some(45.0));
                 assert_eq!(scene.pos_x, 1.0);
@@ -1017,17 +1112,16 @@ mod tests {
     }
 
     #[test]
-    fn cli_render_invalid_zoom_zero_rejected() {
-        assert!(
-            Args::try_parse_from(["eidolon", "render", "skin.png", "--cam-zoom", "0"]).is_err()
-        );
-    }
-
-    #[test]
-    fn cli_render_invalid_zoom_negative_rejected() {
-        assert!(
-            Args::try_parse_from(["eidolon", "render", "skin.png", "--cam-zoom", "-1"]).is_err()
-        );
+    fn cli_cam_zoom_parses_as_a_plain_number() {
+        // The zoom range is validated by core's SceneSpec (see scene.rs), not at parse time, so
+        // out-of-range values like `0` parse here. (Negative values still fail clap's flag
+        // parsing because they begin with `-`.)
+        for zoom in ["0", "0.5", "42"] {
+            assert!(
+                Args::try_parse_from(["eidolon", "render", "skin.png", "--cam-zoom", zoom]).is_ok(),
+                "{zoom} should parse"
+            );
+        }
     }
 
     #[test]
@@ -1053,6 +1147,36 @@ mod tests {
                 "{legacy_name} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn cli_enum_flags_parse_case_insensitively() {
+        let args = Args::try_parse_from([
+            "eidolon",
+            "render",
+            "skin.png",
+            "--posture",
+            "WAVE",
+            "--view",
+            "TOP",
+            "--background-fit",
+            "CONTAIN",
+            "--background-image",
+            "bg.png",
+            "--hide-parts",
+            "RIGHT-ARM,left-leg",
+        ])
+        .unwrap();
+        let Command::Render { scene, .. } = args.command else {
+            panic!("Expected Render");
+        };
+        assert_eq!(scene.posture, AnimationPreset::Wave);
+        assert_eq!(scene.view, Some(ViewPreset::Top));
+        assert_eq!(scene.background_fit, BackgroundFit::Contain);
+        assert_eq!(
+            scene.hide_parts,
+            vec![BodyPartId::RightArm, BodyPartId::LeftLeg]
+        );
     }
 
     #[test]
@@ -1083,8 +1207,8 @@ mod tests {
                 ..
             } => {
                 assert_eq!(skin.as_deref(), Some("skin.png"));
-                assert_eq!(viewport.width, 800);
-                assert_eq!(viewport.height, 600);
+                assert_eq!(viewport.width, None);
+                assert_eq!(viewport.height, None);
                 assert!(!scene.slim);
             }
             _ => panic!("Expected Preview"),
@@ -1116,10 +1240,10 @@ mod tests {
                 ..
             } => {
                 assert_eq!(skin.as_deref(), Some("skin.png"));
-                assert_eq!(viewport.width, 1024);
-                assert_eq!(viewport.height, 768);
+                assert_eq!(viewport.width, Some(1024));
+                assert_eq!(viewport.height, Some(768));
                 assert!(scene.slim);
-                assert!(matches!(scene.posture, PostureCli::Run));
+                assert!(matches!(scene.posture, AnimationPreset::Run));
                 assert_eq!(scene.cam_zoom, Some(1.5));
             }
             _ => panic!("Expected Preview"),
@@ -1133,7 +1257,7 @@ mod tests {
         let Command::Preview { scene, .. } = args.command else {
             panic!("Expected Preview");
         };
-        assert_eq!(scene.posture.animation_preset(), AnimationPreset::Run);
+        assert_eq!(scene.posture, AnimationPreset::Run);
     }
 
     #[test]
@@ -1197,7 +1321,7 @@ mod tests {
             panic!("Expected Check");
         };
         assert_eq!(texture, PathBuf::from("skin.png"));
-        assert_eq!(kind, KindCli::Classic);
+        assert_eq!(kind, CheckKind::Classic);
         assert!(!json);
         assert!(!strict);
         assert!(ignore.is_empty());
@@ -1239,11 +1363,11 @@ mod tests {
             panic!("Expected Check");
         };
         assert_eq!(texture, PathBuf::from("cape.png"));
-        assert_eq!(kind, KindCli::Cape);
+        assert_eq!(kind, CheckKind::Cape);
         assert!(json);
         assert!(strict);
         assert_eq!(ignore, vec!["texture.hd_scale", "cape.region_empty"]);
-        assert_eq!(level, Some(LevelCli::Warn));
+        assert_eq!(level, Some(Severity::Warn));
     }
 
     #[test]

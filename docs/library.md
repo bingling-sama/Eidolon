@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let body = renderer.load_body("skin.png", SkinType::Classic)?;
     let character = Character::from_body(body);           // stand posture by default
-    let camera = Camera::new();                            // yaw=180, pitch=90, scale=1.0
+    let camera = Camera::default();                        // yaw=180, pitch=90, zoom=1.0
 
     write_output(
         "output.png",
@@ -56,9 +56,9 @@ Key points:
 - `Character` owns its per-character visual resources. It must contain a `Body` or Back equipment.
 - `Body` combines a Skin with `SkinType`; single-layer Skins are expanded automatically when loaded.
 - Cloning a `Character`, `Body`, or `BackEquipmentAtlas` shares immutable GPU resources. Resources can only be rendered by the `Renderer` that loaded them; load them again for another Renderer.
-- `Camera::new()` defaults: yaw 180° (front view), pitch 90° (level), scale 1.0, target `[0.0, 1.0, 0.0]`.
+- `Camera::default()` defaults: yaw 180° (front view), pitch 90° (level), zoom 1.0, target `[0.0, 1.0, 0.0]`.
 - `StaticFormat` supports `Png` and `WebP`. `OutputIntent` makes the requested format explicit; the output module normalizes the filename extension and returns the final path.
-- `AnimationFormat` supports `Gif`, animated `WebP`, `Apng`, and `Avif`. `OutputIntent::Animation` accepts a cycle duration (such as `AnimationPreset::cycle_duration()` or `SceneAnimation::cycle_duration()`), FPS, speed multiplier, loop count, and frame producer, then returns the final path.
+- `AnimationFormat` supports `Gif`, animated `WebP`, `Apng`, and `Avif`. `OutputIntent::Animation` accepts a cycle duration (such as `AnimationPreset::cycle_duration()` or `Scene::cycle_duration()`), FPS, speed multiplier, loop count, and frame producer, then returns the final path.
 
 ## Body Visibility
 
@@ -114,14 +114,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     character.nametag = Some("Steve".to_owned());
     character.nametag_see_through = false; // optional: fully hide occluded pixels
     character.posture = DefaultPostures::WAVE;
-    character.rotation.y = 20.0;    // 20° around Y axis
+    character.rotation[1] = 20.0;   // 20° around Y axis
     character.posture.cape_pitch = 10.8;
     character.equip(BackEquipment::new(atlas, BackEquipmentKind::Cape));
 
     let camera = Camera {
         yaw: 210.0,
         pitch: 90.0,
-        scale: 1.2,
+        zoom: 1.2,
         target: [0.0, 1.0, 0.0],
     };
 
@@ -143,7 +143,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Manage and render multiple characters in a shared 3D scene using `Scene`:
 
 ```rust
-use cgmath::Vector3;
 use eidolon::{
     camera::Camera,
     character::{Character, DefaultPostures, SkinType},
@@ -159,19 +158,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scene = Scene::new(Camera {
         yaw: 200.0,
         pitch: 80.0,
-        scale: 1.2,
+        zoom: 1.2,
         target: [0.0, 1.0, 0.0],
     });
 
     let steve_body = renderer.load_body("steve.png", SkinType::Classic)?;
     let mut steve = Character::from_body(steve_body);
-    steve.position = Vector3::new(-1.2, 0.0, 0.0);
+    steve.position = [-1.2, 0.0, 0.0];
     steve.nametag = Some("Steve".to_owned());
     scene.add_character(steve);
 
     let alex_body = renderer.load_body("alex.png", SkinType::Slim)?;
     let mut alex = Character::from_body(alex_body);
-    alex.position = Vector3::new(1.2, 0.0, 0.0);
+    alex.position = [1.2, 0.0, 0.0];
     alex.posture = DefaultPostures::WAVE;
     alex.nametag = Some("Alex".to_owned());
     scene.add_character(alex);
@@ -192,8 +191,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Multi-character features:
 
 - `Scene::new(camera)` creates a multi-character container with its own camera.
-- `scene.add_character(character)` appends character entities. Characters are positioned and rotated in world space via `character.position` and `character.rotation` (`cgmath::Vector3<f32>`).
-- `scene.compute_bounding_box()` calculates the combined scene-space AABB bounding box `(Point3<f32>, Point3<f32>)` across all characters.
+- `scene.add_character(character)` appends character entities. Characters are positioned and rotated in world space via `character.position` and `character.rotation` (`[f32; 3]`).
+- `scene.compute_bounding_box()` calculates the combined scene-space AABB bounding box `([f32; 3], [f32; 3])` across all characters.
 - `scene.auto_frame_camera(fov_deg, aspect_ratio)` automatically adjusts the camera target position and zoom scale to frame all characters.
 - `renderer.render_scene(&scene, width, height)` renders all characters in a single render pass with 4 phases (Phase 0: background, Phase 1: character bodies/layers, Phase 2: occluded translucent nametags, Phase 3: front nametags) and dynamic uniform chunking.
 
@@ -438,8 +437,8 @@ composition visual.
 
 - `Renderer::new()` and `Renderer::new_windowed()` load both bundled OBJ models from `resources/`, so run from the repository root or keep those resource paths available.
 - `Model::load_from_obj_bytes()` is available for loading OBJ data from memory.
-- `Camera::scale` (renamed `cam_zoom` in the CLI) magnifies with a lens zoom: the orbit radius is
-  fixed and the field of view narrows as `scale` grows.
+- `Camera::zoom` (the CLI's `--cam-zoom`) magnifies with a lens zoom: the orbit radius is
+  fixed and the field of view narrows as `zoom` grows.
 - `Camera::target` sets the look-at point in world space (default `[0.0, 1.0, 0.0]` centers on the character torso). In interactive preview, panning shifts `target` parallel to the camera view plane.
 - `Camera::pan(dx, dy)` moves `target` by a world-space offset along the camera's screen-right and screen-up axes; orbit angles, zoom and projection are unchanged. Callers pass world units directly.
 - For cursor-driven panning, `Camera::pan_offset(dx, dy, viewport_height, point)` converts a pixel drag into a world-space offset that keeps `point` glued to the cursor: it uses the camera's actual (zoomed, clamped) field of view and the point's depth, so no hand-tuned sensitivity is needed. `Camera::world_units_per_pixel(viewport_height, depth)` returns the conversion factor alone. The wasm demo and the CLI preview use this for character and camera panning.

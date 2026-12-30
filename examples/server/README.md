@@ -194,32 +194,32 @@ Renders a 3D scene containing multiple characters specified in JSON. If `camera`
 
 ```json
 {
-  "width": 800,
-  "height": 600,
-  "format": "png",
-  "transparent": true,
+  "viewport": { "width": 800, "height": 600 },
   "camera": {
     "yaw": 180.0,
     "pitch": 90.0,
-    "scale": 1.0,
+    "zoom": 1.0,
     "target": [0.0, 1.0, 0.0]
   },
   "characters": [
     {
-      "skin": "https://textures.minecraft.net/texture/xxx",
-      "skin_type": "classic",
+      "texture": "https://textures.minecraft.net/texture/xxx",
+      "skinType": "classic",
       "position": [-0.8, 0.0, 0.0],
       "rotation": [0.0, 15.0, 0.0],
-      "posture": "wave",
+      "animation": "wave",
       "nametag": "Alex"
     },
     {
-      "skin": "https://textures.minecraft.net/texture/yyy",
-      "cape": "https://textures.minecraft.net/texture/zzz",
-      "skin_type": "slim",
+      "texture": "https://textures.minecraft.net/texture/yyy",
+      "backEquipment": {
+        "texture": "https://textures.minecraft.net/texture/zzz",
+        "kind": "cape"
+      },
+      "skinType": "slim",
       "position": [0.8, 0.0, 0.0],
       "rotation": [0.0, -15.0, 0.0],
-      "posture": "walk",
+      "animation": "walk",
       "nametag": "Steve"
     }
   ]
@@ -227,8 +227,8 @@ Renders a 3D scene containing multiple characters specified in JSON. If `camera`
 ```
 
 - A scene has 1 to 64 characters.
-- Each character supports: `skin` (or `skinUrl`), `cape` (or `capeUrl`), `elytra` (or `elytraUrl`), `skin_type` (or `slim`), `position` (or `pos_x`, `pos_y`, `pos_z`), `rotation` (or `rot_x`, `rot_y`, `rot_z`), `posture`, `nametag`, and joint angle overrides.
-- Returns `image/png` or `image/webp`.
+- Each character supports: `texture` (skin), `skinType` (`classic` or `slim`), `animation` (`idle`, `walk`, `run`, `wave`, `fly`), `loopMode`, `position`, `rotation`, `visibility`, `nametag`, `nametagSeeThrough`, and `backEquipment` (cape or elytra).
+- Output format is chosen with the `?format=png|webp` query parameter.
 
 ### 2. `GET /health`
 

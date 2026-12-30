@@ -13,10 +13,9 @@ use common::{resource, resource_str};
 use eidolon_core::back_equipment::{BackEquipment, BackEquipmentKind};
 use eidolon_core::camera::Camera;
 use eidolon_core::character::{Character, CharacterError, DefaultPostures, Posture, SkinType};
-use eidolon_core::model::Model;
 use eidolon_core::output::{write_output, OutputIntent, StaticFormat};
 use eidolon_core::renderer::Renderer;
-use eidolon_core::scene::Scene;
+use eidolon_core::scene::{CharacterId, Scene};
 use image::{DynamicImage, ImageFormat, Rgba};
 
 fn make_renderer() -> Renderer {
@@ -50,7 +49,7 @@ fn camera_default() -> Camera {
     Camera {
         yaw: 180.0,
         pitch: 90.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     }
@@ -385,7 +384,7 @@ fn visibility_is_independent_across_scene_chunks() {
     let mut hidden_scene = Scene::new(camera_default());
     for index in 0..18 {
         let mut visible = Character::from_body(body.clone());
-        visible.position.x = index as f32 * 1.2;
+        visible.position[0] = index as f32 * 1.2;
         let mut hidden = visible.clone();
         if index == 0 {
             hidden.body_visibility.set_all(false);
@@ -488,8 +487,16 @@ fn hide_show_preserves_render_state_and_scene_camera() {
         .render(&character, &camera, 200, 150)
         .expect("restored render");
 
-    scene.characters[0].body_visibility.set_all(false);
-    scene.characters[0].body_visibility.set_all(true);
+    scene
+        .get_mut(CharacterId::from_raw(0))
+        .unwrap()
+        .body_visibility
+        .set_all(false);
+    scene
+        .get_mut(CharacterId::from_raw(0))
+        .unwrap()
+        .body_visibility
+        .set_all(true);
     assert_eq!(before_bounds, scene.compute_bounding_box());
     assert_eq!(before_camera, scene.camera);
     assert_eq!(baseline, restored);
@@ -558,8 +565,8 @@ fn highlight_tints_only_the_highlighted_character() {
     let mut left = character_with_skin(&renderer);
     let mut right = left.clone();
     // The camera looks from behind the world's Z axis, so positive X is on the left.
-    left.position.x = 1.0;
-    right.position.x = -1.0;
+    left.position[0] = 1.0;
+    right.position[0] = -1.0;
     let render = |left: &Character, right: &Character| {
         let scene = Scene::with_characters(vec![left.clone(), right.clone()], camera_default());
         renderer.render_scene(&scene, 400, 300).expect("render")
@@ -620,7 +627,7 @@ fn nametag_see_through_only_reveals_occluded_pixels() {
     let back_camera = Camera {
         yaw: 0.0,
         pitch: 30.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -662,7 +669,7 @@ fn different_camera_angle_produces_different_output() {
             &Camera {
                 yaw: 90.0,
                 pitch: 90.0,
-                scale: 1.0,
+                zoom: 1.0,
                 target: [0.0, 1.0, 0.0],
                 projection: Default::default(),
             },
@@ -676,7 +683,7 @@ fn different_camera_angle_produces_different_output() {
             &Camera {
                 yaw: 270.0,
                 pitch: 90.0,
-                scale: 1.0,
+                zoom: 1.0,
                 target: [0.0, 1.0, 0.0],
                 projection: Default::default(),
             },
@@ -697,7 +704,7 @@ fn enabling_elytra_changes_the_back_view() {
     let back_camera = Camera {
         yaw: 0.0,
         pitch: 90.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -724,7 +731,7 @@ fn flying_posture_changes_the_elytra_back_view() {
     let back_camera = Camera {
         yaw: 0.0,
         pitch: 90.0,
-        scale: 1.0,
+        zoom: 1.0,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -823,62 +830,6 @@ fn load_body_invalid_path_returns_error() {
 }
 
 #[test]
-fn load_model_from_bytes_matches_from_file() {
-    let slim_bytes = std::fs::read(resource("slim.obj")).expect("Failed to read slim.obj");
-    let classic_bytes = std::fs::read(resource("classic.obj")).expect("Failed to read classic.obj");
-
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        ..Default::default()
-    }))
-    .expect("No wgpu adapter");
-    let (device, _queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("No wgpu device");
-
-    let from_file = Model::load_from_obj(&device, &resource_str("slim.obj"))
-        .expect("load_from_obj slim failed");
-    let from_bytes = Model::load_from_obj_bytes(&device, &slim_bytes, "slim.obj")
-        .expect("load_from_obj_bytes slim failed");
-
-    // Both should have all parts.
-    assert!(from_file.head.main.vertex_count > 0);
-    assert!(from_bytes.head.main.vertex_count > 0);
-    assert!(from_file.body.main.vertex_count > 0);
-    assert!(from_bytes.body.main.vertex_count > 0);
-
-    // Classic from bytes.
-    Model::load_from_obj_bytes(&device, &classic_bytes, "classic.obj")
-        .expect("load_from_obj_bytes classic failed");
-}
-
-#[test]
-fn load_model_from_bytes_invalid_data_errors() {
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        ..Default::default()
-    }))
-    .expect("No wgpu adapter");
-    let (device, _queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("No wgpu device");
-
-    let result = Model::load_from_obj_bytes(&device, b"not an obj file", "bad.obj");
-    assert!(result.is_err());
-    let msg = result.err().unwrap().to_string();
-    assert!(
-        msg.contains("Model error"),
-        "expected Model error, got: {msg}"
-    );
-}
-
-#[test]
 fn output_extension_adjustment_preserves_parent_directory() {
     let renderer = make_renderer();
     let character = character_with_skin(&renderer);
@@ -904,28 +855,28 @@ fn camera_extreme_values_produce_finite_matrices() {
         Camera {
             yaw: 0.0,
             pitch: 0.0,
-            scale: 0.1,
+            zoom: 0.1,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
         Camera {
             yaw: 720.0,
             pitch: -180.0,
-            scale: 10.0,
+            zoom: 10.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
         Camera {
             yaw: 360.0,
             pitch: 180.0,
-            scale: 0.5,
+            zoom: 0.5,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
         Camera {
             yaw: -90.0,
             pitch: 45.0,
-            scale: 2.0,
+            zoom: 2.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
@@ -939,7 +890,7 @@ fn camera_extreme_values_produce_finite_matrices() {
                     "non-finite view value at yaw={} pitch={} scale={}",
                     cam.yaw,
                     cam.pitch,
-                    cam.scale
+                    cam.zoom
                 );
             }
         }
@@ -951,7 +902,7 @@ fn camera_extreme_values_produce_finite_matrices() {
                     "non-finite proj value at yaw={} pitch={} scale={}",
                     cam.yaw,
                     cam.pitch,
-                    cam.scale
+                    cam.zoom
                 );
             }
         }
@@ -988,35 +939,6 @@ fn load_body_corrupted_png_errors() {
             assert!(
                 msg.contains("Image error") || msg.contains("Texture error"),
                 "Expected Image error or Texture error, got: {msg}"
-            );
-        }
-    }
-}
-
-#[test]
-fn load_model_from_bytes_missing_required_part_errors() {
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        ..Default::default()
-    }))
-    .expect("No wgpu adapter");
-    let (device, _queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("No wgpu device");
-
-    // OBJ with "Head" but missing "Hat Layer" — triggers extract_part error
-    let obj_data = b"o Head\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
-    let result = Model::load_from_obj_bytes(&device, obj_data, "partial.obj");
-    match result {
-        Ok(_) => panic!("Expected missing-part error"),
-        Err(e) => {
-            let msg = e.to_string();
-            assert!(
-                msg.contains("Missing model part"),
-                "Expected 'Missing model part' in error, got: {msg}"
             );
         }
     }
@@ -1149,14 +1071,14 @@ fn scene_multi_character_render_and_depth_occlusion() {
     let mut steve = Character::from_body(steve_body);
     // Camera eye is at z = -4 looking toward z = 0.
     // Smaller z is closer to the camera.
-    steve.position = cgmath::Vector3::new(0.0, 0.0, -0.5);
+    steve.position = [0.0, 0.0, -0.5];
 
     let alex_body = renderer
         .load_body(&resource_str("undefinedR2.png"), SkinType::Slim)
         .expect("load Alex failed");
     let mut alex = Character::from_body(alex_body);
     // Alex placed behind Steve (further along +Z axis from camera at -4)
-    alex.position = cgmath::Vector3::new(0.0, 0.0, 0.5);
+    alex.position = [0.0, 0.0, 0.5];
 
     let camera = camera_default();
 
@@ -1197,13 +1119,13 @@ fn scene_auto_frame_keeps_spread_characters_inside_both_orientations() {
             .load_body(&resource_str("bingling_sama.png"), SkinType::Classic)
             .expect("load left body"),
     );
-    left.position = cgmath::Vector3::new(-1.0, 0.0, 0.0);
+    left.position = [-1.0, 0.0, 0.0];
     let mut right = Character::from_body(
         renderer
             .load_body(&resource_str("bingling_sama.png"), SkinType::Classic)
             .expect("load right body"),
     );
-    right.position = cgmath::Vector3::new(1.0, 0.0, 0.0);
+    right.position = [1.0, 0.0, 0.0];
 
     let mut scene = Scene::with_characters(vec![left, right], Camera::default());
 
@@ -1248,18 +1170,18 @@ fn scene_model_hybrid_classic_and_slim() {
         .load_body(&resource_str("SSSSSteven.png"), SkinType::Classic)
         .expect("load classic body failed");
     let mut classic_char = Character::from_body(classic_body);
-    classic_char.position = cgmath::Vector3::new(-0.8, 0.0, 0.0);
+    classic_char.position = [-0.8, 0.0, 0.0];
 
     let slim_body = renderer
         .load_body(&resource_str("undefinedR2.png"), SkinType::Slim)
         .expect("load slim body failed");
     let mut slim_char = Character::from_body(slim_body);
-    slim_char.position = cgmath::Vector3::new(0.8, 0.0, 0.0);
+    slim_char.position = [0.8, 0.0, 0.0];
 
     let camera = Camera {
         yaw: 180.0,
         pitch: 90.0,
-        scale: 0.8,
+        zoom: 0.8,
         target: [0.0, 1.0, 0.0],
         projection: Default::default(),
     };
@@ -1281,7 +1203,7 @@ fn scene_equipment_diversity() {
         .load_body(&resource_str("SSSSSteven.png"), SkinType::Classic)
         .unwrap();
     let mut c1 = Character::from_body(b1);
-    c1.position = cgmath::Vector3::new(-1.2, 0.0, 0.0);
+    c1.position = [-1.2, 0.0, 0.0];
     let cape_atlas = renderer
         .load_back_equipment_atlas(&resource_str("Turtle_Cape.png"))
         .unwrap();
@@ -1291,7 +1213,7 @@ fn scene_equipment_diversity() {
         .load_body(&resource_str("undefinedR2.png"), SkinType::Slim)
         .unwrap();
     let mut c2 = Character::from_body(b2);
-    c2.position = cgmath::Vector3::new(0.0, 0.0, 0.0);
+    c2.position = [0.0, 0.0, 0.0];
     let elytra_atlas = renderer
         .load_back_equipment_atlas(&resource_str("Turtle_Cape.png"))
         .unwrap();
@@ -1301,14 +1223,14 @@ fn scene_equipment_diversity() {
         .load_body(&resource_str("bingling_sama.png"), SkinType::Classic)
         .unwrap();
     let mut c3 = Character::from_body(b3);
-    c3.position = cgmath::Vector3::new(1.2, 0.0, 0.0);
+    c3.position = [1.2, 0.0, 0.0];
 
     let scene = Scene::with_characters(
         vec![c1, c2, c3],
         Camera {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 0.6,
+            zoom: 0.6,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
@@ -1330,7 +1252,7 @@ fn scene_buffer_scaling_and_chunking() {
         let mut characters = Vec::with_capacity(count);
         for i in 0..count {
             let mut c = Character::from_body(body.clone());
-            c.position = cgmath::Vector3::new((i as f32) * 0.2, 0.0, 0.0);
+            c.position = [(i as f32) * 0.2, 0.0, 0.0];
             characters.push(c);
         }
         let scene = Scene::with_characters(
@@ -1338,7 +1260,7 @@ fn scene_buffer_scaling_and_chunking() {
             Camera {
                 yaw: 180.0,
                 pitch: 90.0,
-                scale: 0.5,
+                zoom: 0.5,
                 target: [0.0, 1.0, 0.0],
                 projection: Default::default(),
             },
@@ -1358,7 +1280,7 @@ fn scene_multi_nametag_rendering() {
         .load_body(&resource_str("SSSSSteven.png"), SkinType::Classic)
         .unwrap();
     let mut c1 = Character::from_body(b1);
-    c1.position = cgmath::Vector3::new(0.0, 0.0, -1.0);
+    c1.position = [0.0, 0.0, -1.0];
     c1.nametag = Some("Front".to_owned());
     c1.nametag_see_through = true;
 
@@ -1368,7 +1290,7 @@ fn scene_multi_nametag_rendering() {
         .unwrap();
     let mut c2 = Character::from_body(b2);
     // Positioned behind c1 such that c2's nametag is occluded by c1's head/nametag
-    c2.position = cgmath::Vector3::new(0.0, -0.5, 0.5);
+    c2.position = [0.0, -0.5, 0.5];
     c2.nametag = Some("Behind".to_owned());
     c2.nametag_see_through = true;
 
@@ -1377,7 +1299,7 @@ fn scene_multi_nametag_rendering() {
         Camera {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },
@@ -1393,7 +1315,7 @@ fn scene_multi_nametag_rendering() {
         Camera {
             yaw: 180.0,
             pitch: 90.0,
-            scale: 1.0,
+            zoom: 1.0,
             target: [0.0, 1.0, 0.0],
             projection: Default::default(),
         },

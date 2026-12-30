@@ -1,8 +1,8 @@
-//! Skin texture loading for GPU rendering.
+//! Skin loading for GPU rendering.
 //!
 //! Loads a PNG from disk, uploads RGBA8 data to a `wgpu` texture, and builds a bind group.
 //! If the image has single-layer layout (width = 2 × height), it is converted to a
-//! double-layer skin via [`crate::converter::single2double`] before upload.
+//! double-layer skin via [`crate::assets::single2double`] before upload.
 
 use crate::error::EidolonError;
 use log::info;

@@ -1,7 +1,15 @@
 //! Visibility controls for the six body parts and their two skin layers.
 
+use std::fmt;
+use std::str::FromStr;
+
 /// One of the six drawable body parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum BodyPartId {
     Head,
     Body,
@@ -11,8 +19,71 @@ pub enum BodyPartId {
     LeftLeg,
 }
 
+impl BodyPartId {
+    /// Every drawable body part, in a stable order.
+    pub const ALL: &'static [Self] = &[
+        Self::Head,
+        Self::Body,
+        Self::RightArm,
+        Self::LeftArm,
+        Self::RightLeg,
+        Self::LeftLeg,
+    ];
+
+    /// The canonical kebab-case name, shared by `FromStr`, `Display`, and serde.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Head => "head",
+            Self::Body => "body",
+            Self::RightArm => "right-arm",
+            Self::LeftArm => "left-arm",
+            Self::RightLeg => "right-leg",
+            Self::LeftLeg => "left-leg",
+        }
+    }
+}
+
+impl fmt::Display for BodyPartId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A string did not name a [`BodyPartId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidBodyPart;
+
+impl fmt::Display for InvalidBodyPart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("expected head, body, right-arm, left-arm, right-leg, or left-leg")
+    }
+}
+
+impl std::error::Error for InvalidBodyPart {}
+
+impl FromStr for BodyPartId {
+    type Err = InvalidBodyPart;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "head" => Ok(Self::Head),
+            "body" => Ok(Self::Body),
+            "right-arm" => Ok(Self::RightArm),
+            "left-arm" => Ok(Self::LeftArm),
+            "right-leg" => Ok(Self::RightLeg),
+            "left-leg" => Ok(Self::LeftLeg),
+            _ => Err(InvalidBodyPart),
+        }
+    }
+}
+
 /// Visibility of a body's inner and outer mesh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct PartVisibility {
     pub inner: bool,
     pub outer: bool,
@@ -29,6 +100,14 @@ impl Default for PartVisibility {
 
 /// Visibility state for all six body parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(
+    feature = "serde",
+    serde(deny_unknown_fields, rename_all = "camelCase")
+)]
 pub struct BodyVisibility {
     pub head: PartVisibility,
     pub body: PartVisibility,
@@ -123,6 +202,26 @@ mod tests {
         BodyPartId::RightLeg,
         BodyPartId::LeftLeg,
     ];
+
+    #[test]
+    fn body_parts_parse_case_insensitively_and_display_kebab_case() {
+        for (name, part) in [
+            ("head", BodyPartId::Head),
+            ("body", BodyPartId::Body),
+            ("right-arm", BodyPartId::RightArm),
+            ("left-arm", BodyPartId::LeftArm),
+            ("right-leg", BodyPartId::RightLeg),
+            ("left-leg", BodyPartId::LeftLeg),
+        ] {
+            assert_eq!(name.parse(), Ok(part));
+            assert_eq!(part.to_string(), name);
+            // Case-insensitive canonical names.
+            assert_eq!(name.to_ascii_uppercase().parse(), Ok(part));
+        }
+        assert_eq!(BodyPartId::ALL.len(), 6);
+        assert!("torso".parse::<BodyPartId>().is_err());
+        assert!("right_arm".parse::<BodyPartId>().is_err());
+    }
 
     #[test]
     fn defaults_show_every_layer() {

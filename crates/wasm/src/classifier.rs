@@ -31,17 +31,17 @@ impl JsTextureReport {
         self.height
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, js_name = hdScale)]
     pub fn hd_scale(&self) -> u32 {
         self.hd_scale
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, js_name = isHd)]
     pub fn is_hd(&self) -> bool {
         self.is_hd
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, js_name = canAutoUpgrade)]
     pub fn can_auto_upgrade(&self) -> bool {
         self.can_auto_upgrade
     }
@@ -53,7 +53,7 @@ impl JsTextureReport {
 }
 
 /// Inspect and classify a Minecraft texture from raw image bytes (e.g. PNG).
-#[wasm_bindgen]
+#[wasm_bindgen(js_name = inspectTexture)]
 pub fn inspect_texture(bytes: &[u8]) -> Result<JsTextureReport, WasmError> {
     let rep = eidolon_core::classifier::inspect_texture(bytes)?;
     Ok(JsTextureReport {

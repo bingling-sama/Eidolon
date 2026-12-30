@@ -7,6 +7,14 @@ All notable changes to Eidolon will be documented in this file.
   Start with the configured or auto-framed camera, apply `--view`, then override individual axes
   and zoom with explicit flags.
 
+### Features
+
+- *(cli)* Swap preview drag buttons and pan in world units ([c38a7be](https://github.com/bingling-sama/eidolon/commit/c38a7bec2bf04c9a08b72d25d9218a24a91258ff))
+
+### Bug Fixes
+
+- *(cli,wasm)* Measure pan depth at the character's silhouette centre instead of its feet origin ([f9b1b04](https://github.com/bingling-sama/eidolon/commit/f9b1b048135a14a40ebd9dc13dee3f8ceebc6751))
+
 ## [0.0.6-alpha.0] - 2026-12-17
 
 ### Bug Fixes

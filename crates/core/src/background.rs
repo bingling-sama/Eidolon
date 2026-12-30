@@ -14,6 +14,11 @@ use crate::texture::Texture;
 
 /// How a 2D background image fills the viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum BackgroundFit {
     /// Scale to cover the viewport, cropping overflow. Default.
     #[default]
@@ -38,6 +43,9 @@ impl std::str::FromStr for BackgroundFit {
 }
 
 impl BackgroundFit {
+    /// Every fit mode, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Cover, Self::Contain, Self::Stretch];
+
     /// The canonical lower-case name, shared by `FromStr`, serde, and CLI value parsing.
     pub const fn as_str(self) -> &'static str {
         match self {

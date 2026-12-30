@@ -22,8 +22,8 @@ test("camera presets persist across frames and an invalid WASM preset is atomic"
     window.__eidolon_suspend_raf = true;
     try {
       return [
-        Array.from(renderer.camera_angles()),
-        Array.from(await renderer.capture_frame(128, 128, "png")),
+        Array.from(renderer.cameraAngles()),
+        Array.from(await renderer.captureFrame(128, 128, "png")),
       ];
     } finally {
       window.__eidolon_suspend_raf = false;
@@ -35,7 +35,7 @@ test("camera presets persist across frames and an invalid WASM preset is atomic"
   expect(
     await page.evaluate(() => {
       try {
-        window.__eidolon_renderer.set_view_preset("not-a-view");
+        window.__eidolon_renderer.setViewPreset("not-a-view");
         return false;
       } catch (error) {
         return String(error).includes("unknown view preset");

@@ -5,12 +5,37 @@ use std::sync::Arc;
 use crate::texture::Texture;
 
 /// Arm width variant used by a visible body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)
+)]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum SkinType {
     /// Steve-style wide arms (`classic.obj`).
+    #[default]
     Classic,
     /// Alex-style slim arms (`slim.obj`).
     Slim,
+}
+
+impl SkinType {
+    /// Both skin types, in a stable order.
+    pub const ALL: &'static [Self] = &[Self::Classic, Self::Slim];
+
+    /// The canonical lower-case name, shared by `FromStr`, `Display`, and serde.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Slim => "slim",
+        }
+    }
+}
+
+impl fmt::Display for SkinType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 impl FromStr for SkinType {

@@ -1,0 +1,39 @@
+{
+  "viewport": { "width": 800, "height": 600 },
+  "characters": [
+    {
+      "id": "dup",
+      "texture": "skin:a",
+      "skinType": "classic",
+      "animation": "idle",
+      "loopMode": "loop",
+      "visibility": {
+        "head": { "inner": true, "outer": true },
+        "body": { "inner": true, "outer": true },
+        "rightArm": { "inner": true, "outer": true },
+        "leftArm": { "inner": true, "outer": true },
+        "rightLeg": { "inner": true, "outer": true },
+        "leftLeg": { "inner": true, "outer": true }
+      },
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0]
+    },
+    {
+      "id": "dup",
+      "texture": "skin:b",
+      "skinType": "classic",
+      "animation": "idle",
+      "loopMode": "loop",
+      "visibility": {
+        "head": { "inner": true, "outer": true },
+        "body": { "inner": true, "outer": true },
+        "rightArm": { "inner": true, "outer": true },
+        "leftArm": { "inner": true, "outer": true },
+        "rightLeg": { "inner": true, "outer": true },
+        "leftLeg": { "inner": true, "outer": true }
+      },
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0]
+    }
+  ]
+}
