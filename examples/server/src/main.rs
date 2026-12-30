@@ -1128,6 +1128,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn skinrendermc_png_and_json_dimensions_follow_definition() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
+        fn dimensions(png: &[u8]) -> (u32, u32) {
+            image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png)
+                .into_dimensions()
+                .expect("valid PNG header")
+        }
+
+        let base = serve(create_app(test_state(1), ServerConfig::default())).await;
+        let client = reqwest::Client::new();
+        let skin = encode_png(&image::DynamicImage::new_rgba8(64, 64));
+        let uri = format!("data:image/png;base64,{}", STANDARD.encode(skin));
+        for (definition, width, height) in [
+            ("0.8", 280, 536),
+            ("2.0", 700, 1340),
+            ("3.2", 1120, 2144),
+            ("3.5", 1225, 2345),
+            ("10", 1225, 2345),
+        ] {
+            let query = serde_urlencoded::to_string([
+                ("skinUrl", uri.as_str()),
+                ("definition", definition),
+            ])
+            .unwrap();
+            let get = |path: &str| client.get(format!("{base}/url/{path}?{query}")).send();
+            let json = get("json/all")
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap();
+            let all: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            for (view, expected) in [
+                ("front", (width, height)),
+                ("back", (width, height)),
+                ("both", (2 * width, height)),
+            ] {
+                let png = get(&format!("image/{view}"))
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap();
+                assert_eq!(dimensions(&png), expected, "{view} at {definition}");
+                let embedded = STANDARD
+                    .decode(all[format!("{view}_b64")].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(
+                    dimensions(&embedded),
+                    expected,
+                    "JSON {view} at {definition}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn test_form_body_is_not_concatenated_into_a_uri() {
         use base64::Engine;
         // Issue #77: a large data URI submitted as a form body must not fail with "uri too long".
