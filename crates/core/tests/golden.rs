@@ -10,7 +10,7 @@
 //!   match the checked-in insta binary snapshot exactly.
 //!
 //! CLI/server cross-process comparison against the same reference lives in
-//! `scripts/contract-golden.sh` and is run on the host / in CI.
+//! `scripts/contract-golden.sh` and is run on the host.
 
 #![cfg(all(not(target_arch = "wasm32"), feature = "serde"))]
 

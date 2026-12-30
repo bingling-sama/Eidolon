@@ -43,7 +43,7 @@ eidolon render [OPTIONS] <SKIN> [OUTPUT]
 | `--view <PRESET>`               | Orthographic view: `front`, `back`, `left`, `right`, `top`, `isometric`                                        | _(perspective)_                                 |
 | `--cam-yaw <DEG>`               | Camera orbit yaw in degrees                                                                                    | `180`                                           |
 | `--cam-pitch <DEG>`             | Camera orbit pitch in degrees                                                                                  | `90`                                            |
-| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be > 0                                   | _(frame all characters)_                        |
+| `--cam-zoom <FLOAT>`            | Camera magnification; higher = larger without moving the camera. Must be 0.1–10                                | _(frame all characters)_                        |
 | `--background-image <PATH>`     | 2D background image (PNG/JPEG/WebP/…) rendered behind the scene                                                | _(backdrop color only)_                         |
 | `--panorama <PATH>`             | Equirectangular panorama that follows camera yaw/pitch (translation ignored)                                   | _(backdrop color only)_                         |
 | `--background-fit <FIT>`        | `cover`, `contain`, or `stretch` for `--background-image` (requires it)                                        | `cover`                                         |
@@ -127,23 +127,23 @@ Example `scene.json`:
   "camera": {
     "yaw": 200.0,
     "pitch": 80.0,
-    "scale": 1.2,
+    "zoom": 1.2,
     "target": [0.0, 1.0, 0.0]
   },
   "characters": [
     {
-      "skin": "steve.png",
-      "skin_type": "classic",
+      "texture": "steve.png",
+      "skinType": "classic",
       "position": [-1.0, 0.0, 0.0],
-      "posture": "walk",
+      "animation": "walk",
       "nametag": "Steve",
-      "cape": "cape.png"
+      "backEquipment": { "texture": "cape.png", "kind": "cape" }
     },
     {
-      "skin": "alex.png",
-      "skin_type": "slim",
+      "texture": "alex.png",
+      "skinType": "slim",
       "position": [1.0, 0.0, 0.0],
-      "posture": "wave",
+      "animation": "wave",
       "nametag": "Alex"
     }
   ]
@@ -160,20 +160,20 @@ An optional `background` block sets the scene background. Exactly one of `color`
 
 ```json
 {
-  "background": { "image": { "path": "bg.png", "fit": "contain" } },
-  "characters": [{ "skin": "steve.png" }]
+  "background": { "image": { "texture": "bg.png", "fit": "contain" } },
+  "characters": [{ "texture": "steve.png" }]
 }
 ```
 
 ```json
 {
   "background": { "color": [0.09, 0.11, 0.13, 1.0] },
-  "characters": [{ "skin": "steve.png" }]
+  "characters": [{ "texture": "steve.png" }]
 }
 ```
 
 ```json
-{ "background": { "panorama": "sky.jpg" }, "characters": [{ "skin": "steve.png" }] }
+{ "background": { "panorama": "sky.jpg" }, "characters": [{ "texture": "steve.png" }] }
 ```
 
 `fit` is `cover` (default), `contain`, or `stretch`; `contain` letterbox areas show the backdrop
