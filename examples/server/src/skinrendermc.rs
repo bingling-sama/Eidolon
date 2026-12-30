@@ -87,7 +87,7 @@ where
 /// SkinRenderMC query/body parameters, camelCase (plus the `skin`/`cape`/`elytra` shorthands).
 /// No snake_case aliases are accepted.
 #[derive(Debug, Clone, Deserialize, Default)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SkinRenderMcParams {
     #[serde(alias = "skin")]
     pub skin_url: Option<String>,

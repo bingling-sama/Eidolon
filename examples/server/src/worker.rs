@@ -10,7 +10,7 @@ use eidolon_core::{
     animation::LoopMode,
     back_equipment::BackEquipment,
     background::Background,
-    camera::{Camera, ViewPreset},
+    camera::Camera,
     character::{Character, Posture},
     error::EidolonError,
     limits::DEFAULT_FOV_DEG,
@@ -345,14 +345,15 @@ fn skinrendermc_fake_animation(t: f32, head_pitch: f32) -> Posture {
     }
 }
 
-/// The camera for a SkinRenderMC view. Named angles come from core's [`ViewPreset`]; explicit
-/// `camYaw`/`camPitch`/`camZoom` still win, with the historical `yaw - 180` mirror for the back.
+/// The camera for a SkinRenderMC view. Historical default angles are a slightly elevated
+/// three-quarter view (kept for 1:1 drop-in compatibility); explicit `camYaw`/`camPitch`/`camZoom`
+/// still win, with the historical `yaw - 180` mirror for the back.
 fn skinrendermc_camera(job: &SkinRenderMcJob, back: bool) -> Camera {
     let mut camera = Camera::default();
     let (default_yaw, default_pitch) = if back {
-        ViewPreset::Back.angles()
+        (26.65, 89.8)
     } else {
-        ViewPreset::Front.angles()
+        (205.54, 91.62)
     };
     camera.yaw = match job.yaw {
         Some(yaw) if back => (yaw - 180.0).rem_euclid(360.0),
@@ -562,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn test_skinrendermc_camera_uses_view_preset_angles_and_overrides() {
+    fn test_skinrendermc_camera_uses_historical_angles_and_overrides() {
         let job = SkinRenderMcJob {
             spec: eidolon_core::spec::SceneSpec::single_skin(
                 "skin:a",
@@ -578,12 +579,12 @@ mod tests {
         };
 
         let front = skinrendermc_camera(&job, false);
-        assert_eq!(front.yaw, ViewPreset::Front.angles().0);
-        assert_eq!(front.pitch, ViewPreset::Front.angles().1);
+        assert_eq!(front.yaw, 205.54);
+        assert_eq!(front.pitch, 91.62);
 
         let back = skinrendermc_camera(&job, true);
-        assert_eq!(back.yaw, ViewPreset::Back.angles().0);
-        assert_eq!(back.pitch, ViewPreset::Back.angles().1);
+        assert_eq!(back.yaw, 26.65);
+        assert_eq!(back.pitch, 89.8);
 
         // Explicit overrides win, with the back view mirroring yaw by 180°.
         let job = SkinRenderMcJob {
