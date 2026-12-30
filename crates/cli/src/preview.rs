@@ -148,6 +148,7 @@ impl PreviewApp {
             self.scene_config.as_deref(),
             &self.args,
             (size.width, size.height),
+            Some((size.width, size.height)),
         )?;
 
         self.scene = Some(PreviewScene::new(loaded));
@@ -626,7 +627,14 @@ mod tests {
 
     fn preview(skin: Option<&str>, config: Option<&Path>, flags: &[&str]) -> PreviewScene {
         let renderer = Renderer::new().expect("create headless preview renderer");
-        let loaded = load_scene(&renderer, skin, config, &preview_args(flags), (200, 150));
+        let loaded = load_scene(
+            &renderer,
+            skin,
+            config,
+            &preview_args(flags),
+            (200, 150),
+            Some((200, 150)),
+        );
         PreviewScene::new(loaded.expect("load preview scene"))
     }
 

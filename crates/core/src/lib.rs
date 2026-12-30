@@ -12,6 +12,7 @@ Provides:
 
 pub mod animation;
 pub(crate) mod assets;
+pub use assets::{RawBackEquipmentAtlas, RawSkin};
 pub mod back_equipment;
 pub mod background;
 pub mod body;

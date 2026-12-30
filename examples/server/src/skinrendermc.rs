@@ -359,15 +359,11 @@ fn parse_post_params(
         .unwrap_or("");
     let first = bytes.iter().find(|&&b| !b.is_ascii_whitespace());
     if content_type.contains("application/json") || first == Some(&b'{') {
-        // The request body is already bounded by axum's `DefaultBodyLimit` (16 MiB default); the
-        // target is a flat `deny_unknown_fields` struct; and serde_json bounds recursion depth.
-        // This deserialization of a compatibility-route body is therefore bounded and validated.
-        let body =
-            serde_json::from_slice::<SkinRenderMcParams>(&bytes) // codeql[rust/unsafe-deserialization]
-                .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
+        let body = serde_json::from_slice::<SkinRenderMcParams>(&bytes)
+            .map_err(|e| AppError::BadRequest(format!("Invalid JSON body: {e}")))?;
         Ok(query.merge_with(body))
     } else {
-        let body = serde_urlencoded::from_bytes::<SkinRenderMcParams>(&bytes) // codeql[rust/unsafe-deserialization]
+        let body = serde_urlencoded::from_bytes::<SkinRenderMcParams>(&bytes)
             .map_err(|e| AppError::BadRequest(format!("Invalid form body data: {e}")))?;
         Ok(query.merge_with(body))
     }
@@ -376,9 +372,8 @@ fn parse_post_params(
 /// Split the player `name` from the render parameters, so numeric render parameters are parsed by
 /// their target types instead of being flattened together with the name (issue #49).
 fn parse_name_and_params(raw: &str) -> Result<(Option<String>, SkinRenderMcParams), AppError> {
-    let pairs: Vec<(String, String)> =
-        serde_urlencoded::from_str(raw) // codeql[rust/unsafe-deserialization]
-            .map_err(|e| AppError::BadRequest(format!("Invalid query string: {e}")))?;
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(raw)
+        .map_err(|e| AppError::BadRequest(format!("Invalid query string: {e}")))?;
     let mut name = None;
     let mut render_pairs = Vec::new();
     for (key, value) in pairs {
@@ -390,9 +385,8 @@ fn parse_name_and_params(raw: &str) -> Result<(Option<String>, SkinRenderMcParam
     }
     let encoded = serde_urlencoded::to_string(render_pairs)
         .map_err(|e| AppError::BadRequest(format!("Invalid query string: {e}")))?;
-    let params =
-        serde_urlencoded::from_str::<SkinRenderMcParams>(&encoded) // codeql[rust/unsafe-deserialization]
-            .map_err(|e| AppError::BadRequest(format!("Invalid query parameters: {e}")))?;
+    let params = serde_urlencoded::from_str::<SkinRenderMcParams>(&encoded)
+        .map_err(|e| AppError::BadRequest(format!("Invalid query parameters: {e}")))?;
     Ok((name, params))
 }
 

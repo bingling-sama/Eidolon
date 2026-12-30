@@ -61,9 +61,10 @@ pub fn load_scene(
     scene_config: Option<&Path>,
     args: &SceneArgs,
     output_size: (u32, u32),
+    explicit_viewport: Option<(u32, u32)>,
 ) -> Result<LoadedScene, EidolonError> {
     let mut overrides = SpecOverrides::default();
-    overrides.viewport = Some(Viewport::new(output_size.0, output_size.1));
+    overrides.viewport = explicit_viewport.map(|(width, height)| Viewport::new(width, height));
     overrides.camera = camera_overrides_from_args(args);
     overrides.background = background_spec_from_args(args);
 

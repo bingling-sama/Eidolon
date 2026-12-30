@@ -63,24 +63,22 @@ pub fn run_render(
         AnimationFormat::from_path(&output_path)?;
     }
 
+    let size = viewport.size();
     info!("Minecraft skin renderer");
-    info!(
-        "Output: {} ({}x{})",
-        output, viewport.width, viewport.height
-    );
+    info!("Output: {} ({}x{})", output, size.0, size.1);
 
     info!("Creating renderer...");
     let renderer = Renderer::new()?;
     info!("Renderer ready");
 
     info!("Loading scene...");
-    let size = (viewport.width, viewport.height);
     let mut loaded = load_scene(
         &renderer,
         skin.as_deref(),
         scene_config.as_deref(),
         &scene,
         size,
+        viewport.explicit(),
     )?;
     info!("Scene loaded with {} characters", loaded.scene.len());
 
@@ -100,7 +98,7 @@ pub fn run_render(
     info!("Rendering...");
     let written = write_output(&output_path, output_intent, |time| {
         loaded.pose_at(time);
-        renderer.render_scene(&loaded.scene, viewport.width, viewport.height)
+        renderer.render_scene(&loaded.scene, size.0, size.1)
     })?;
     info!("Done. Saved: {}", written.display());
     Ok(())
@@ -115,7 +113,8 @@ pub fn run_preview(
 ) -> Result<(), EidolonError> {
     let event_loop = EventLoop::new()
         .map_err(|e| EidolonError::gpu(format!("failed to create event loop: {e}")))?;
-    let initial_size = PhysicalSize::new(viewport.width, viewport.height);
+    let size = viewport.size();
+    let initial_size = PhysicalSize::new(size.0, size.1);
     let mut app = PreviewApp::new(skin, scene_config, scene, initial_size, transparent);
     event_loop
         .run_app(&mut app)

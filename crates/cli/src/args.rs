@@ -103,11 +103,28 @@ pub fn parse_animation_speed(s: &str) -> Result<f32, String> {
 #[derive(Parser, Debug)]
 pub struct ViewportArgs {
     /// Output image or window width in pixels.
-    #[arg(long, default_value_t = 800, value_parser = clap::value_parser!(u32).range(1..))]
-    pub width: u32,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub width: Option<u32>,
     /// Output image or window height in pixels.
-    #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u32).range(1..))]
-    pub height: u32,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub height: Option<u32>,
+}
+
+impl ViewportArgs {
+    /// The effective output size, falling back to the 800×600 default when a side is unset.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width.unwrap_or(800), self.height.unwrap_or(600))
+    }
+
+    /// The caller-specified size, or `None` when neither `--width` nor `--height` was given (so a
+    /// scene-config viewport is left untouched).
+    pub fn explicit(&self) -> Option<(u32, u32)> {
+        if self.width.is_none() && self.height.is_none() {
+            None
+        } else {
+            Some(self.size())
+        }
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -146,7 +163,8 @@ pub fn resolve_render_output(
     if !animation.animate {
         return Ok(output);
     }
-    if viewport.width > MAX_ANIMATION_DIMENSION || viewport.height > MAX_ANIMATION_DIMENSION {
+    let (width, height) = viewport.size();
+    if width > MAX_ANIMATION_DIMENSION || height > MAX_ANIMATION_DIMENSION {
         return Err(EidolonError::invalid_value(format!(
             "animated output dimensions must not exceed {MAX_ANIMATION_DIMENSION} pixels"
         )));
@@ -167,7 +185,7 @@ pub struct SceneArgs {
     pub nametag: Option<String>,
 
     /// Hide nametag pixels completely when they are behind scene geometry.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "scene_config")]
     pub disable_nametag_see_through: bool,
 
     /// Render a cape using the specified 64x32 PNG texture.
@@ -236,21 +254,21 @@ pub struct SceneArgs {
     pub posture: AnimationPreset,
 
     // ── per-joint overrides (power-user; shown in --help --long) ──
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub head_yaw: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub head_pitch: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub left_arm_roll: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub left_arm_pitch: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub right_arm_roll: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub right_arm_pitch: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub left_leg_pitch: Option<f32>,
-    #[arg(long, hide_short_help = true)]
+    #[arg(long, hide_short_help = true, conflicts_with = "scene_config")]
     pub right_leg_pitch: Option<f32>,
 
     // ── world-space transform (power-user) ──
@@ -615,8 +633,8 @@ mod tests {
                 assert_eq!(scene_config, None);
                 assert_eq!(output, None);
                 assert_eq!(output_flag, None);
-                assert_eq!(viewport.width, 800);
-                assert_eq!(viewport.height, 600);
+                assert_eq!(viewport.width, None);
+                assert_eq!(viewport.height, None);
                 assert_eq!(scene.cam_yaw, None);
                 assert!(matches!(scene.posture, AnimationPreset::Idle));
                 assert!(!animation.animate);
@@ -780,7 +798,7 @@ mod tests {
             animation.fps,
             animation.speed,
             animation.loop_count,
-            (viewport.width, viewport.height),
+            viewport.size(),
         )
         .is_err());
 
@@ -804,7 +822,7 @@ mod tests {
                 animation.fps,
                 animation.speed,
                 animation.loop_count,
-                (viewport.width, viewport.height),
+                viewport.size(),
             )
             .is_ok());
         }
@@ -1070,8 +1088,8 @@ mod tests {
                 assert_eq!(skin.as_deref(), Some("skin.png"));
                 assert_eq!(output.as_deref(), Some("out.webp"));
                 assert!(!animation.animate);
-                assert_eq!(viewport.width, 400);
-                assert_eq!(viewport.height, 300);
+                assert_eq!(viewport.width, Some(400));
+                assert_eq!(viewport.height, Some(300));
                 assert!(scene.slim);
                 assert_eq!(scene.cam_yaw, Some(90.0));
                 assert_eq!(scene.cam_pitch, Some(45.0));
@@ -1187,8 +1205,8 @@ mod tests {
                 ..
             } => {
                 assert_eq!(skin.as_deref(), Some("skin.png"));
-                assert_eq!(viewport.width, 800);
-                assert_eq!(viewport.height, 600);
+                assert_eq!(viewport.width, None);
+                assert_eq!(viewport.height, None);
                 assert!(!scene.slim);
             }
             _ => panic!("Expected Preview"),
@@ -1220,8 +1238,8 @@ mod tests {
                 ..
             } => {
                 assert_eq!(skin.as_deref(), Some("skin.png"));
-                assert_eq!(viewport.width, 1024);
-                assert_eq!(viewport.height, 768);
+                assert_eq!(viewport.width, Some(1024));
+                assert_eq!(viewport.height, Some(768));
                 assert!(scene.slim);
                 assert!(matches!(scene.posture, AnimationPreset::Run));
                 assert_eq!(scene.cam_zoom, Some(1.5));

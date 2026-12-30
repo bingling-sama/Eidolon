@@ -350,11 +350,7 @@ fn skinrendermc_fake_animation(t: f32, head_pitch: f32) -> Posture {
 /// still win, with the historical `yaw - 180` mirror for the back.
 fn skinrendermc_camera(job: &SkinRenderMcJob, back: bool) -> Camera {
     let mut camera = Camera::default();
-    let (default_yaw, default_pitch) = if back {
-        (26.65, 89.8)
-    } else {
-        (205.54, 91.62)
-    };
+    let (default_yaw, default_pitch) = if back { (26.65, 89.8) } else { (205.54, 91.62) };
     camera.yaw = match job.yaw {
         Some(yaw) if back => (yaw - 180.0).rem_euclid(360.0),
         Some(yaw) => yaw,
