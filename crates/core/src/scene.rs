@@ -239,6 +239,11 @@ impl Scene {
         Ok(self.entries[self.index_of(id)?].animation.preset())
     }
 
+    /// The loop mode currently set for `id`, or [`EidolonError::NotFound`].
+    pub fn loop_mode(&self, id: CharacterId) -> Result<LoopMode, EidolonError> {
+        Ok(self.entries[self.index_of(id)?].animation.loop_mode())
+    }
+
     /// The shared animation clock.
     pub fn clock(&self) -> &AnimationClock {
         &self.clock

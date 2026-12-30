@@ -22,7 +22,7 @@ use eidolon_core::{
     visibility::{BodyPartId, BodyVisibility},
 };
 
-use crate::args::SceneArgs;
+use crate::args::{SceneArgs, ViewportArgs};
 
 /// A scene ready for `render` and `preview`.
 pub struct LoadedScene {
@@ -103,6 +103,29 @@ pub fn load_scene(
             "skin path or --scene-config must be provided",
         ))
     }
+}
+
+/// The window size `preview` should request before creating a window: the scene-config viewport
+/// with any explicitly given `--width`/`--height` merged in, or the default `800×600` for a
+/// single skin. Extracted so the size logic is testable without opening a window.
+pub fn preview_initial_size(
+    scene_config: Option<&Path>,
+    viewport: &ViewportArgs,
+) -> Result<(u32, u32), EidolonError> {
+    let Some(config_path) = scene_config else {
+        return Ok(viewport.size());
+    };
+    let spec = load_scene_spec(config_path)?;
+    let mut size = (spec.viewport.width, spec.viewport.height);
+    if let Some((width, height)) = viewport.explicit() {
+        if let Some(width) = width {
+            size.0 = width;
+        }
+        if let Some(height) = height {
+            size.1 = height;
+        }
+    }
+    Ok(size)
 }
 
 /// Deserialize a scene config file into a [`SceneSpec`]. `.toml` is parsed as TOML, everything
@@ -304,6 +327,74 @@ mod tests {
             crate::args::Command::Render { scene, .. } => scene,
             _ => panic!("Expected Render"),
         }
+    }
+
+    /// Parse `--width`/`--height` as a preview would, returning the [`ViewportArgs`].
+    fn viewport_args(flags: &[&str]) -> ViewportArgs {
+        let mut argv = vec!["eidolon", "preview", "skin.png"];
+        argv.extend_from_slice(flags);
+        let args = crate::args::Args::try_parse_from(argv).expect("preview flags should parse");
+        match args.command {
+            crate::args::Command::Preview { viewport, .. } => viewport,
+            _ => panic!("Expected Preview"),
+        }
+    }
+
+    /// Write a scene config with the given viewport to a temp file and return its path.
+    fn write_config(viewport: (u32, u32)) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "eidolon-size-{}-{:?}.json",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let config = serde_json::json!({
+            "viewport": { "width": viewport.0, "height": viewport.1 },
+            "characters": []
+        });
+        std::fs::write(&path, config.to_string()).expect("write config");
+        path
+    }
+
+    // ── preview initial size ──
+
+    #[test]
+    fn preview_initial_size_merges_scene_config_with_explicit_sides() {
+        let path = write_config((300, 200));
+        // No flags: the config's own size wins.
+        assert_eq!(
+            preview_initial_size(Some(&path), &viewport_args(&[])).unwrap(),
+            (300, 200)
+        );
+        // A single side overrides only that side.
+        assert_eq!(
+            preview_initial_size(Some(&path), &viewport_args(&["--width", "400"])).unwrap(),
+            (400, 200)
+        );
+        assert_eq!(
+            preview_initial_size(Some(&path), &viewport_args(&["--height", "240"])).unwrap(),
+            (300, 240)
+        );
+        assert_eq!(
+            preview_initial_size(
+                Some(&path),
+                &viewport_args(&["--width", "400", "--height", "240"])
+            )
+            .unwrap(),
+            (400, 240)
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn preview_initial_size_defaults_to_800x600_for_a_single_skin() {
+        assert_eq!(
+            preview_initial_size(None, &viewport_args(&[])).unwrap(),
+            (800, 600)
+        );
+        assert_eq!(
+            preview_initial_size(None, &viewport_args(&["--width", "400"])).unwrap(),
+            (400, 600)
+        );
     }
 
     // ── config deserialization ──

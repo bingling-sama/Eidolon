@@ -203,6 +203,71 @@ fn loaded_scene_to_spec_keeps_unset_camera_fields_and_reflects_runtime_state() {
     assert!(camera.target.is_none());
 }
 
+#[test]
+fn loaded_scene_to_spec_reflects_loop_mode_and_unequip() {
+    let renderer = Renderer::new().expect("create headless renderer");
+    let spec: SceneSpec = serde_json::from_str(&format!(
+        r#"{{
+            "viewport": {{ "width": 256, "height": 256 }},
+            "characters": [{{
+                "texture": "{}",
+                "skinType": "classic",
+                "animation": "idle",
+                "loopMode": "loop",
+                "backEquipment": {{ "texture": "{}", "kind": "cape" }},
+                "visibility": {{
+                    "head": {{ "inner": true, "outer": true }},
+                    "body": {{ "inner": true, "outer": true }},
+                    "rightArm": {{ "inner": true, "outer": true }},
+                    "leftArm": {{ "inner": true, "outer": true }},
+                    "rightLeg": {{ "inner": true, "outer": true }},
+                    "leftLeg": {{ "inner": true, "outer": true }}
+                }},
+                "position": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0]
+            }}]
+        }}"#,
+        common::resource_str("bingling_sama.png"),
+        common::resource_str("Turtle_Cape.png")
+    ))
+    .unwrap();
+
+    // loop → once, and unequip the cape. The export must keep both edits, and re-loading must
+    // not resurrect the cape or revert to looping.
+    let mut loaded = LoadedScene::from_spec(spec.clone(), &renderer, &ResourceResolver).unwrap();
+    let id = loaded.scene.ids().next().unwrap();
+    loaded
+        .scene
+        .set_loop_mode(id, eidolon_core::animation::LoopMode::Once)
+        .unwrap();
+    loaded.scene.get_mut(id).unwrap().unequip().unwrap();
+
+    let saved = loaded.to_spec();
+    assert_eq!(
+        saved.characters[0].loop_mode,
+        eidolon_core::animation::LoopMode::Once
+    );
+    assert!(saved.characters[0].back_equipment.is_none());
+
+    // Rebuild from the export: still one character, no cape, loop mode once.
+    let rebuilt = LoadedScene::from_spec(saved, &renderer, &ResourceResolver).unwrap();
+    assert_eq!(
+        rebuilt.to_spec().characters[0].loop_mode,
+        eidolon_core::animation::LoopMode::Once
+    );
+    assert!(rebuilt.to_spec().characters[0].back_equipment.is_none());
+
+    // An untouched scene keeps its source loop mode and equipment.
+    let untouched = LoadedScene::from_spec(spec, &renderer, &ResourceResolver).unwrap();
+    let untouched_spec = untouched.to_spec();
+    assert_eq!(
+        untouched_spec.characters[0].loop_mode,
+        eidolon_core::animation::LoopMode::Loop
+    );
+    assert!(untouched_spec.characters[0].back_equipment.is_some());
+    assert!(untouched_spec.camera.is_none());
+}
+
 fn reference() -> image::RgbaImage {
     image::open(
         Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -516,8 +516,8 @@ impl LoadedScene {
     }
 
     /// Rebuild the character list from the runtime scene. Each character keeps its source
-    /// texture/skin/animation/back-equipment/id, while position, rotation, visibility, and
-    /// nametag are taken from the live character. A character added beyond the source list has
+    /// texture/skin/id, while position, rotation, visibility, nametag, animation, loop mode, and
+    /// back equipment are taken from the live scene. A character added beyond the source list has
     /// no texture key to export, so it is skipped rather than producing a dangling reference.
     fn runtime_characters(&self) -> Vec<CharacterSpec> {
         self.scene
@@ -535,6 +535,14 @@ impl LoadedScene {
                 spec.nametag = character.nametag.clone();
                 spec.nametag_see_through = character.nametag_see_through;
                 spec.animation = self.scene.preset(entry.id()).ok()?;
+                spec.loop_mode = self.scene.loop_mode(entry.id()).ok()?;
+                // If the runtime character has been unequipped, drop the exported back equipment
+                // so re-loading doesn't resurrect the cape/elytra.
+                spec.back_equipment = if character.back_equipment().is_some() {
+                    spec.back_equipment
+                } else {
+                    None
+                };
                 Some(spec)
             })
             .collect()

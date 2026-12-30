@@ -14,7 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use eidolon_core::{
-    animation::AnimationPreset, body::SkinType, limits::MAX_ANIMATION_DIMENSION, spec::SceneSpec,
+    animation::AnimationPreset, body::SkinType, limits::MAX_IMAGE_DIMENSION, spec::SceneSpec,
 };
 use serde::{de, Deserialize, Deserializer};
 use serde_json::json;
@@ -188,8 +188,8 @@ fn parse_view_mode(view: &str) -> Result<SkinRenderMcMode, AppError> {
 
 /// The output dimensions SkinRenderMC derives strictly from `definition` (base 350x670).
 fn single_dimensions(definition: f32) -> (u32, u32) {
-    let width = ((350.0 * definition).round() as u32).clamp(32, MAX_ANIMATION_DIMENSION);
-    let height = ((670.0 * definition).round() as u32).clamp(32, MAX_ANIMATION_DIMENSION);
+    let width = ((350.0 * definition).round() as u32).clamp(32, MAX_IMAGE_DIMENSION);
+    let height = ((670.0 * definition).round() as u32).clamp(32, MAX_IMAGE_DIMENSION);
     (width, height)
 }
 
@@ -529,14 +529,17 @@ mod tests {
         assert_eq!(single_dimensions(2.0), (700, 1340));
         assert_eq!(both_dimensions(2.0), (1400, 1340));
         assert_eq!(single_dimensions(1.0), (350, 670));
-        // Clamped at the bottom and to core's animation ceiling.
-        assert_eq!(
-            single_dimensions(resolved_definition(Some(0.1))),
-            (280, 536)
-        );
+        // Clamped at the bottom and to the static-image ceiling, so large but legal
+        // definitions keep their aspect ratio (a 3.5x render is 1225×2345, not cropped to 2048).
+        assert_eq!(single_dimensions(0.8), (280, 536));
+        assert_eq!(single_dimensions(3.2), (1120, 2144));
+        assert_eq!(single_dimensions(3.5), (1225, 2345));
+        assert_eq!(both_dimensions(3.5), (2450, 2345));
+        // The definition is clamped to 0.8..=3.5, so an out-of-range value collapses to 3.5.
         let (w, h) = single_dimensions(resolved_definition(Some(10.0)));
-        assert!(w <= MAX_ANIMATION_DIMENSION);
-        assert!(h <= MAX_ANIMATION_DIMENSION);
+        assert_eq!((w, h), (1225, 2345));
+        assert!(w <= MAX_IMAGE_DIMENSION);
+        assert!(h <= MAX_IMAGE_DIMENSION);
     }
 
     #[test]

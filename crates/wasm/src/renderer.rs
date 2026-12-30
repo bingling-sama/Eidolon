@@ -46,6 +46,16 @@ enum BackgroundRecord {
     Panorama { key: String },
 }
 
+impl BackgroundRecord {
+    /// The texture key this background references, if any (colors have none).
+    fn texture_key(&self) -> Option<&str> {
+        match self {
+            BackgroundRecord::Color(_) => None,
+            BackgroundRecord::Image { key, .. } | BackgroundRecord::Panorama { key } => Some(key),
+        }
+    }
+}
+
 /// The in-memory texture table backing [`crate::spec::TextureResolver`] for the WASM entry point.
 type TextureTable = HashMap<TextureRef, Vec<u8>>;
 
@@ -192,21 +202,29 @@ impl CanvasRenderer {
             apply_camera_spec(next.choose_camera(), camera_spec);
         }
 
-        // Swap the texture references. Acquire the new spec's keys before releasing the old
-        // scene's, so a renderer-generated key shared by both (e.g. a round-tripped toSceneSpec
-        // where two characters name the same internal key) is not dropped to zero mid-swap.
+        // Swap the texture references. Acquire the new spec's keys (characters and background)
+        // before releasing the old scene's, so a renderer-generated key shared by both (e.g. a
+        // round-tripped toSceneSpec where two characters or a background name the same internal
+        // key) is not dropped to zero mid-swap.
         let old_skin_keys = std::mem::take(&mut self.skin_keys);
         let old_equipment_keys = std::mem::take(&mut self.equipment_keys);
+        let old_background = std::mem::take(&mut self.background);
         for key in skin_keys.values() {
             self.acquire_texture(key);
         }
         for (key, _) in equipment_keys.values() {
             self.acquire_texture(key);
         }
+        if let Some(key) = background.as_ref().and_then(|bg| bg.texture_key()) {
+            self.acquire_texture(key);
+        }
         for key in old_skin_keys.values() {
             self.release_texture(key);
         }
         for (key, _) in old_equipment_keys.values() {
+            self.release_texture(key);
+        }
+        if let Some(key) = old_background.as_ref().and_then(|bg| bg.texture_key()) {
             self.release_texture(key);
         }
 
@@ -247,7 +265,7 @@ impl CanvasRenderer {
                 .get(&id)
                 .map(|(key, kind)| serde_json::json!({ "texture": key, "kind": kind.as_str() }));
             characters.push(serde_json::json!({
-                "id": self.external_ids.get(&id).cloned().unwrap_or_else(|| id.to_string()),
+                "id": self.external_ids.get(&id).cloned(),
                 "texture": skin_key,
                 "skinType": body.skin_type().as_str(),
                 "animation": posture.as_str(),
@@ -786,11 +804,18 @@ impl CanvasRenderer {
     #[wasm_bindgen(js_name = setBackgroundImage)]
     pub fn set_background_image(&mut self, bytes: &[u8]) -> Result<(), WasmError> {
         guard_background_bytes(bytes, "background image")?;
-        let key = self.stage_texture("background", bytes);
+        // Decode before staging so a bad image leaves the previous background and its bytes.
         let background = self.inner.load_background_image_from_memory(bytes)?;
+        let key = self.stage_texture("background", bytes);
         let fit = self.scene.background_fit();
         self.scene.set_background(Some(background));
-        self.background = Some(BackgroundRecord::Image { key, fit });
+        if let Some(old_key) = self
+            .background
+            .replace(BackgroundRecord::Image { key, fit })
+            .and_then(|old| old.texture_key().map(str::to_owned))
+        {
+            self.release_texture(&old_key);
+        }
         log::info!("Background image loaded");
         Ok(())
     }
@@ -799,10 +824,17 @@ impl CanvasRenderer {
     #[wasm_bindgen(js_name = setPanorama)]
     pub fn set_panorama(&mut self, bytes: &[u8]) -> Result<(), WasmError> {
         guard_background_bytes(bytes, "panorama")?;
-        let key = self.stage_texture("background", bytes);
+        // Decode before staging so a bad image leaves the previous background and its bytes.
         let background = self.inner.load_panorama_from_memory(bytes)?;
+        let key = self.stage_texture("background", bytes);
         self.scene.set_background(Some(background));
-        self.background = Some(BackgroundRecord::Panorama { key });
+        if let Some(old_key) = self
+            .background
+            .replace(BackgroundRecord::Panorama { key })
+            .and_then(|old| old.texture_key().map(str::to_owned))
+        {
+            self.release_texture(&old_key);
+        }
         log::info!("Panorama loaded");
         Ok(())
     }
@@ -811,7 +843,13 @@ impl CanvasRenderer {
     #[wasm_bindgen(js_name = clearBackground)]
     pub fn clear_background(&mut self) {
         self.scene.set_background(None);
-        self.background = None;
+        if let Some(old_key) = self
+            .background
+            .take()
+            .and_then(|old| old.texture_key().map(str::to_owned))
+        {
+            self.release_texture(&old_key);
+        }
         log::info!("Background cleared");
     }
 

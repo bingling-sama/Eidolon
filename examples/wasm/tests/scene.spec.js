@@ -339,8 +339,8 @@ test("removing one character keeps a shared registered texture for the other", a
     });
 
     // Removing one character must not evict the "shared" key the other still references.
-    const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
-    renderer.removeCharacter(Number(ids[0]));
+    // loadScene assigns runtime ids from 0, so the first character is runtime id 0.
+    renderer.removeCharacter(0);
     renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
     const remaining = JSON.parse(renderer.toSceneSpec()).characters;
 
@@ -378,8 +378,7 @@ test("replacing one character's skin keeps the other's shared texture", async ({
 
     // Replace only one character's skin with a fresh (unregistered) texture. The other keeps
     // referencing "shared", so the round-trip still resolves for both.
-    const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
-    renderer.setCharacterSkin(Number(ids[1]), skin, "classic");
+    renderer.setCharacterSkin(1, skin, "classic");
     renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
     const characters = JSON.parse(renderer.toSceneSpec()).characters;
 
@@ -418,12 +417,10 @@ test("a failed equipment replacement keeps the previous cape and its texture", a
       viewport: { width: 200, height: 150 },
       characters: [character],
     });
-    const id = Number(JSON.parse(renderer.toSceneSpec()).characters[0].id);
-
     let error = null;
     try {
-      // Invalid PNG bytes must fail the equipment load.
-      renderer.setCharacterCape(id, new Uint8Array([1, 2, 3, 4]));
+      // Invalid PNG bytes must fail the equipment load. The lone character is runtime id 0.
+      renderer.setCharacterCape(0, new Uint8Array([1, 2, 3, 4]));
     } catch (caught) {
       error = String(caught);
     }
@@ -447,10 +444,8 @@ test("generated texture keys avoid caller-registered keys", async ({ page }) => 
     // Reserve an internal-looking key, then add a character. The generated key must skip "skin:0"
     // instead of overwriting the caller's bytes.
     renderer.registerTexture("skin:0", skin);
-    const id = renderer.addCharacter(skin, "classic");
-    const texture = JSON.parse(renderer.toSceneSpec()).characters.find(
-      (c) => c.id === String(id),
-    ).texture;
+    renderer.addCharacter(skin, "classic");
+    const texture = JSON.parse(renderer.toSceneSpec()).characters[0].texture;
     // The caller's "skin:0" is still the registered skin: a scene naming it loads and renders.
     renderer.registerTexture("shared", skin);
     renderer.loadScene({
@@ -507,8 +502,8 @@ test("a shared internal key survives removing one character", async ({ page }) =
     });
 
     // Removing one must not drop the shared internal key the other still references.
-    const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
-    renderer.removeCharacter(Number(ids[0]));
+    // loadScene assigns runtime ids from 0, so the first character is runtime id 0.
+    renderer.removeCharacter(0);
     renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
     const remaining = JSON.parse(renderer.toSceneSpec()).characters;
     return {
@@ -549,8 +544,7 @@ test("a shared internal key survives re-skinning one character", async ({ page }
     });
 
     // Re-skin only one character with fresh bytes; the other still references the shared key.
-    const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
-    renderer.setCharacterSkin(Number(ids[1]), skin, "classic");
+    renderer.setCharacterSkin(1, skin, "classic");
     renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
     const textures = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.texture);
 
@@ -615,6 +609,61 @@ test("external ids and nametag see-through survive a load/export round-trip", as
   expect(result.alex.nametag).toBe("ALEX");
   expect(result.alex.nametagSeeThrough).toBe(false);
   expect(result.remaining).toEqual(["alex"]);
+});
+
+test("mixed explicit and omitted ids never produce duplicate exported ids", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    renderer.registerTexture("s", skin);
+    const character = (id) => ({
+      ...(id === undefined ? {} : { id }),
+      texture: "s",
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+    });
+    const roundtrip = (characters) => {
+      renderer.loadScene({ viewport: { width: 200, height: 150 }, characters });
+      renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+      const out = JSON.parse(renderer.toSceneSpec()).characters;
+      return { count: renderer.getCharacterCount(), ids: out.map((c) => c.id) };
+    };
+
+    // First explicit "1", second omitted: export must not emit two "1".
+    const a = roundtrip([character("1"), character(undefined)]);
+    // First omitted, second explicit "0".
+    const b = roundtrip([character(undefined), character("0")]);
+    // Load an explicit "1", then addCharacter appends a fresh (omitted) id.
+    renderer.loadScene({
+      viewport: { width: 200, height: 150 },
+      characters: [character("1")],
+    });
+    renderer.addCharacter(skin, "classic");
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const c = JSON.parse(renderer.toSceneSpec()).characters;
+    return { a, b, cIds: c.map((x) => x.id), cCount: renderer.getCharacterCount() };
+  });
+
+  // Each round-trip succeeds with the same character count and no duplicate explicit id.
+  expect(result.a.count).toBe(2);
+  expect(new Set(result.a.ids).size).toBe(result.a.ids.length);
+  expect(result.a.ids).toContain("1");
+  expect(result.b.count).toBe(2);
+  expect(new Set(result.b.ids).size).toBe(result.b.ids.length);
+  expect(result.b.ids).toContain("0");
+  expect(result.cCount).toBe(2);
+  expect(new Set(result.cIds).size).toBe(result.cIds.length);
+  expect(result.cIds).toContain("1");
 });
 
 test("setCamera rejects an out-of-range zoom and keeps the previous camera", async ({ page }) => {
@@ -693,4 +742,70 @@ test("a loaded background image keeps its spec fit", async ({ page }) => {
   expect(result.contain.shot === result.cover.shot).toBe(false);
   expect(result.contain.shot === result.stretch.shot).toBe(false);
   expect(result.cover.shot === result.stretch.shot).toBe(false);
+});
+
+test("a background reusing a character's internal key survives a re-skin", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    // No registerTexture: the character's internal key is the only reference.
+    renderer.addCharacter(skin, "classic");
+    const spec = JSON.parse(renderer.toSceneSpec());
+    const internalKey = spec.characters[0].texture;
+    spec.background = { image: { texture: internalKey, fit: "cover" } };
+    renderer.loadScene(spec);
+
+    // Re-skin the character (runtime id 0). The old internal key is still the background's
+    // only reference, so it must survive the swap.
+    renderer.setCharacterSkin(0, skin, "classic");
+
+    // The exported background still names the internal key, so re-loading must resolve it.
+    let reloaded;
+    try {
+      renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+      reloaded = JSON.parse(renderer.toSceneSpec());
+    } catch (error) {
+      return { error: String(error), reloaded: null };
+    }
+    return { error: null, reloaded };
+  });
+
+  expect(result.error).toBeNull();
+  expect(result.reloaded.background.image.fit).toBe("cover");
+  expect(result.reloaded.background.image.texture).toBe("skin:0");
+  expect(result.reloaded.characters).toHaveLength(1);
+});
+
+test("replacing, switching, clearing, and failing a background keeps the table consistent", async ({ page }) => {
+  const result = await withRenderer(page, (args) => {
+    const { renderer, skin } = window.__scene_test;
+    const bg = new Uint8Array(args.background);
+
+    // An invalid image must fail and leave the previous background intact.
+    let decodeError = null;
+    try {
+      renderer.setBackgroundImage(new Uint8Array([1, 2, 3, 4]));
+    } catch (error) {
+      decodeError = String(error);
+    }
+
+    // Load a valid image, replace it with a panorama, then clear it. Each step must release the
+    // previous background's bytes and still round-trip.
+    renderer.setBackgroundImage(bg);
+    const afterImage = JSON.parse(renderer.toSceneSpec());
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+
+    renderer.setPanorama(bg);
+    const afterPanorama = JSON.parse(renderer.toSceneSpec());
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+
+    renderer.clearBackground();
+    const afterClear = JSON.parse(renderer.toSceneSpec());
+
+    return { decodeError, afterImage, afterPanorama, afterClear };
+  });
+
+  expect(result.decodeError).toBeTruthy();
+  expect(result.afterImage.background.image).toBeTruthy();
+  expect(result.afterPanorama.background.panorama).toBeTruthy();
+  expect(result.afterClear.background).toBeNull();
 });

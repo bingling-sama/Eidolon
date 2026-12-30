@@ -21,6 +21,9 @@ pub struct PreviewApp {
     scene_config: Option<PathBuf>,
     args: SceneArgs,
     initial_size: PhysicalSize<u32>,
+    /// The caller's explicit `--width`/`--height`, merged over the scene-config viewport. The
+    /// window's measured physical size is used for rendering/framing, not to override the spec.
+    explicit_viewport: Option<(Option<u32>, Option<u32>)>,
     transparent: bool,
     renderer: Option<Renderer>,
     window: Option<Arc<Window>>,
@@ -39,6 +42,7 @@ impl PreviewApp {
         scene_config: Option<PathBuf>,
         args: SceneArgs,
         initial_size: PhysicalSize<u32>,
+        explicit_viewport: Option<(Option<u32>, Option<u32>)>,
         transparent: bool,
     ) -> Self {
         Self {
@@ -46,6 +50,7 @@ impl PreviewApp {
             scene_config,
             args,
             initial_size,
+            explicit_viewport,
             transparent,
             renderer: None,
             window: None,
@@ -148,7 +153,7 @@ impl PreviewApp {
             self.scene_config.as_deref(),
             &self.args,
             (size.width, size.height),
-            Some((Some(size.width), Some(size.height))),
+            self.explicit_viewport,
         )?;
 
         self.scene = Some(PreviewScene::new(loaded));

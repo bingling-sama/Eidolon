@@ -117,9 +117,16 @@ pub fn run_preview(
 ) -> Result<(), EidolonError> {
     let event_loop = EventLoop::new()
         .map_err(|e| EidolonError::gpu(format!("failed to create event loop: {e}")))?;
-    let size = viewport.size();
+    let size = crate::scene::preview_initial_size(scene_config.as_deref(), &viewport)?;
     let initial_size = PhysicalSize::new(size.0, size.1);
-    let mut app = PreviewApp::new(skin, scene_config, scene, initial_size, transparent);
+    let mut app = PreviewApp::new(
+        skin,
+        scene_config,
+        scene,
+        initial_size,
+        viewport.explicit(),
+        transparent,
+    );
     event_loop
         .run_app(&mut app)
         .map_err(|e| EidolonError::gpu(format!("failed to run preview event loop: {e}")))?;
