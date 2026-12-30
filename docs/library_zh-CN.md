@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let body = renderer.load_body("resources/bingling_sama.png", SkinType::Classic)?;
     let character = Character::from_body(body);           // 默认站立姿势
-    let camera = Camera::new();                            // yaw=180, pitch=90, scale=1.0, target=[0.0, 1.0, 0.0]
+    let camera = Camera::new();                            // yaw=180, pitch=90, zoom=1.0, target=[0.0, 1.0, 0.0]
 
     write_output(
         "output.png",
@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `Character` 持有角色自己的可视资源，并且必须至少包含 `Body` 或后背装备。
 - `Body` 将 Skin 与 `SkinType` 组合在一起；单层 Skin 在加载时会自动转换为双层。
 - 克隆 `Character`、`Body` 或 `BackEquipmentAtlas` 会共享不可变 GPU 资源。这些资源只能由创建它们的 `Renderer` 渲染；另一个 Renderer 必须重新加载资源。
-- `Camera::new()` 默认值：yaw 180°（正视图），pitch 90°（水平），scale 1.0，target `[0.0, 1.0, 0.0]`。
+- `Camera::new()` 默认值：yaw 180°（正视图），pitch 90°（水平），zoom 1.0，target `[0.0, 1.0, 0.0]`。
 - `StaticFormat` 支持 `Png` 与 `WebP`。`OutputIntent` 显式指定格式，输出模块会统一扩展名并返回最终路径。
 - `AnimationFormat` 支持 `Gif`、Animated `WebP`、`Apng` 与 `Avif`。`OutputIntent::Animation` 接受周期时长（例如 `AnimationPreset::cycle_duration()` 或 `SceneAnimation::cycle_duration()`）、FPS、速度倍率、循环次数和 frame producer，并返回最终路径。
 
@@ -120,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let camera = Camera {
         yaw: 210.0,
         pitch: 90.0,
-        scale: 1.2,
+        zoom: 1.2,
         target: [0.0, 1.0, 0.0],
     };
 
@@ -142,7 +142,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 使用 `Scene` 在同一个共享 3D 场景与单次渲染 pass 中管理和渲染多个角色：
 
 ```rust
-use cgmath::Vector3;
 use eidolon::{
     camera::Camera,
     character::{Character, DefaultPostures, SkinType},
@@ -158,19 +157,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scene = Scene::new(Camera {
         yaw: 200.0,
         pitch: 80.0,
-        scale: 1.2,
+        zoom: 1.2,
         target: [0.0, 1.0, 0.0],
     });
 
     let steve_body = renderer.load_body("steve.png", SkinType::Classic)?;
     let mut steve = Character::from_body(steve_body);
-    steve.position = Vector3::new(-1.2, 0.0, 0.0);
+    steve.position = [-1.2, 0.0, 0.0];
     steve.nametag = Some("Steve".to_owned());
     scene.add_character(steve);
 
     let alex_body = renderer.load_body("alex.png", SkinType::Slim)?;
     let mut alex = Character::from_body(alex_body);
-    alex.position = Vector3::new(1.2, 0.0, 0.0);
+    alex.position = [1.2, 0.0, 0.0];
     alex.posture = DefaultPostures::WAVE;
     alex.nametag = Some("Alex".to_owned());
     scene.add_character(alex);
@@ -191,7 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 多角色功能特性：
 
 - `Scene::new(camera)` 创建带独立相机的多角色容器。
-- `scene.add_character(character)` 添加角色实体。角色通过 `character.position` 和 `character.rotation`（`cgmath::Vector3<f32>`）在世界空间中定位与旋转。
+- `scene.add_character(character)` 添加角色实体。角色通过 `character.position` 和 `character.rotation`（`[f32; 3]`）在世界空间中定位与旋转。
 - `scene.compute_bounding_box()` 计算所有角色在场景空间的合并 AABB 包围盒 `(Point3<f32>, Point3<f32>)`。
 - `scene.auto_frame_camera(fov_deg, aspect_ratio)` 自动调整相机目标注视点与缩放比例，使所有角色完整容纳在视口中。
 - `renderer.render_scene(&scene, width, height)` 在单个渲染 pass 中分 4 个阶段渲染所有角色（阶段 0：背景；阶段 1：角色身体与分层；阶段 2：被遮挡的半透明名字标签；阶段 3：正面名字标签），并使用动态 uniform chunking 批量高效渲染。
@@ -412,7 +411,7 @@ let renderer = unsafe { Renderer::new_windowed_composition(visual_ptr, width, he
 
 - `Renderer::new()` 和 `Renderer::new_windowed()` 会从 `resources/` 加载两套内置 OBJ 模型，因此建议从仓库根目录运行，或确保这些资源路径可用。
 - `Model::load_from_obj_bytes()` 可用于从内存加载 OBJ 数据。
-- `Camera::scale`（CLI 里是 `cam_zoom`）以镜头变焦实现放大：相机轨道半径固定，视场角随 `scale` 增大而变窄。
+- `Camera::zoom`（CLI 里是 `--cam-zoom`）以镜头变焦实现放大：相机轨道半径固定，视场角随 `zoom` 增大而变窄。
 - `Camera::target` 设置世界空间注视点（默认 `[0.0, 1.0, 0.0]` 对准躯干中心）。在交互式预览中，平移视角会在相机视图平面平行移动 `target`。
 - `Camera::pan(dx, dy)` 沿相机屏幕右/上轴按世界单位平移 `target`；轨道角度、缩放与投影均不变。调用方传入世界单位。
 - 对光标驱动的平移，`Camera::pan_offset(dx, dy, viewport_height, point)` 把像素拖拽换算成使 `point` 始终贴着光标的世界偏移：它使用相机实际（经变焦与夹紧后的）视场角和该点的深度，无需手调灵敏度。`Camera::world_units_per_pixel(viewport_height, depth)` 单独返回换算系数。WASM 演示页与 CLI 预览都通过它实现角色与相机平移。

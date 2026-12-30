@@ -112,7 +112,7 @@ Textures are sampled with nearest filtering so Minecraft skin pixels stay crisp.
 ## Coordinate And Angle Conventions
 
 - **Camera**: yaw and pitch are degrees. `yaw` orbits around the Y axis (0° = front-right, 180° = front). `pitch` is measured from horizontal (90° = level). The eye orbits `Camera::target` (`(0, 1, 0)` by default) at a constant radius.
-- **Camera scale** (CLI: `--cam-zoom`): positive. Larger = closer, implemented as a lens zoom:
+- **Camera zoom** (CLI: `--cam-zoom`): positive. Larger = closer, implemented as a lens zoom:
   the orbit radius stays fixed and the field of view narrows (clamped to 1-120 degrees).
 - **Posture**: all joint angles are degrees. 0° = neutral (no rotation from the model's bind pose). Positive yaw turns the head right. Positive pitch tilts the head up / swings limbs forward.
 - **Elytra posture**: the mirrored pair rotates around the central upper-back attachment at `(0, 1.5, 0.125)`. Pitch is shared; yaw and roll describe the left side and are mirrored on the right. Local XYZ Euler angles use the upstream `Rz × Ry × Rx` matrix order. `FLYING` uses 20° pitch and a 60° spread.

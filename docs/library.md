@@ -437,8 +437,8 @@ composition visual.
 
 - `Renderer::new()` and `Renderer::new_windowed()` load both bundled OBJ models from `resources/`, so run from the repository root or keep those resource paths available.
 - `Model::load_from_obj_bytes()` is available for loading OBJ data from memory.
-- `Camera::scale` (renamed `cam_zoom` in the CLI) magnifies with a lens zoom: the orbit radius is
-  fixed and the field of view narrows as `scale` grows.
+- `Camera::zoom` (the CLI's `--cam-zoom`) magnifies with a lens zoom: the orbit radius is
+  fixed and the field of view narrows as `zoom` grows.
 - `Camera::target` sets the look-at point in world space (default `[0.0, 1.0, 0.0]` centers on the character torso). In interactive preview, panning shifts `target` parallel to the camera view plane.
 - `Camera::pan(dx, dy)` moves `target` by a world-space offset along the camera's screen-right and screen-up axes; orbit angles, zoom and projection are unchanged. Callers pass world units directly.
 - For cursor-driven panning, `Camera::pan_offset(dx, dy, viewport_height, point)` converts a pixel drag into a world-space offset that keeps `point` glued to the cursor: it uses the camera's actual (zoomed, clamped) field of view and the point's depth, so no hand-tuned sensitivity is needed. `Camera::world_units_per_pixel(viewport_height, depth)` returns the conversion factor alone. The wasm demo and the CLI preview use this for character and camera panning.
