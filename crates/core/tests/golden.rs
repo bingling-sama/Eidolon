@@ -205,6 +205,7 @@ fn loaded_scene_to_spec_keeps_unset_camera_fields_and_reflects_runtime_state() {
 
 #[test]
 fn loaded_scene_to_spec_reflects_loop_mode_and_unequip() {
+    use eidolon_core::animation::LoopMode;
     let renderer = Renderer::new().expect("create headless renderer");
     let spec: SceneSpec = serde_json::from_str(&format!(
         r#"{{
@@ -236,34 +237,40 @@ fn loaded_scene_to_spec_reflects_loop_mode_and_unequip() {
     // not resurrect the cape or revert to looping.
     let mut loaded = LoadedScene::from_spec(spec.clone(), &renderer, &ResourceResolver).unwrap();
     let id = loaded.scene.ids().next().unwrap();
-    loaded
-        .scene
-        .set_loop_mode(id, eidolon_core::animation::LoopMode::Once)
-        .unwrap();
+    loaded.scene.set_loop_mode(id, LoopMode::Once).unwrap();
     loaded.scene.get_mut(id).unwrap().unequip().unwrap();
 
     let saved = loaded.to_spec();
-    assert_eq!(
-        saved.characters[0].loop_mode,
-        eidolon_core::animation::LoopMode::Once
-    );
+    assert_eq!(saved.characters[0].loop_mode, LoopMode::Once);
     assert!(saved.characters[0].back_equipment.is_none());
 
     // Rebuild from the export: still one character, no cape, loop mode once.
     let rebuilt = LoadedScene::from_spec(saved, &renderer, &ResourceResolver).unwrap();
-    assert_eq!(
-        rebuilt.to_spec().characters[0].loop_mode,
-        eidolon_core::animation::LoopMode::Once
-    );
+    assert_eq!(rebuilt.to_spec().characters[0].loop_mode, LoopMode::Once);
     assert!(rebuilt.to_spec().characters[0].back_equipment.is_none());
+
+    // Switching in the other direction must also survive a reload, including the retained cape.
+    let mut once = spec.clone();
+    once.characters[0].loop_mode = LoopMode::Once;
+    let mut looping = LoadedScene::from_spec(once, &renderer, &ResourceResolver).unwrap();
+    let id = looping.scene.ids().next().unwrap();
+    looping.scene.set_loop_mode(id, LoopMode::Loop).unwrap();
+    let exported = looping.to_spec();
+    assert_eq!(exported.characters[0].loop_mode, LoopMode::Loop);
+    assert_eq!(
+        exported.characters[0].back_equipment,
+        spec.characters[0].back_equipment
+    );
+    let reloaded = LoadedScene::from_spec(exported, &renderer, &ResourceResolver).unwrap();
+    let id = reloaded.scene.ids().next().unwrap();
+    assert_eq!(reloaded.scene.loop_mode(id).unwrap(), LoopMode::Loop);
+    assert!(reloaded.scene.get(id).unwrap().back_equipment().is_some());
+    assert!(reloaded.to_spec().camera.is_none());
 
     // An untouched scene keeps its source loop mode and equipment.
     let untouched = LoadedScene::from_spec(spec, &renderer, &ResourceResolver).unwrap();
     let untouched_spec = untouched.to_spec();
-    assert_eq!(
-        untouched_spec.characters[0].loop_mode,
-        eidolon_core::animation::LoopMode::Loop
-    );
+    assert_eq!(untouched_spec.characters[0].loop_mode, LoopMode::Loop);
     assert!(untouched_spec.characters[0].back_equipment.is_some());
     assert!(untouched_spec.camera.is_none());
 }
