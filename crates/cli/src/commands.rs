@@ -311,20 +311,7 @@ mod tests {
         ))
         .expect("read errors.json");
         let table: serde_json::Value = serde_json::from_str(&text).expect("parse errors.json");
-        for kind in [
-            ErrorKind::Io,
-            ErrorKind::Image,
-            ErrorKind::Gpu,
-            ErrorKind::Model,
-            ErrorKind::Texture,
-            ErrorKind::Conversion,
-            ErrorKind::InvalidPath,
-            ErrorKind::Output,
-            ErrorKind::Surface,
-            ErrorKind::InvalidValue,
-            ErrorKind::NotFound,
-            ErrorKind::InvalidState,
-        ] {
+        for kind in ErrorKind::ALL {
             let expected = table[kind.as_str()]["cli_exit_code"].as_u64().unwrap() as u8;
             assert_eq!(
                 exit_code_kind(kind),

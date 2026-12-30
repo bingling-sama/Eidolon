@@ -82,7 +82,7 @@ test("playback without looping stops at the end and play starts it over", async 
 test("the studio frames the character until the view is changed", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await loadSkin(page);
-  const scale = () => page.evaluate(() => window.__eidolon_renderer.cameraScale());
+  const scale = () => page.evaluate(() => window.__eidolon_renderer.cameraZoom());
   const framed = await scale();
   expect(framed).toBeGreaterThan(1);
 

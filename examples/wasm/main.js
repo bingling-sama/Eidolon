@@ -668,7 +668,7 @@ fileInput.addEventListener("change", () => {
     cameraViewSelect.value = "perspective";
     customAngles = null;
     renderer.frameCamera();
-    renderer.setCamera(180, 90, renderer.cameraScale());
+    renderer.setCamera(180, 90, renderer.cameraZoom());
     renderer.setPerspectiveView();
     btnClearSkin?.classList.remove("hidden");
   };
@@ -766,7 +766,7 @@ function applyCameraView() {
   if (cameraViewSelect.value === "perspective") {
     renderer.setPerspectiveView();
   } else if (cameraViewSelect.value === "custom") {
-    if (customAngles) renderer.setCamera(customAngles[0], customAngles[1], renderer.cameraScale());
+    if (customAngles) renderer.setCamera(customAngles[0], customAngles[1], renderer.cameraZoom());
     renderer.setOrthographicView();
   } else {
     renderer.setViewPreset(cameraViewSelect.value);
@@ -841,7 +841,7 @@ canvas.addEventListener("dblclick", () => {
 canvas.addEventListener("wheel", (e) => {
   if (!hasModel()) return;
   e.preventDefault();
-  const scale = renderer.cameraScale();
+  const scale = renderer.cameraZoom();
   const next = Math.min(4.0, Math.max(0.25, scale - e.deltaY * 0.005));
   renderer.zoom(next / scale);
 }, { passive: false });

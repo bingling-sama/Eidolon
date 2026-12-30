@@ -673,8 +673,8 @@ impl CanvasRenderer {
     }
 
     /// Current camera zoom. After automatic framing, this is the zoom that fits all characters.
-    #[wasm_bindgen(js_name = cameraScale)]
-    pub fn camera_scale(&self) -> f32 {
+    #[wasm_bindgen(js_name = cameraZoom)]
+    pub fn camera_zoom(&self) -> f32 {
         self.scene.camera().zoom
     }
 

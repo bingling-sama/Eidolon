@@ -116,32 +116,15 @@ fn enums_match_contract_fixture() {
     assert_enum_contract::<Severity>("Severity", Severity::ALL, &enums);
 }
 
-/// Every [`ErrorKind`], in declaration order. `ErrorKind` has no `ALL` constant, so the
-/// contract test enumerates it here and asserts it matches `errors.json` 1:1 — adding a
-/// variant without an `errors.json` entry (or vice versa) fails this test.
-const ALL_KINDS: [ErrorKind; 12] = [
-    ErrorKind::Io,
-    ErrorKind::Image,
-    ErrorKind::Gpu,
-    ErrorKind::Model,
-    ErrorKind::Texture,
-    ErrorKind::Conversion,
-    ErrorKind::InvalidPath,
-    ErrorKind::Output,
-    ErrorKind::Surface,
-    ErrorKind::InvalidValue,
-    ErrorKind::NotFound,
-    ErrorKind::InvalidState,
-];
-
+/// Every [`ErrorKind`], in declaration order, from `ErrorKind::ALL`.
 #[test]
 fn error_kinds_match_contract_fixture() {
     let errors = load_json("errors.json");
     let object = errors.as_object().expect("errors.json must be an object");
 
-    assert_eq!(object.len(), ALL_KINDS.len(), "errors.json key count");
+    assert_eq!(object.len(), ErrorKind::ALL.len(), "errors.json key count");
 
-    for kind in ALL_KINDS {
+    for kind in ErrorKind::ALL {
         let code = kind.as_str();
         let entry = object
             .get(code)
@@ -156,7 +139,7 @@ fn error_kinds_match_contract_fixture() {
     // No orphan keys on the fixture side either.
     for key in object.keys() {
         assert!(
-            ALL_KINDS.iter().any(|kind| kind.as_str() == key.as_str()),
+            ErrorKind::ALL.iter().any(|kind| kind.as_str() == key.as_str()),
             "errors.json has an unknown key {key}"
         );
     }

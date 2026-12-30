@@ -165,7 +165,7 @@ test("right drag pans the character, updates pixels, and suppresses the context 
   // world offset equals the pixel delta times the world distance one CSS pixel
   // covers (2·4·tan(half-angle)/height, half-angle clamped like the projection).
   const lens = await page.evaluate(() => ({
-    scale: window.__eidolon_renderer.cameraScale(),
+    scale: window.__eidolon_renderer.cameraZoom(),
     height: document.querySelector("#result canvas").clientHeight,
   }));
   const tanHalf = Math.min(

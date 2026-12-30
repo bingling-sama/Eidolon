@@ -59,6 +59,23 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    /// Every [`ErrorKind`], in declaration order. The single list the contract test and each
+    /// entry point iterate so the mapping tables stay in lockstep.
+    pub const ALL: [ErrorKind; 12] = [
+        ErrorKind::Io,
+        ErrorKind::Image,
+        ErrorKind::Gpu,
+        ErrorKind::Model,
+        ErrorKind::Texture,
+        ErrorKind::Conversion,
+        ErrorKind::InvalidPath,
+        ErrorKind::Output,
+        ErrorKind::Surface,
+        ErrorKind::InvalidValue,
+        ErrorKind::NotFound,
+        ErrorKind::InvalidState,
+    ];
+
     /// The snake_case machine code for this kind, stable across releases.
     pub const fn as_str(self) -> &'static str {
         match self {

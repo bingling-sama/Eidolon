@@ -132,7 +132,7 @@ camera stays as you set it; `clearCharacters()` turns automatic framing back on.
 character and resizing the canvas never change the camera.
 
 `setCamera(yaw, pitch, scale)` sets the orbit and zoom, and preserves the current lens and target.
-`cameraScale()` returns the current zoom, so that interactive controls can start from the framed one.
+`cameraZoom()` returns the current zoom, so that interactive controls can start from the framed one.
 
 `setViewPreset(name)` accepts `front`, `back`, `left`, `right`, `top`, or `isometric`. It changes the
 view angles and switches to an orthographic lens, preserving zoom and target. An unknown name

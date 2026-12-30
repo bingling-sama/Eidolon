@@ -9,12 +9,29 @@ use axum::{
 use eidolon_core::error::EidolonError;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::error;
 
 /// Stable message for 500 responses. Internal details go to the log instead.
 const INTERNAL_MESSAGE: &str = "Internal server error";
 /// Stable message for 503 responses caused by a core renderer failure.
 const UNAVAILABLE_MESSAGE: &str = "Render service temporarily unavailable";
+
+/// Monotonic source for per-process request ids, so a 5xx can hand the client an opaque token that
+/// correlates with the server log without leaking internal detail.
+static REQUEST_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Generate a short, process-unique request id (`1a2b3c4d5e6f` style).
+fn next_request_id() -> String {
+    // Fold the process start time and a monotonic counter into a stable hex string. The time
+    // component makes ids unique across restarts; the counter distinguishes concurrent requests.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+    format!("{:016x}{:08x}", nanos, seq)
+}
 
 /// Errors the HTTP server can turn into a response.
 #[derive(Debug)]
@@ -50,6 +67,8 @@ struct ErrorBody {
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     field: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "requestId")]
+    request_id: Option<String>,
 }
 
 impl AppError {
@@ -74,42 +93,50 @@ impl AppError {
                 code: "bad_request",
                 message,
                 field: None,
+                request_id: None,
             },
             AppError::Validation { field, message } => ErrorBody {
                 code: "invalid_value",
                 message,
                 field: Some(field),
+                request_id: None,
             },
             AppError::NotFound(message) => ErrorBody {
                 code: "not_found",
                 message,
                 field: None,
+                request_id: None,
             },
             AppError::FetchError(message) => ErrorBody {
                 code: "fetch_error",
                 message,
                 field: None,
+                request_id: None,
             },
             AppError::Core(e) => core_body(e),
             AppError::Unauthorized(message) => ErrorBody {
                 code: "unauthorized",
                 message,
                 field: None,
+                request_id: None,
             },
             AppError::PayloadTooLarge(message) => ErrorBody {
                 code: "payload_too_large",
                 message,
                 field: None,
+                request_id: None,
             },
             AppError::QueueFull => ErrorBody {
                 code: "queue_full",
                 message: "Server is busy, queue is full".to_string(),
                 field: None,
+                request_id: None,
             },
             AppError::WorkersUnavailable => ErrorBody {
                 code: "workers_unavailable",
                 message: "No render workers available".to_string(),
                 field: None,
+                request_id: None,
             },
             AppError::Internal(detail) => {
                 error!("Internal server error: {detail}");
@@ -117,6 +144,7 @@ impl AppError {
                     code: "internal",
                     message: INTERNAL_MESSAGE.to_string(),
                     field: None,
+                    request_id: None,
                 }
             }
         }
@@ -172,13 +200,21 @@ fn core_body(e: EidolonError) -> ErrorBody {
         code,
         message,
         field: None,
+        request_id: None,
     }
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = self.status();
-        let body = self.into_body();
+        let mut body = self.into_body();
+        // A 5xx hides its internal detail behind a stable message; the request id lets the client
+        // correlate with the server log, which carries the same id next to the full error.
+        if status.is_server_error() {
+            let request_id = next_request_id();
+            error!("request {request_id} failed with status {status}");
+            body.request_id = Some(request_id);
+        }
         (status, AxumJson(serde_json::json!({ "error": body }))).into_response()
     }
 }
@@ -292,20 +328,7 @@ mod tests {
         ))
         .expect("read errors.json");
         let table: serde_json::Value = serde_json::from_str(&text).expect("parse errors.json");
-        for kind in [
-            ErrorKind::Io,
-            ErrorKind::Image,
-            ErrorKind::Gpu,
-            ErrorKind::Model,
-            ErrorKind::Texture,
-            ErrorKind::Conversion,
-            ErrorKind::InvalidPath,
-            ErrorKind::Output,
-            ErrorKind::Surface,
-            ErrorKind::InvalidValue,
-            ErrorKind::NotFound,
-            ErrorKind::InvalidState,
-        ] {
+        for kind in ErrorKind::ALL {
             let expected = table[kind.as_str()]["http_status"].as_u64().unwrap() as u16;
             assert_eq!(
                 core_status_kind(kind).as_u16(),
@@ -388,11 +411,24 @@ mod tests {
         assert_eq!(body["error"]["code"], "gpu");
         assert_eq!(body["error"]["message"], UNAVAILABLE_MESSAGE);
         assert!(body.get("field").is_none());
+        // 5xx carries an opaque request id so the client can correlate with the server log.
+        assert!(body["error"]["requestId"].is_string());
 
         let body = body_of(AppError::Core(EidolonError::output("encoder failed"))).await;
         assert_eq!(body["error"]["code"], "output");
         assert_eq!(body["error"]["message"], INTERNAL_MESSAGE);
         assert!(body.get("field").is_none());
+        assert!(body["error"]["requestId"].is_string());
+    }
+
+    #[tokio::test]
+    async fn client_errors_have_no_request_id() {
+        let body = body_of(AppError::Core(EidolonError::invalid_value(
+            "unknown skin type",
+        )))
+        .await;
+        assert_eq!(body["error"]["code"], "invalid_value");
+        assert!(body["error"].get("requestId").is_none());
     }
 
     #[tokio::test]
