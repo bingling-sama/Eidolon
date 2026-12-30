@@ -33,6 +33,8 @@ pub enum AppError {
     Core(EidolonError),
     /// A required API key is missing or invalid.
     Unauthorized(String),
+    /// The request body exceeded the configured size limit.
+    PayloadTooLarge(String),
     /// The render queue is full; the client should retry later.
     QueueFull,
     /// No render worker is currently available.
@@ -59,6 +61,7 @@ impl AppError {
             AppError::FetchError(_) => StatusCode::BAD_GATEWAY,
             AppError::Core(e) => core_status(e),
             AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            AppError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             AppError::QueueFull | AppError::WorkersUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -90,6 +93,11 @@ impl AppError {
             AppError::Core(e) => core_body(e),
             AppError::Unauthorized(message) => ErrorBody {
                 code: "unauthorized",
+                message,
+                field: None,
+            },
+            AppError::PayloadTooLarge(message) => ErrorBody {
+                code: "payload_too_large",
                 message,
                 field: None,
             },
@@ -212,6 +220,10 @@ where
 }
 
 fn json_rejection_error(rejection: JsonRejection) -> AppError {
+    use axum::extract::rejection::BytesRejection;
+    if let JsonRejection::BytesRejection(BytesRejection::FailedToBufferBody(_)) = &rejection {
+        return AppError::PayloadTooLarge("request body too large".to_string());
+    }
     AppError::BadRequest(rejection.body_text())
 }
 

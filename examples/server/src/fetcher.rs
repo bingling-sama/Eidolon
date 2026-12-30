@@ -559,22 +559,31 @@ impl ByteBudget {
 #[derive(Clone)]
 pub struct GlobalByteBudget {
     permits: Arc<Semaphore>,
+    total_permits: u32,
 }
 
 const BYTES_PER_PERMIT: usize = 1024 * 1024;
 
 impl GlobalByteBudget {
     pub fn new(max_mb: NonZeroUsize) -> Self {
+        let total_permits = max_mb.get().clamp(1, Semaphore::MAX_PERMITS) as u32;
         Self {
-            permits: Arc::new(Semaphore::new(
-                max_mb.get().clamp(1, Semaphore::MAX_PERMITS),
-            )),
+            permits: Arc::new(Semaphore::new(total_permits as usize)),
+            total_permits,
         }
     }
 
     /// Reserve `bytes` worth of the global budget, returning a permit held until it is dropped.
     pub async fn reserve(&self, bytes: usize) -> Result<OwnedSemaphorePermit, AppError> {
         let permits = bytes.div_ceil(BYTES_PER_PERMIT).max(1) as u32;
+        // A single texture larger than the whole budget can never acquire its permits; reject it
+        // up front instead of blocking forever.
+        if permits > self.total_permits {
+            return Err(AppError::BadRequest(format!(
+                "texture requires {permits} MiB, exceeding the {}-MiB byte budget",
+                self.total_permits
+            )));
+        }
         self.permits
             .clone()
             .acquire_many_owned(permits)

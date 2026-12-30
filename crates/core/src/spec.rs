@@ -21,7 +21,7 @@ use crate::body::SkinType;
 use crate::camera::{Camera, Projection, ViewPreset};
 use crate::character::Character;
 use crate::error::EidolonError;
-use crate::limits::{DEFAULT_FOV_DEG, MAX_IMAGE_DIMENSION, ZOOM_RANGE};
+use crate::limits::{DEFAULT_FOV_DEG, MAX_IMAGE_DIMENSION, MAX_SCENE_CHARACTERS, ZOOM_RANGE};
 use crate::renderer::Renderer;
 use crate::scene::Scene;
 use crate::visibility::BodyVisibility;
@@ -394,6 +394,12 @@ impl SceneSpec {
         if self.characters.is_empty() {
             return Err(EidolonError::invalid_value(
                 "a scene must contain at least one character",
+            ));
+        }
+        if self.characters.len() > MAX_SCENE_CHARACTERS {
+            return Err(EidolonError::invalid_value_in(
+                "characters",
+                format!("a scene may contain at most {MAX_SCENE_CHARACTERS} characters"),
             ));
         }
         if let Some(camera) = &self.camera {

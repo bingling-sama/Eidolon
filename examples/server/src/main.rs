@@ -290,9 +290,13 @@ impl KeyExtractor for RateLimitKeyExtractor {
     type Key = String;
 
     fn extract<T>(&self, request: &Request<T>) -> Result<Self::Key, GovernorError> {
-        if self.api_keys.is_some() {
+        if let Some(keys) = &self.api_keys {
             if let Some(token) = bearer_token(request.headers()) {
-                return Ok(format!("key:{token}"));
+                // Only a valid key gets its own bucket; an invalid token falls through to the
+                // peer IP, so swapping tokens cannot bypass the per-IP limit.
+                if keys.contains(token) {
+                    return Ok(format!("key:{token}"));
+                }
             }
         }
         if let Some(ip) = request
@@ -304,6 +308,23 @@ impl KeyExtractor for RateLimitKeyExtractor {
         }
         Err(GovernorError::UnableToExtractKey)
     }
+}
+
+/// `DefaultBodyLimit` rejects oversized bodies with a plain-text 413; rewrite it to the uniform
+/// JSON error body so every entry point reports the same shape.
+async fn payload_too_large_json(
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let response = next.run(request).await;
+    if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        let body = axum::Json(serde_json::json!({
+            "code": "payload_too_large",
+            "message": "request body too large",
+        }));
+        return (StatusCode::PAYLOAD_TOO_LARGE, body).into_response();
+    }
+    response
 }
 
 fn rate_limit_response(_: GovernorError) -> Response<axum::body::Body> {
@@ -353,6 +374,9 @@ pub fn create_app(state: Arc<AppState>, config: ServerConfig) -> Router {
         .route("/health", get(health_handler))
         .merge(render_routes)
         .layer(axum::extract::DefaultBodyLimit::max(config.max_body_bytes))
+        // `DefaultBodyLimit` rejects oversized bodies with a plain-text 413; convert it to the
+        // uniform JSON error body so every entry point reports the same shape.
+        .layer(middleware::from_fn(payload_too_large_json))
         .layer(cors)
         .layer(TraceLayer::new_for_http());
 
