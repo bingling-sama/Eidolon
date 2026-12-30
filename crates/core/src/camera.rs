@@ -174,7 +174,7 @@ impl Default for Camera {
 
 /// Orbit radius used by every view. Zoom is a lens zoom, not a dolly.
 const ORBIT_RADIUS: f32 = 4.0;
-/// Field of view at `scale == 1.0` (degrees).
+/// Field of view at `zoom == 1.0` (degrees).
 const DEFAULT_FOVY_DEG: f32 = crate::limits::DEFAULT_FOV_DEG;
 /// Field of view stays within [MIN_FOVY, MAX_FOVY] so extreme zooms cannot produce a
 /// degenerate (or mirroring) projection.
@@ -265,7 +265,7 @@ impl Camera {
     ///
     /// Orbit angles, magnification and projection are untouched; only the target
     /// (and therefore the eye position) shifts. Callers translate device-space
-    /// input (pixels × sensitivity ÷ scale) into world units.
+    /// input (pixels × sensitivity ÷ zoom) into world units.
     pub fn pan(&mut self, dx: f32, dy: f32) {
         let (right, up) = self.screen_axes();
         self.target[0] += right[0] * dx + up[0] * dy;
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn view_matrix_default_looks_at_center() {
-        // yaw=180, pitch=90, scale=1.0 — default render view
+        // yaw=180, pitch=90, zoom=1.0 — default render view
         let camera = Camera {
             yaw: 180.0,
             pitch: 90.0,

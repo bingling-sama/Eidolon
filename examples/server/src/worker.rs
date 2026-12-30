@@ -439,11 +439,16 @@ fn js_date_string() -> String {
     )
 }
 
+/// Convert a Unix day count (days since 1970-01-01) to a proleptic Gregorian `(year, month, day)`.
+///
+/// This is Howard Hinnant's `civil_from_days` algorithm: 719468 is the epoch offset to 0000-03-01,
+/// 146097 the days in a 400-year Gregorian cycle, 1460/36524 the year-of-era correction divisors,
+/// and 153/5 the month-length group, so the year/month/day arithmetic stays exact for every valid date.
 fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let z = days + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097;
     let doe = (z - era * 146097) as u32;
-    let yoe = (doe - doe / 1020 + doe / 1461 - doe / 146096) / 365;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
     let y = yoe as i64 + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
@@ -465,6 +470,12 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         let (y, m, d) = civil_from_days(20759);
         assert_eq!((y, m, d), (2026, 11, 2));
+
+        // Leap-year boundaries: 2000 is a leap century, 2024 a leap year, 1900 is not.
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+        assert_eq!(civil_from_days(19_781), (2024, 2, 28));
+        assert_eq!(civil_from_days(-25_509), (1900, 2, 28));
 
         let formatted = js_date_string();
         assert!(formatted.contains("GMT+0000 (Coordinated Universal Time)"));

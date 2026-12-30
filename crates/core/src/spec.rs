@@ -255,6 +255,9 @@ pub struct CharacterSpec {
     /// Optional player name rendered above the character.
     #[serde(default)]
     pub nametag: Option<String>,
+    /// Hide nametag pixels that are behind scene geometry.
+    #[serde(default)]
+    pub nametag_see_through: bool,
     /// World-space translation.
     #[serde(default)]
     pub position: [f32; 3],
@@ -275,6 +278,7 @@ impl CharacterSpec {
             visibility: BodyVisibility::default(),
             back_equipment: None,
             nametag: None,
+            nametag_see_through: false,
             position: [0.0, 0.0, 0.0],
             rotation: [0.0, 0.0, 0.0],
         }
@@ -301,6 +305,9 @@ impl CharacterSpec {
         }
         if let Some(nametag) = overrides.nametag {
             self.nametag = Some(nametag);
+        }
+        if let Some(see_through) = overrides.nametag_see_through {
+            self.nametag_see_through = see_through;
         }
         if let Some(position) = overrides.position {
             self.position = position;
@@ -489,6 +496,7 @@ pub fn build_character(
     let skin = resolver.resolve(&spec.texture)?;
     let mut built = Character::from_body(renderer.load_body_from_memory(&skin, spec.skin_type)?);
     built.nametag = spec.nametag.clone();
+    built.nametag_see_through = spec.nametag_see_through;
     built.position = spec.position;
     built.rotation = spec.rotation;
     built.body_visibility = spec.visibility;
@@ -685,6 +693,7 @@ pub struct CharacterSpecOverrides {
     pub visibility: Option<BodyVisibility>,
     pub back_equipment: Option<BackEquipmentSpec>,
     pub nametag: Option<String>,
+    pub nametag_see_through: Option<bool>,
     pub position: Option<[f32; 3]>,
     pub rotation: Option<[f32; 3]>,
 }
@@ -708,6 +717,41 @@ mod tests {
     use crate::output::{AnimationFormat, StaticFormat};
     use crate::visibility::{BodyPartId, PartVisibility};
 
+    #[test]
+    fn apply_camera_spec_applies_view_preset_then_explicit_fields() {
+        // A view preset sets yaw/pitch, then explicit fields override only what they name.
+        let mut camera = Camera::default();
+        apply_camera_spec(
+            &mut camera,
+            &CameraSpec {
+                view_preset: Some(ViewPreset::Left),
+                yaw: Some(42.0),
+                ..CameraSpec::default()
+            },
+        );
+        // viewPreset(Left) sets yaw=270, pitch=90; explicit yaw=42 overrides only yaw.
+        assert_eq!(camera.yaw, 42.0);
+        assert_eq!(camera.pitch, 90.0);
+        // Unset fields keep the base camera's defaults.
+        assert_eq!(camera.zoom, Camera::default().zoom);
+    }
+
+    #[test]
+    fn apply_camera_spec_with_only_yaw_leaves_other_fields() {
+        let mut camera = Camera::default();
+        apply_camera_spec(
+            &mut camera,
+            &CameraSpec {
+                yaw: Some(200.0),
+                ..CameraSpec::default()
+            },
+        );
+        assert_eq!(camera.yaw, 200.0);
+        assert_eq!(camera.pitch, Camera::default().pitch);
+        assert_eq!(camera.zoom, Camera::default().zoom);
+        assert_eq!(camera.target, Camera::default().target);
+    }
+
     fn character(texture: &str) -> CharacterSpec {
         CharacterSpec {
             id: None,
@@ -718,6 +762,7 @@ mod tests {
             visibility: BodyVisibility::default(),
             back_equipment: None,
             nametag: None,
+            nametag_see_through: false,
             position: [0.0, 0.0, 0.0],
             rotation: [0.0, 0.0, 0.0],
         }
@@ -784,6 +829,7 @@ mod tests {
                         kind: BackEquipmentKind::Elytra,
                     }),
                     nametag: Some("Steve".to_owned()),
+                    nametag_see_through: false,
                     position: [-1.5, 0.0, 2.5],
                     rotation: [0.0, 90.0, 0.0],
                 },

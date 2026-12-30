@@ -20,7 +20,7 @@ use std::path::Path;
 
 use eidolon_core::error::EidolonError;
 use eidolon_core::renderer::Renderer;
-use eidolon_core::spec::{SceneSpec, TextureResolver};
+use eidolon_core::spec::{CameraSpec, SceneSpec, TextureResolver};
 
 const CONTRACT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/contract");
 
@@ -77,6 +77,23 @@ fn golden_scene_spec_renders_pixel_identically() {
             "golden render differs from the committed reference"
         );
     }
+}
+
+#[test]
+fn partial_camera_spec_auto_frames_then_applies_yaw() {
+    let mut spec = golden_spec();
+    let mut camera = CameraSpec::default();
+    camera.yaw = Some(200.0);
+    spec.camera = Some(camera);
+
+    let renderer = Renderer::new().expect("create headless renderer");
+    let scene = eidolon_core::spec::build_scene(&spec, &renderer, &ResourceResolver)
+        .expect("build scene");
+
+    // A partial camera spec must still auto-frame (zoom changes from the default), then apply the
+    // explicit yaw.
+    assert_ne!(scene.camera.zoom, 1.0, "camera should be auto-framed");
+    assert_eq!(scene.camera.yaw, 200.0);
 }
 
 fn reference() -> image::RgbaImage {

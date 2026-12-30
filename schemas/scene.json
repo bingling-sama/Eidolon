@@ -330,6 +330,11 @@
             "null"
           ]
         },
+        "nametagSeeThrough": {
+          "description": "Hide nametag pixels that are behind scene geometry.",
+          "default": false,
+          "type": "boolean"
+        },
         "position": {
           "description": "World-space translation.",
           "default": [

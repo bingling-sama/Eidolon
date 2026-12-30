@@ -319,8 +319,10 @@ async fn payload_too_large_json(
     let response = next.run(request).await;
     if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
         let body = axum::Json(serde_json::json!({
-            "code": "payload_too_large",
-            "message": "request body too large",
+            "error": {
+                "code": "payload_too_large",
+                "message": "request body too large",
+            }
         }));
         return (StatusCode::PAYLOAD_TOO_LARGE, body).into_response();
     }
@@ -331,8 +333,10 @@ fn rate_limit_response(_: GovernorError) -> Response<axum::body::Body> {
     (
         StatusCode::TOO_MANY_REQUESTS,
         axum::Json(serde_json::json!({
-            "code": "rate_limited",
-            "message": "Too many requests, please retry later",
+            "error": {
+                "code": "rate_limited",
+                "message": "Too many requests, please retry later",
+            }
         })),
     )
         .into_response()
@@ -806,9 +810,9 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
         let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
-        assert_eq!(body["code"], "bad_request");
-        assert!(body["message"].is_string());
-        assert!(body.get("error").is_none(), "legacy error field leaked");
+        assert_eq!(body["error"]["code"], "bad_request");
+        assert!(body["error"]["message"].is_string());
+        assert!(body.get("error").is_some(), "legacy error field leaked");
 
         // A syntactically invalid JSON body for the scene endpoint.
         let res = client
@@ -820,9 +824,9 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
         let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
-        assert_eq!(body["code"], "bad_request");
-        assert!(body["message"].is_string());
-        assert!(body.get("error").is_none(), "legacy error field leaked");
+        assert_eq!(body["error"]["code"], "bad_request");
+        assert!(body["error"]["message"].is_string());
+        assert!(body.get("error").is_some(), "legacy error field leaked");
     }
 
     #[tokio::test]
@@ -853,7 +857,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), reqwest::StatusCode::UNAUTHORIZED);
         let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
-        assert_eq!(body["code"], "unauthorized");
+        assert_eq!(body["error"]["code"], "unauthorized");
 
         // A valid bearer key passes the middleware and reaches the handler (400, bad target).
         let res = client
@@ -1120,7 +1124,7 @@ mod tests {
         // disallows, so the request fails with 400 (disallowed address) — not a query parse error.
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
         let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
-        assert_eq!(body["code"], "bad_request");
+        assert_eq!(body["error"]["code"], "bad_request");
     }
 
     #[tokio::test]

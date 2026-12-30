@@ -14,7 +14,6 @@ use eidolon_core::spec::{
     apply_camera_spec, background_from_spec, build_character, BackgroundSpec, SceneSpec,
     TextureRef, TextureResolver,
 };
-use eidolon_core::visibility::{BodyVisibility, PartVisibility};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{DynamicImage, ImageFormat, RgbaImage};
@@ -52,21 +51,6 @@ type TextureTable = HashMap<TextureRef, Vec<u8>>;
 /// Reconstruct a [`CharacterId`] from the `u32` the bindings return to JavaScript.
 fn character_id(id: u32) -> CharacterId {
     CharacterId::from_raw(id as u64)
-}
-
-fn part_visibility_json(part: PartVisibility) -> serde_json::Value {
-    serde_json::json!({ "inner": part.inner, "outer": part.outer })
-}
-
-fn body_visibility_json(visibility: &BodyVisibility) -> serde_json::Value {
-    serde_json::json!({
-        "head": part_visibility_json(visibility.head),
-        "body": part_visibility_json(visibility.body),
-        "rightArm": part_visibility_json(visibility.right_arm),
-        "leftArm": part_visibility_json(visibility.left_arm),
-        "rightLeg": part_visibility_json(visibility.right_leg),
-        "leftLeg": part_visibility_json(visibility.left_leg),
-    })
 }
 
 /// Deserialize a [`SceneSpec`] from a JavaScript string of JSON or a plain object.
@@ -224,7 +208,7 @@ impl CanvasRenderer {
                 "skinType": body.skin_type().as_str(),
                 "animation": posture.as_str(),
                 "loopMode": loop_mode.as_str(),
-                "visibility": body_visibility_json(&character.body_visibility),
+                "visibility": serde_json::to_value(character.body_visibility).expect("serialize visibility"),
                 "backEquipment": back_equipment,
                 "nametag": character.nametag,
                 "position": [character.position[0], character.position[1], character.position[2]],
@@ -381,7 +365,7 @@ impl CanvasRenderer {
     #[wasm_bindgen(js_name = characterVisibility)]
     pub fn character_visibility(&self, id: u32) -> Result<JsValue, WasmError> {
         let character = self.scene.scene().get(character_id(id))?;
-        let json = body_visibility_json(&character.body_visibility);
+        let json = serde_json::to_value(character.body_visibility).expect("serialize visibility");
         js_sys::JSON::parse(&serde_json::to_string(&json).expect("visibility serializes"))
             .map_err(|_| EidolonError::invalid_state("failed to serialize visibility").into())
     }

@@ -84,13 +84,8 @@ pub fn load_scene(
         let spec = SceneSpec::single_skin(skin, Viewport::new(output_size.0, output_size.1))
             .with_overrides(overrides);
         spec.validate()?;
-        let mut scene =
+        let scene =
             eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(Path::new(".")))?;
-        // The SceneSpec does not model nametag see-through, so apply it directly.
-        let first = scene.ids().next();
-        if let Some(id) = first {
-            scene.get_mut(id)?.nametag_see_through = !args.disable_nametag_see_through;
-        }
         Ok(LoadedScene {
             scene,
             posture_overrides: PostureOverrides::from(args),
@@ -202,6 +197,7 @@ fn character_overrides_from_args(args: &SceneArgs) -> CharacterSpecOverrides {
     overrides.visibility = Some(body_visibility_spec_from_args(args));
     overrides.back_equipment = back_equipment_spec_from_args(args);
     overrides.nametag = args.nametag.clone();
+    overrides.nametag_see_through = Some(!args.disable_nametag_see_through);
     overrides.position = Some([args.pos_x, args.pos_y, args.pos_z]);
     overrides.rotation = Some([args.rot_x, args.rot_y, args.rot_z]);
     overrides

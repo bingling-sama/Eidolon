@@ -179,7 +179,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = self.status();
         let body = self.into_body();
-        (status, AxumJson(body)).into_response()
+        (status, AxumJson(serde_json::json!({ "error": body }))).into_response()
     }
 }
 
@@ -363,9 +363,9 @@ mod tests {
             message: "Invalid skinType 'wide'".to_string(),
         })
         .await;
-        assert_eq!(body["code"], "invalid_value");
-        assert_eq!(body["message"], "Invalid skinType 'wide'");
-        assert_eq!(body["field"], "skin_type");
+        assert_eq!(body["error"]["code"], "invalid_value");
+        assert_eq!(body["error"]["message"], "Invalid skinType 'wide'");
+        assert_eq!(body["error"]["field"], "skin_type");
     }
 
     #[tokio::test]
@@ -376,8 +376,8 @@ mod tests {
             .await
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["code"], "internal");
-        assert_eq!(body["message"], INTERNAL_MESSAGE);
+        assert_eq!(body["error"]["code"], "internal");
+        assert_eq!(body["error"]["message"], INTERNAL_MESSAGE);
         assert!(body.get("field").is_none());
         assert!(!String::from_utf8_lossy(&bytes).contains("secret"));
     }
@@ -385,13 +385,13 @@ mod tests {
     #[tokio::test]
     async fn core_5xx_hides_details() {
         let body = body_of(AppError::Core(EidolonError::gpu("adapter not found"))).await;
-        assert_eq!(body["code"], "gpu");
-        assert_eq!(body["message"], UNAVAILABLE_MESSAGE);
+        assert_eq!(body["error"]["code"], "gpu");
+        assert_eq!(body["error"]["message"], UNAVAILABLE_MESSAGE);
         assert!(body.get("field").is_none());
 
         let body = body_of(AppError::Core(EidolonError::output("encoder failed"))).await;
-        assert_eq!(body["code"], "output");
-        assert_eq!(body["message"], INTERNAL_MESSAGE);
+        assert_eq!(body["error"]["code"], "output");
+        assert_eq!(body["error"]["message"], INTERNAL_MESSAGE);
         assert!(body.get("field").is_none());
     }
 
@@ -401,8 +401,8 @@ mod tests {
             "unknown skin type",
         )))
         .await;
-        assert_eq!(body["code"], "invalid_value");
-        assert_eq!(body["message"], "Invalid value: unknown skin type");
+        assert_eq!(body["error"]["code"], "invalid_value");
+        assert_eq!(body["error"]["message"], "Invalid value: unknown skin type");
         assert!(body.get("field").is_none());
     }
 }
