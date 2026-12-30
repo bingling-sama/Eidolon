@@ -6,8 +6,11 @@
 
 use std::ops::RangeInclusive;
 
-/// Largest output image/animation dimension in pixels, per side.
+/// Largest animated output dimension in pixels, per side.
 pub const MAX_ANIMATION_DIMENSION: u32 = 2_048;
+
+/// Largest static output dimension in pixels, per side.
+pub const MAX_IMAGE_DIMENSION: u32 = 8_192;
 
 /// Supported animation frames-per-second range.
 pub const FPS_RANGE: RangeInclusive<u32> = 1..=60;

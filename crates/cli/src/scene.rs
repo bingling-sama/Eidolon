@@ -496,11 +496,11 @@ leftLeg = { inner = true, outer = true }
         overrides.camera = camera_overrides_from_args(&args);
         let merged = spec.with_overrides(overrides);
         let camera = merged.camera.expect("camera present");
-        assert_eq!(camera.target, [7.0, 8.0, 9.0]);
-        assert_eq!(camera.yaw, 0.0);
-        assert_eq!(camera.pitch, 22.0);
-        assert_eq!(camera.zoom, 2.0);
-        assert_eq!(camera.projection, Projection::Perspective);
+        assert_eq!(camera.target, Some([7.0, 8.0, 9.0]));
+        assert_eq!(camera.yaw, Some(0.0));
+        assert_eq!(camera.pitch, Some(22.0));
+        assert_eq!(camera.zoom, Some(2.0));
+        assert_eq!(camera.projection, Some(Projection::Perspective));
     }
 
     #[test]

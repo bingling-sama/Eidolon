@@ -10,7 +10,7 @@ use eidolon_core::character::Character;
 use eidolon_core::error::EidolonError;
 use eidolon_core::renderer::Renderer;
 use eidolon_core::scene::CharacterId;
-use eidolon_core::spec::{BackgroundSpec, SceneSpec, TextureRef};
+use eidolon_core::spec::{apply_camera_spec, BackgroundSpec, SceneSpec, TextureRef};
 use eidolon_core::visibility::{BodyPartId, BodyVisibility, PartVisibility};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -147,17 +147,9 @@ impl CanvasRenderer {
         let canvas_size = self.scene.canvas_size();
         let mut next = CanvasScene::new(canvas_size);
 
-        if let Some(camera) = &spec.camera {
-            let mut cam = Camera {
-                yaw: camera.yaw,
-                pitch: camera.pitch,
-                zoom: camera.zoom,
-                target: camera.target,
-                projection: camera.projection,
-            };
-            if let Some(view) = camera.view_preset {
-                cam.set_view_preset(view);
-            }
+        if let Some(camera_spec) = &spec.camera {
+            let mut cam = *next.camera();
+            apply_camera_spec(&mut cam, camera_spec);
             next.scene_mut().camera = cam;
             next.choose_camera();
         }

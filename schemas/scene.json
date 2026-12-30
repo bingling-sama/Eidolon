@@ -208,30 +208,35 @@
     "CameraSpec": {
       "description": "The camera framing a scene. `None` on [`SceneSpec`] means \"auto-frame\".",
       "type": "object",
-      "required": [
-        "pitch",
-        "projection",
-        "target",
-        "yaw",
-        "zoom"
-      ],
       "properties": {
         "pitch": {
           "description": "Orbit pitch (degrees).",
-          "type": "number",
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "float"
         },
         "projection": {
           "description": "Lens mode.",
-          "allOf": [
+          "default": null,
+          "anyOf": [
             {
               "$ref": "#/definitions/Projection"
+            },
+            {
+              "type": "null"
             }
           ]
         },
         "target": {
           "description": "Look-at target center in world coordinates.",
-          "type": "array",
+          "default": null,
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "number",
             "format": "float"
@@ -253,12 +258,20 @@
         },
         "yaw": {
           "description": "Orbit yaw around the look-at target (degrees).",
-          "type": "number",
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "float"
         },
         "zoom": {
           "description": "Lens zoom / magnification at the target plane.",
-          "type": "number",
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "float"
         }
       },

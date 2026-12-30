@@ -21,7 +21,7 @@ use crate::body::SkinType;
 use crate::camera::{Camera, Projection, ViewPreset};
 use crate::character::Character;
 use crate::error::EidolonError;
-use crate::limits::{DEFAULT_FOV_DEG, MAX_ANIMATION_DIMENSION, ZOOM_RANGE};
+use crate::limits::{DEFAULT_FOV_DEG, MAX_IMAGE_DIMENSION, ZOOM_RANGE};
 use crate::renderer::Renderer;
 use crate::scene::Scene;
 use crate::visibility::BodyVisibility;
@@ -64,57 +64,63 @@ impl Default for Viewport {
 }
 
 /// The camera framing a scene. `None` on [`SceneSpec`] means "auto-frame".
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct CameraSpec {
     /// Look-at target center in world coordinates.
-    pub target: [f32; 3],
+    #[serde(default)]
+    pub target: Option<[f32; 3]>,
     /// Orbit yaw around the look-at target (degrees).
-    pub yaw: f32,
+    #[serde(default)]
+    pub yaw: Option<f32>,
     /// Orbit pitch (degrees).
-    pub pitch: f32,
+    #[serde(default)]
+    pub pitch: Option<f32>,
     /// Lens zoom / magnification at the target plane.
-    pub zoom: f32,
+    #[serde(default)]
+    pub zoom: Option<f32>,
     /// Lens mode.
-    pub projection: Projection,
+    #[serde(default)]
+    pub projection: Option<Projection>,
     /// A named orthographic view; applied before any explicit `yaw`/`pitch`.
     #[serde(default)]
     pub view_preset: Option<ViewPreset>,
 }
 
-impl Default for CameraSpec {
-    fn default() -> Self {
-        Self {
-            target: [0.0, 1.0, 0.0],
-            yaw: 180.0,
-            pitch: 90.0,
-            zoom: 1.0,
-            projection: Projection::Perspective,
-            view_preset: None,
-        }
-    }
-}
-
 impl CameraSpec {
     fn validate(&self) -> Result<(), EidolonError> {
-        if !self.target.iter().all(|value| value.is_finite()) {
-            return Err(EidolonError::invalid_value_in(
-                "camera.target",
-                "target must be finite",
-            ));
+        if let Some(target) = &self.target {
+            if !target.iter().all(|value| value.is_finite()) {
+                return Err(EidolonError::invalid_value_in(
+                    "camera.target",
+                    "target must be finite",
+                ));
+            }
         }
-        if !self.yaw.is_finite() || !self.pitch.is_finite() {
-            return Err(EidolonError::invalid_value_in(
-                "camera",
-                "yaw and pitch must be finite",
-            ));
+        if let Some(yaw) = self.yaw {
+            if !yaw.is_finite() {
+                return Err(EidolonError::invalid_value_in(
+                    "camera.yaw",
+                    "yaw must be finite",
+                ));
+            }
         }
-        if !self.zoom.is_finite() || !ZOOM_RANGE.contains(&self.zoom) {
-            return Err(EidolonError::invalid_value_in(
-                "camera.zoom",
-                format!("zoom must be within {ZOOM_RANGE:?}"),
-            ));
+        if let Some(pitch) = self.pitch {
+            if !pitch.is_finite() {
+                return Err(EidolonError::invalid_value_in(
+                    "camera.pitch",
+                    "pitch must be finite",
+                ));
+            }
+        }
+        if let Some(zoom) = self.zoom {
+            if !zoom.is_finite() || !ZOOM_RANGE.contains(&zoom) {
+                return Err(EidolonError::invalid_value_in(
+                    "camera.zoom",
+                    format!("zoom must be within {ZOOM_RANGE:?}"),
+                ));
+            }
         }
         Ok(())
     }
@@ -379,10 +385,10 @@ impl SceneSpec {
                 "width and height must be greater than zero",
             ));
         }
-        if viewport.width > MAX_ANIMATION_DIMENSION || viewport.height > MAX_ANIMATION_DIMENSION {
+        if viewport.width > MAX_IMAGE_DIMENSION || viewport.height > MAX_IMAGE_DIMENSION {
             return Err(EidolonError::invalid_value_in(
                 "viewport",
-                format!("dimensions must not exceed {MAX_ANIMATION_DIMENSION}px"),
+                format!("dimensions must not exceed {MAX_IMAGE_DIMENSION}px"),
             ));
         }
         if self.characters.is_empty() {
@@ -473,12 +479,7 @@ pub fn build_scene(
     renderer: &Renderer,
     resolver: &dyn TextureResolver,
 ) -> Result<Scene, EidolonError> {
-    let camera = spec
-        .camera
-        .as_ref()
-        .map(camera_from_spec)
-        .unwrap_or_default();
-    let mut scene = Scene::new(camera);
+    let mut scene = Scene::new(Camera::default());
 
     for character in &spec.characters {
         let skin = resolver.resolve(&character.texture)?;
@@ -506,41 +507,50 @@ pub fn build_scene(
         scene.background = Some(background_from_spec(background, renderer, resolver)?);
     }
 
-    if spec.camera.is_none() {
-        let (width, height) = (spec.viewport.width, spec.viewport.height);
-        let aspect = if width > 0 && height > 0 {
-            width as f32 / height as f32
-        } else {
-            16.0 / 9.0
-        };
-        scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
+    let (width, height) = (spec.viewport.width, spec.viewport.height);
+    let aspect = if width > 0 && height > 0 {
+        width as f32 / height as f32
+    } else {
+        16.0 / 9.0
+    };
+    scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
+    if let Some(camera_spec) = &spec.camera {
+        apply_camera_spec(&mut scene.camera, camera_spec);
     }
 
     Ok(scene)
 }
 
-/// Convert a [`CameraSpec`] into a core [`Camera`]. A named view preset is applied first, then the
-/// explicit yaw/pitch/zoom/target/projection win, matching the spec's documented order.
-fn camera_from_spec(spec: &CameraSpec) -> Camera {
-    let mut camera = Camera::default();
+/// Apply a [`CameraSpec`] onto a base camera. The base is usually the auto-framed camera; a named
+/// view preset is applied first, then each explicit field wins — matching `--view` before `--cam-*`.
+pub fn apply_camera_spec(camera: &mut Camera, spec: &CameraSpec) {
     if let Some(preset) = spec.view_preset {
         camera.set_view_preset(preset);
     }
-    camera.yaw = spec.yaw;
-    camera.pitch = spec.pitch;
-    camera.zoom = spec.zoom;
-    camera.target = spec.target;
-    camera.projection = spec.projection;
-    camera
+    if let Some(target) = spec.target {
+        camera.target = target;
+    }
+    if let Some(yaw) = spec.yaw {
+        camera.yaw = yaw;
+    }
+    if let Some(pitch) = spec.pitch {
+        camera.pitch = pitch;
+    }
+    if let Some(zoom) = spec.zoom {
+        camera.zoom = zoom;
+    }
+    if let Some(projection) = spec.projection {
+        camera.projection = projection;
+    }
 }
 
 fn camera_to_spec(camera: &Camera) -> CameraSpec {
     CameraSpec {
-        target: camera.target,
-        yaw: camera.yaw,
-        pitch: camera.pitch,
-        zoom: camera.zoom,
-        projection: camera.projection,
+        target: Some(camera.target),
+        yaw: Some(camera.yaw),
+        pitch: Some(camera.pitch),
+        zoom: Some(camera.zoom),
+        projection: Some(camera.projection),
         view_preset: None,
     }
 }
@@ -577,19 +587,19 @@ fn apply_camera_overrides(
     }
     let mut camera = base.unwrap_or_default();
     if let Some(target) = overrides.target {
-        camera.target = target;
+        camera.target = Some(target);
     }
     if let Some(yaw) = overrides.yaw {
-        camera.yaw = yaw;
+        camera.yaw = Some(yaw);
     }
     if let Some(pitch) = overrides.pitch {
-        camera.pitch = pitch;
+        camera.pitch = Some(pitch);
     }
     if let Some(zoom) = overrides.zoom {
-        camera.zoom = zoom;
+        camera.zoom = Some(zoom);
     }
     if let Some(projection) = overrides.projection {
-        camera.projection = projection;
+        camera.projection = Some(projection);
     }
     if let Some(view_preset) = overrides.view_preset {
         camera.view_preset = Some(view_preset);
@@ -712,11 +722,11 @@ mod tests {
                 height: 1080,
             },
             camera: Some(CameraSpec {
-                target: [1.0, 2.0, 3.0],
-                yaw: 45.0,
-                pitch: 30.0,
-                zoom: 0.0,
-                projection: Projection::Orthographic,
+                target: Some([1.0, 2.0, 3.0]),
+                yaw: Some(45.0),
+                pitch: Some(30.0),
+                zoom: Some(0.0),
+                projection: Some(Projection::Orthographic),
                 view_preset: Some(ViewPreset::Isometric),
             }),
             background: Some(BackgroundSpec {
@@ -836,7 +846,7 @@ mod tests {
         assert!(spec.validate().is_err());
 
         let mut spec = scene();
-        spec.viewport.height = MAX_ANIMATION_DIMENSION + 1;
+        spec.viewport.height = MAX_IMAGE_DIMENSION + 1;
         assert!(spec.validate().is_err());
     }
 
@@ -869,15 +879,15 @@ mod tests {
     fn validate_rejects_invalid_camera() {
         let mut spec = scene();
         spec.camera = Some(CameraSpec {
-            zoom: 0.0,
+            zoom: Some(0.0),
             ..CameraSpec::default()
         });
         assert!(spec.validate().is_err());
 
         let mut spec = scene();
         spec.camera = Some(CameraSpec {
-            zoom: 1.0,
-            target: [0.0, f32::INFINITY, 0.0],
+            zoom: Some(1.0),
+            target: Some([0.0, f32::INFINITY, 0.0]),
             ..CameraSpec::default()
         });
         assert!(spec.validate().is_err());
@@ -953,9 +963,9 @@ mod tests {
         assert_eq!(merged.viewport.width, 640);
         assert_eq!(merged.viewport.height, 480);
         let camera = merged.camera.unwrap();
-        assert_eq!(camera.yaw, 42.0);
-        assert_eq!(camera.pitch, 10.0);
-        assert_eq!(camera.zoom, CameraSpec::default().zoom);
+        assert_eq!(camera.yaw, Some(42.0));
+        assert_eq!(camera.pitch, Some(10.0));
+        assert_eq!(camera.zoom, None);
         assert_eq!(
             merged.background,
             Some(BackgroundSpec {
@@ -981,8 +991,8 @@ mod tests {
             ..SpecOverrides::default()
         });
         let camera = merged.camera.unwrap();
-        assert_eq!(camera.zoom, 2.0);
-        assert_eq!(camera.yaw, CameraSpec::default().yaw);
+        assert_eq!(camera.zoom, Some(2.0));
+        assert_eq!(camera.yaw, None);
     }
 
     #[test]

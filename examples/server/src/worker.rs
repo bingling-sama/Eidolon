@@ -17,7 +17,7 @@ use eidolon_core::{
     output::{encode_static_image, StaticFormat},
     renderer::Renderer,
     scene::Scene,
-    spec::{BackgroundSpec, CameraSpec, CharacterSpec, SceneSpec, TextureResolver},
+    spec::{apply_camera_spec, BackgroundSpec, CharacterSpec, SceneSpec, TextureResolver},
 };
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -210,12 +210,7 @@ fn build_scene(
     resolver: &ResolvedTextures,
     auto_frame: bool,
 ) -> Result<Scene, EidolonError> {
-    let camera = spec
-        .camera
-        .as_ref()
-        .map(camera_from_spec)
-        .unwrap_or_default();
-    let mut scene = Scene::new(camera);
+    let mut scene = Scene::new(Camera::default());
 
     for character in &spec.characters {
         let mut built = character_from_spec(character, renderer, resolver)?;
@@ -237,25 +232,15 @@ fn build_scene(
         scene.background = Some(background_from_spec(background, renderer, resolver)?);
     }
 
-    if auto_frame && spec.camera.is_none() {
+    if auto_frame {
         let aspect = spec.viewport.width as f32 / spec.viewport.height.max(1) as f32;
         scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
     }
+    if let Some(camera_spec) = &spec.camera {
+        apply_camera_spec(&mut scene.camera, camera_spec);
+    }
 
     Ok(scene)
-}
-
-fn camera_from_spec(spec: &CameraSpec) -> Camera {
-    let mut camera = Camera::default();
-    if let Some(preset) = spec.view_preset {
-        camera.set_view_preset(preset);
-    }
-    camera.yaw = spec.yaw;
-    camera.pitch = spec.pitch;
-    camera.zoom = spec.zoom;
-    camera.target = spec.target;
-    camera.projection = spec.projection;
-    camera
 }
 
 fn character_from_spec(
