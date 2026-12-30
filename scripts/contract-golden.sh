@@ -36,18 +36,25 @@ cp "$ROOT/resources/bingling_sama.png" "$CLI_WORK/bingling_sama.png"
 cargo run -q -p eidolon-cli -- render \
   --scene-config "$CLI_WORK/golden.json" \
   -o "$CLI_WORK/golden-cli.png"
-cmp "$CLI_WORK/golden-cli.png" "$REFERENCE" && echo "cli: pixel-identical"
+# Keep `cmp` its own command: as the left side of `&&` its failure would not stop
+# the script under `set -e`, so a mismatching CLI render could still exit 0.
+if ! cmp "$CLI_WORK/golden-cli.png" "$REFERENCE"; then
+  echo "error: CLI render differs from the committed reference" >&2
+  exit 1
+fi
+echo "cli: pixel-identical"
 
-# 2) Server: `POST /scene/render` with the fixture body. The server's
-#    TextureResolver maps the texture ref to bytes; start it against `resources/`.
-#    The response body is the rendered PNG.
+# 2) Server: `POST /scene/render` with the fixture body. Start it against the
+#    repo `resources/` directory so the texture ref resolves to the bundled skin.
 SERVER_WORK="$(mktemp -d)"
-cargo run -q -p eidolon-server >"$SERVER_WORK/server.log" 2>&1 &
+cargo run -q -p eidolon-server \
+  --port 8787 \
+  --texture-dir "$ROOT/resources" \
+  >"$SERVER_WORK/server.log" 2>&1 &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
 
 # Wait for the server to come up, then POST the fixture and `cmp` the PNG body.
-# (The exact base URL/port and resolver wiring depend on the host; adjust as needed.)
 BASE_URL="${EIDOLON_SERVER_URL:-http://127.0.0.1:8787}"
 for _ in $(seq 1 50); do
   if curl -fsS "$BASE_URL/health" >/dev/null 2>&1; then break; fi
@@ -57,4 +64,8 @@ curl -fsS -X POST "$BASE_URL/scene/render" \
   -H 'content-type: application/json' \
   --data-binary "@$FIXTURE" \
   -o "$SERVER_WORK/golden-server.png"
-cmp "$SERVER_WORK/golden-server.png" "$REFERENCE" && echo "server: pixel-identical"
+if ! cmp "$SERVER_WORK/golden-server.png" "$REFERENCE"; then
+  echo "error: server render differs from the committed reference" >&2
+  exit 1
+fi
+echo "server: pixel-identical"

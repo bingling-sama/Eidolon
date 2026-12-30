@@ -24,5 +24,8 @@ serde.workspace = true
 serde_json.workspace = true
 toml = "0.8"
 
+[dev-dependencies]
+image = { workspace = true, features = ["default"] }
+
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

@@ -29,6 +29,9 @@ pub struct LoadedScene {
     pub scene: Scene,
     /// Joint angles that stay fixed while the characters are animated.
     pub posture_overrides: PostureOverrides,
+    /// The merged output size: the scene-config viewport with any `--width`/`--height` override.
+    /// Callers use this for validation, output intent, and rendering so framing and encoding agree.
+    pub viewport: (u32, u32),
 }
 
 impl LoadedScene {
@@ -74,21 +77,25 @@ pub fn load_scene(
         // character override stays empty and the config's characters are kept as-is.
         let spec = load_scene_spec(config_path)?.with_overrides(overrides);
         spec.validate()?;
+        let viewport = (spec.viewport.width, spec.viewport.height);
         let scene = eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(base_dir))?;
         Ok(LoadedScene {
             scene,
             posture_overrides: PostureOverrides::default(),
+            viewport,
         })
     } else if let Some(skin) = skin {
         overrides.character = character_overrides_from_args(args);
         let spec = SceneSpec::single_skin(skin, Viewport::new(output_size.0, output_size.1))
             .with_overrides(overrides);
         spec.validate()?;
+        let viewport = (spec.viewport.width, spec.viewport.height);
         let scene =
             eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(Path::new(".")))?;
         Ok(LoadedScene {
             scene,
             posture_overrides: PostureOverrides::from(args),
+            viewport,
         })
     } else {
         Err(EidolonError::invalid_value(

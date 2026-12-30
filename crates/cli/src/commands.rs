@@ -65,7 +65,6 @@ pub fn run_render(
 
     let size = viewport.size();
     info!("Minecraft skin renderer");
-    info!("Output: {} ({}x{})", output, size.0, size.1);
 
     info!("Creating renderer...");
     let renderer = Renderer::new()?;
@@ -81,6 +80,11 @@ pub fn run_render(
         viewport.explicit(),
     )?;
     info!("Scene loaded with {} characters", loaded.scene.len());
+
+    // The merged viewport (scene-config size with any single-sided --width/--height override) is
+    // the authoritative output size; `viewport.size()` above only supplied the default/skin case.
+    let size = loaded.viewport;
+    info!("Output: {} ({}x{})", output, size.0, size.1);
 
     let output_intent = if animation.animate {
         OutputIntent::animation_from_path(
@@ -272,6 +276,7 @@ mod tests {
     use super::*;
     use eidolon_core::check::{CheckOptions, PixelRef, Severity as CheckSeverity};
     use eidolon_core::error::SurfaceError;
+    use clap::Parser;
 
     fn sample_path(name: &str) -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/")).join(name)
@@ -597,5 +602,169 @@ mod tests {
             })
         );
         assert_eq!(unused.severity, CheckSeverity::Warn);
+    }
+
+    // ── render uses the merged viewport for output size ──
+
+    /// Parse the `render` subcommand flags and return the pieces `run_render` consumes.
+    fn render_args(
+        flags: &[&str],
+    ) -> (
+        Option<String>,
+        Option<PathBuf>,
+        Option<String>,
+        ViewportArgs,
+        SceneArgs,
+        RenderAnimationArgs,
+    ) {
+        let argv = std::iter::once("eidolon")
+            .chain(std::iter::once("render"))
+            .chain(flags.iter().copied());
+        let args = crate::args::Args::try_parse_from(argv).expect("render flags should parse");
+        match args.command {
+            crate::args::Command::Render {
+                skin,
+                scene_config,
+                output,
+                output_flag,
+                viewport,
+                scene,
+                animation,
+            } => (
+                skin,
+                scene_config,
+                output.or(output_flag),
+                viewport,
+                scene,
+                animation,
+            ),
+            _ => panic!("Expected Render"),
+        }
+    }
+
+    /// Write a scene config with `viewport` and one character using the bundled skin, then render
+    /// it and return the written PNG's pixel dimensions.
+    fn render_config_dimensions(viewport: (u32, u32), flags: &[&str]) -> (u32, u32) {
+        let texture = sample_path("bingling_sama.png");
+        let config = serde_json::json!({
+            "viewport": { "width": viewport.0, "height": viewport.1 },
+            "characters": [{
+                "texture": texture.to_string_lossy(),
+                "skinType": "classic",
+                "animation": "idle",
+                "loopMode": "loop",
+                "visibility": {
+                    "head": { "inner": true, "outer": true },
+                    "body": { "inner": true, "outer": true },
+                    "rightArm": { "inner": true, "outer": true },
+                    "leftArm": { "inner": true, "outer": true },
+                    "rightLeg": { "inner": true, "outer": true },
+                    "leftLeg": { "inner": true, "outer": true }
+                },
+                "position": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0]
+            }]
+        });
+        let config_path = std::env::temp_dir().join(format!(
+            "eidolon-render-{}-{:?}.json",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let output_path = std::env::temp_dir().join(format!(
+            "eidolon-render-{}-{:?}.png",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&config_path, config.to_string()).expect("write config");
+
+        let mut argv = vec!["--scene-config"];
+        argv.push(config_path.to_str().unwrap());
+        argv.push("-o");
+        argv.push(output_path.to_str().unwrap());
+        argv.extend(flags);
+        let (skin, scene_config, output, viewport, scene, animation) =
+            render_args(&argv[..]);
+
+        let result = run_render(skin, scene_config, output, viewport, scene, animation);
+
+        let _ = std::fs::remove_file(&config_path);
+        let dims = image::open(&output_path)
+            .unwrap_or_else(|e| panic!("read output {}: {e}", output_path.display()))
+            .into_rgba8()
+            .dimensions();
+        let _ = std::fs::remove_file(&output_path);
+        result.expect("render should succeed");
+        dims
+    }
+
+    #[test]
+    fn render_output_matches_merged_viewport() {
+        // No size flags: the config's own size wins (previously written as the 800×600 default).
+        assert_eq!(render_config_dimensions((300, 200), &[]), (300, 200));
+        // Single-sided overrides keep the other config side.
+        assert_eq!(render_config_dimensions((300, 200), &["--width", "400"]), (400, 200));
+        assert_eq!(render_config_dimensions((300, 200), &["--height", "240"]), (300, 240));
+    }
+
+    #[test]
+    fn render_static_allows_config_over_animation_dimension() {
+        // A static image is not bound by the 2048 animation limit: a 2049-wide config renders at
+        // its own size.
+        assert_eq!(render_config_dimensions((2049, 200), &[]), (2049, 200));
+    }
+
+    #[test]
+    fn render_animation_rejects_config_over_animation_dimension() {
+        // The same 2049-wide config must be rejected for an animated render, and rejected before
+        // any frame is produced (the merged size, not the 800×600 default, is what trips it).
+        let texture = sample_path("bingling_sama.png");
+        let config = serde_json::json!({
+            "viewport": { "width": 2049, "height": 200 },
+            "characters": [{
+                "texture": texture.to_string_lossy(),
+                "skinType": "classic",
+                "animation": "walk",
+                "loopMode": "loop",
+                "visibility": {
+                    "head": { "inner": true, "outer": true },
+                    "body": { "inner": true, "outer": true },
+                    "rightArm": { "inner": true, "outer": true },
+                    "leftArm": { "inner": true, "outer": true },
+                    "rightLeg": { "inner": true, "outer": true },
+                    "leftLeg": { "inner": true, "outer": true }
+                },
+                "position": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0]
+            }]
+        });
+        let config_path = std::env::temp_dir().join(format!(
+            "eidolon-render-anim-{}-{:?}.json",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let output_path = std::env::temp_dir().join(format!(
+            "eidolon-render-anim-{}-{:?}.webp",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&config_path, config.to_string()).expect("write config");
+
+        let (skin, scene_config, output, viewport, scene, animation) = render_args(&[
+            "--scene-config",
+            config_path.to_str().unwrap(),
+            "-o",
+            output_path.to_str().unwrap(),
+            "--animate",
+        ]);
+
+        let result = run_render(skin, scene_config, output, viewport, scene, animation);
+
+        let _ = std::fs::remove_file(&config_path);
+        let _ = std::fs::remove_file(&output_path);
+        let error = result.expect_err("animated 2049-wide render must be rejected");
+        assert!(
+            error.to_string().contains("2048"),
+            "error should mention the animation limit, got: {error}"
+        );
     }
 }

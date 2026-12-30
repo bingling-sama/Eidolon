@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 const skinPath = fileURLToPath(
   new URL("../../../resources/bingling_sama.png", import.meta.url),
 );
+const capePath = fileURLToPath(
+  new URL("../../../resources/Turtle_Cape.png", import.meta.url),
+);
 
 /** Evaluate `body` in the page after giving it a renderer of its own in `window.__scene_test`. */
 async function withRenderer(page, body) {
@@ -22,7 +25,9 @@ async function withRenderer(page, body) {
       capture: async () => (await renderer.captureFrame(120, 90, "png")).join(),
     };
   }, Array.from(fs.readFileSync(skinPath)));
-  return page.evaluate(body);
+  return page.evaluate(body, {
+    cape: Array.from(fs.readFileSync(capePath)),
+  });
 }
 
 test("a scene without characters reports an error but keeps its clock", async ({ page }) => {
@@ -257,4 +262,143 @@ test("loadScene and toSceneSpec round-trip a scene through SceneSpec", async ({ 
   expect(result.skinType).toBe("classic");
   expect(result.loopMode).toBe("loop");
   expect(result.stable).toBe(true);
+});
+
+test("a partial camera spec keeps auto-framing then applies preset and explicit fields", async ({ page }) => {
+  const result = await withRenderer(page, async () => {
+    const { renderer, skin } = window.__scene_test;
+    renderer.registerTexture("skin:offset", skin);
+    const character = {
+      texture: "skin:offset",
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [5, 0, 0],
+      rotation: [0, 0, 0],
+    };
+    const base = { viewport: { width: 200, height: 150 }, characters: [character] };
+
+    // No camera: the offset character is auto-framed (target.x near 5, some zoom).
+    renderer.loadScene(base);
+    const framed = JSON.parse(renderer.toSceneSpec()).camera;
+
+    // A partial camera (viewPreset + yaw) must still auto-frame, then apply the orthographic
+    // preset and the explicit yaw on top.
+    renderer.loadScene({ ...base, camera: { viewPreset: "front", yaw: 200 } });
+    const overlaid = JSON.parse(renderer.toSceneSpec()).camera;
+
+    return { framed, overlaid };
+  });
+
+  // The target follows the offset character in both cases (x close to 5).
+  expect(result.framed.target[0]).toBeCloseTo(5, 0);
+  expect(result.overlaid.target[0]).toBeCloseTo(5, 0);
+  // Auto-framing zoom is unchanged by a spec that doesn't name zoom.
+  expect(result.overlaid.zoom).toBeCloseTo(result.framed.zoom, 5);
+  // The front preset is orthographic, and the explicit yaw wins.
+  expect(result.overlaid.projection).toBe("orthographic");
+  expect(result.overlaid.yaw).toBe(200);
+});
+
+test("removing a character keeps a shared registered texture for the others", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    renderer.registerTexture("shared", skin);
+    const character = (texture) => ({
+      texture,
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+    });
+    const spec = {
+      viewport: { width: 200, height: 150 },
+      characters: [character("shared"), character("shared")],
+    };
+    renderer.loadScene(spec);
+
+    // Removing one character must not evict the "shared" key the other still references.
+    const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
+    renderer.removeCharacter(Number(ids[0]));
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const afterRemoval = renderer.getCharacterCount();
+
+    // Replacing one character's skin with a fresh (unregistered) texture keeps the other intact,
+    // and the remaining character still resolves "shared".
+    renderer.setCharacterSkin(Number(ids[1]), skin, "classic");
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const afterSkinSwap = renderer.getCharacterCount();
+
+    return { afterRemoval, afterSkinSwap };
+  });
+
+  expect(result.afterRemoval).toBe(1);
+  expect(result.afterSkinSwap).toBe(1);
+});
+
+test("a failed equipment replacement keeps the previous cape and its texture", async ({ page }) => {
+  const result = await withRenderer(page, (capeArgs) => {
+    const { renderer, skin } = window.__scene_test;
+    const capeBytes = capeArgs.cape;
+    const character = {
+      texture: "skin:steve",
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      backEquipment: { texture: "cape:good", kind: "cape" },
+    };
+    renderer.registerTexture("skin:steve", skin);
+    renderer.registerTexture("cape:good", new Uint8Array(capeBytes));
+    renderer.loadScene({
+      viewport: { width: 200, height: 150 },
+      characters: [character],
+    });
+    const id = Number(JSON.parse(renderer.toSceneSpec()).characters[0].id);
+
+    let error = null;
+    try {
+      // Invalid PNG bytes must fail the equipment load.
+      renderer.setCharacterCape(id, new Uint8Array([1, 2, 3, 4]));
+    } catch (caught) {
+      error = String(caught);
+    }
+
+    // The previous cape is intact and the scene still round-trips.
+    const spec = JSON.parse(renderer.toSceneSpec());
+    renderer.loadScene(spec);
+    const backEquipment = JSON.parse(renderer.toSceneSpec()).characters[0].backEquipment;
+    return { error, backEquipment, count: renderer.getCharacterCount() };
+  });
+
+  expect(result.error).toBeTruthy();
+  expect(result.backEquipment.kind).toBe("cape");
+  expect(result.backEquipment.texture).toBe("cape:good");
+  expect(result.count).toBe(1);
 });

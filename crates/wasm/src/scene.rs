@@ -65,12 +65,6 @@ impl CanvasScene {
         self.controller.scene()
     }
 
-    /// Mutable access to the underlying core scene, for setup that the controller does not
-    /// mediate (`loadScene`).
-    pub fn scene_mut(&mut self) -> &mut Scene {
-        self.controller.scene_mut()
-    }
-
     // ── Characters ──
 
     /// Add an idle character and, unless the caller has chosen a camera, frame all characters.

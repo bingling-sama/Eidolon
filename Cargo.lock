@@ -991,6 +991,7 @@ dependencies = [
  "clap",
  "eidolon-core",
  "env_logger",
+ "image",
  "log",
  "pollster",
  "serde",
