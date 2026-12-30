@@ -27,16 +27,19 @@ usage() {
 if [ $# -eq 0 ]; then
   usage
 fi
+if [ "$1" = "--pre" ]; then
+  echo "Error: --pre requires a bump type (patch|minor|major) before it."
+  usage
+fi
 
-ARG1="$1"
+args=("$1")
 shift
-PRE="none"
 if [ "${1:-}" = "--pre" ]; then
-  if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+  if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
     echo "Error: --pre requires a value (alpha|beta|rc)."
     usage
   fi
-  PRE="$2"
+  args+=("$2")
   shift 2
 fi
 if [ $# -gt 0 ]; then
@@ -48,7 +51,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Derive VERSION. An explicit SemVer (optional 'v' prefix) passes through;
 # bump types are derived from the current workspace version in Cargo.toml.
-VERSION="$(node "$SCRIPT_DIR/release-version.mjs" "$ARG1" "$PRE")"
+VERSION="$(node "$SCRIPT_DIR/release-version.mjs" "${args[@]}")"
 
 TAG="v$VERSION"
 BRANCH="release/v$VERSION"
@@ -93,17 +96,16 @@ fi
 echo "==> Updating version in Cargo.toml and package.json to $VERSION..."
 
 # 3. Update Cargo.toml workspace.package version and crates/wasm/package.json
-node -e '
-const fs = require("fs");
+node --input-type=module -e '
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+const { replaceWorkspaceVersion } = await import(pathToFileURL(process.argv[2]));
 const version = process.argv[1];
 
 // Update root Cargo.toml [workspace.package] version and eidolon-core dependency version
 const cargoPath = "Cargo.toml";
-let cargo = fs.readFileSync(cargoPath, "utf8");
-let updatedCargo = cargo.replace(
-  /(\[workspace\.package\][^]*?version\s*=\s*")[^"]+(")/m,
-  `$1${version}$2`
-);
+const cargo = fs.readFileSync(cargoPath, "utf8");
+let updatedCargo = replaceWorkspaceVersion(cargo, version);
 updatedCargo = updatedCargo.replace(
   /(eidolon-core\s*=\s*\{[^}]*version\s*=\s*")[^"]+(")/m,
   `$1${version}$2`
@@ -120,7 +122,7 @@ if (fs.existsSync(wasmPkgPath)) {
   pkg.version = version;
   fs.writeFileSync(wasmPkgPath, JSON.stringify(pkg, null, 2) + "\n");
 }
-' "$VERSION"
+' "$VERSION" "$SCRIPT_DIR/release-version.mjs"
 
 # 4. Sync Cargo.lock
 echo "==> Updating Cargo.lock..."
