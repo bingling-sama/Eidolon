@@ -111,15 +111,17 @@ test("a rejected skin keeps the canvas and last successful skin through retries"
   await loadSkin(page);
   await expect(error).toBeEmpty();
   const original = await key();
-  for (const file of [png("unreadable.png"), png("invalid.png", Buffer.from("invalid"))]) {
+  for (const file of [png("unreadable.png"), png("retry.png", Buffer.from("invalid"))]) {
     await picker.setInputFiles(file);
     await expect(error).toContainText(file.name);
+    await expect(picker).toHaveValue("");
     await expect(label).toContainText("skin.png");
     await expect(page.locator("#btn-export")).toBeEnabled();
     expect(await key()).toBe(original);
   }
   await picker.setInputFiles(png("retry.png"));
   await expect(label).toContainText("retry.png");
+  await expect(picker).toHaveValue(/retry\.png$/);
   await expect(error).toBeEmpty();
   await expect(page.locator("#result canvas")).toHaveCount(1);
   await expect(page.locator("#result canvas")).toBeVisible();

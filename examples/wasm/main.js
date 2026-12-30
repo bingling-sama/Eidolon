@@ -603,6 +603,7 @@ function applySkinFile(file, bytes) {
   }
 
   if (report?.kind === "cape" || report?.kind === "elytra") {
+    fileInput.value = "";
     const previousMode = selectAccessoryMode.value;
     selectAccessoryMode.value = report.kind;
     try {
@@ -641,7 +642,6 @@ function applySkinFile(file, bytes) {
 fileInput.addEventListener("change", () => {
   const file = fileInput.files?.[0];
   if (!renderer || !file) return;
-  fileInput.value = ""; // Allow retrying the same file.
   const request = ++skinRequest;
   const reader = new FileReader();
   reader.onload = () => {
@@ -650,12 +650,15 @@ fileInput.addEventListener("change", () => {
       applySkinFile(file, new Uint8Array(/** @type {ArrayBuffer} */ (reader.result)));
       skinError.textContent = "";
     } catch (err) {
+      fileInput.value = ""; // Allow retrying the same file after a failed decode.
       console.error("Failed to apply texture:", err);
       skinError.textContent = `Failed to load ${file.name}. Try another PNG.`;
     }
   };
   reader.onerror = () => {
-    if (request === skinRequest) skinError.textContent = `Failed to read ${file.name}. Try again.`;
+    if (request !== skinRequest) return;
+    fileInput.value = "";
+    skinError.textContent = `Failed to read ${file.name}. Try again.`;
   };
   reader.readAsArrayBuffer(file);
 });
