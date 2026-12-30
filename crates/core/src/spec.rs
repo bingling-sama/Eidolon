@@ -284,7 +284,7 @@ pub struct CharacterSpec {
 }
 
 impl CharacterSpec {
-    /// A character with all-defaults except its skin texture, ready to be refined.
+    /// A character with all-defaults except its skin, ready to be refined.
     pub fn new(texture: impl Into<TextureRef>) -> Self {
         Self {
             id: None,

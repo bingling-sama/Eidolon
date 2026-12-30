@@ -20,12 +20,12 @@ yarn add @eidolonmc/wasm
 ## Features
 
 - **In-Browser 3D Rendering**: Render directly onto an HTML `<canvas>` element using WebGPU or WebGL.
-- **Classic & Slim Player Models**: Accurate Steve and Alex geometry with dual-layer overlay support.
+- **Classic & Slim Bodies**: Accurate Steve and Alex geometry with dual-layer overlay support.
 - **Multi-Character Scenes**: Any number of characters, each with its own skin, cape or elytra, nametag, position, and animation.
 - **Animation**: Procedural animations (`idle`, `walk`, `run`, `wave`, `fly`) on one shared clock.
 - **Camera**: Automatic framing, orbit and zoom, and orthographic view presets.
 - **Backgrounds**: Solid colors, images, and panoramas.
-- **Texture Analysis**: In-memory inspection and classification of Minecraft skin textures.
+- **Texture Analysis**: In-memory inspection and classification of Minecraft skins.
 - **Body Visibility**: Independently toggle the inner and outer mesh of each body part.
 
 ## Quick Start

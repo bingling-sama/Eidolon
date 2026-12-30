@@ -182,7 +182,7 @@ pub struct SceneArgs {
     #[arg(long, conflicts_with = "scene_config")]
     pub slim: bool,
 
-    /// Render a Minecraft-style player name above the model.
+    /// Render a Minecraft-style player name above the character.
     #[arg(long, conflicts_with = "scene_config")]
     pub nametag: Option<String>,
 

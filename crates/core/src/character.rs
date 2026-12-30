@@ -149,7 +149,7 @@ impl DefaultPostures {
 pub struct Character {
     body: Option<Body>,
     back_equipment: Option<BackEquipment>,
-    /// Optional player name rendered above the model. `None` hides the nametag.
+    /// Optional player name rendered above the character. `None` hides the nametag.
     pub nametag: Option<String>,
     /// Whether an occluded nametag remains visible at reduced opacity.
     pub nametag_see_through: bool,

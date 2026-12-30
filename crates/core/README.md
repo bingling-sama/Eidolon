@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize GPU renderer
     let renderer = Renderer::new()?;
 
-    // Load skin texture (auto-expands legacy 64x32 single-layer skins if needed)
+    // Load skin (auto-expands legacy 64x32 single-layer skins if needed)
     let body = renderer.load_body("skin.png", SkinType::Classic)?;
     let character = Character::from_body(body);
     let camera = Camera::new(); // Defaults: front view (yaw=180, pitch=90), zoom=1.0

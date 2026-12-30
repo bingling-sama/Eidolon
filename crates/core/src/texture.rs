@@ -1,4 +1,4 @@
-//! Skin texture loading for GPU rendering.
+//! Skin loading for GPU rendering.
 //!
 //! Loads a PNG from disk, uploads RGBA8 data to a `wgpu` texture, and builds a bind group.
 //! If the image has single-layer layout (width = 2 × height), it is converted to a
