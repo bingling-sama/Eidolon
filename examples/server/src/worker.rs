@@ -7,17 +7,13 @@ use std::thread;
 use base64::Engine;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use eidolon_core::{
-    animation::LoopMode,
-    back_equipment::BackEquipment,
-    background::Background,
     camera::Camera,
-    character::{Character, Posture},
+    character::Posture,
     error::EidolonError,
-    limits::DEFAULT_FOV_DEG,
     output::{encode_static_image, StaticFormat},
     renderer::Renderer,
     scene::Scene,
-    spec::{apply_camera_spec, BackgroundSpec, CharacterSpec, SceneSpec, TextureResolver},
+    spec::SceneSpec,
 };
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -200,92 +196,6 @@ fn execute_job(renderer: &Renderer, payload: JobPayload) -> RenderResult {
     }
 }
 
-// ── SceneSpec → Scene ──
-
-/// Build a [`Scene`] from a validated [`SceneSpec`], resolving texture references through
-/// `resolver` (already fetched bytes). Uses core's stable [`CharacterId`] API.
-fn build_scene(
-    spec: &SceneSpec,
-    renderer: &Renderer,
-    resolver: &ResolvedTextures,
-    auto_frame: bool,
-) -> Result<Scene, EidolonError> {
-    let mut scene = Scene::new(Camera::default());
-
-    for character in &spec.characters {
-        let mut built = character_from_spec(character, renderer, resolver)?;
-        built.posture = character
-            .animation
-            .sample(character.animation.representative_time());
-        let id = scene.add_character(built);
-        scene.switch(
-            id,
-            character.animation,
-            character.animation.representative_time(),
-        )?;
-        if character.loop_mode == LoopMode::Once {
-            scene.set_loop_mode(id, LoopMode::Once)?;
-        }
-    }
-
-    if let Some(background) = &spec.background {
-        scene.background = Some(background_from_spec(background, renderer, resolver)?);
-    }
-
-    if auto_frame {
-        let aspect = spec.viewport.width as f32 / spec.viewport.height.max(1) as f32;
-        scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
-    }
-    if let Some(camera_spec) = &spec.camera {
-        apply_camera_spec(&mut scene.camera, camera_spec);
-    }
-
-    Ok(scene)
-}
-
-fn character_from_spec(
-    spec: &CharacterSpec,
-    renderer: &Renderer,
-    resolver: &ResolvedTextures,
-) -> Result<Character, EidolonError> {
-    let skin_bytes = resolver.resolve(&spec.texture)?;
-    let mut character =
-        Character::from_body(renderer.load_body_from_memory(&skin_bytes, spec.skin_type)?);
-    character.nametag = spec.nametag.clone();
-    character.position = spec.position;
-    character.rotation = spec.rotation;
-    character.body_visibility = spec.visibility;
-    if let Some(back_equipment) = &spec.back_equipment {
-        let atlas_bytes = resolver.resolve(&back_equipment.texture)?;
-        let atlas = renderer.load_back_equipment_atlas_from_memory(&atlas_bytes)?;
-        character.equip(BackEquipment::new(atlas, back_equipment.kind));
-    }
-    Ok(character)
-}
-
-fn background_from_spec(
-    spec: &BackgroundSpec,
-    renderer: &Renderer,
-    resolver: &ResolvedTextures,
-) -> Result<Background, EidolonError> {
-    if let Some(color) = spec.color {
-        return Ok(Background::Color(color));
-    }
-    if let Some(image) = &spec.image {
-        let bytes = resolver.resolve(&image.texture)?;
-        return Ok(renderer
-            .load_background_image_from_memory(&bytes)?
-            .with_fit(image.fit));
-    }
-    if let Some(panorama) = &spec.panorama {
-        let bytes = resolver.resolve(panorama)?;
-        return renderer.load_panorama_from_memory(&bytes);
-    }
-    Err(EidolonError::invalid_value(
-        "background must have exactly one of color, image, or panorama",
-    ))
-}
-
 // ── Native render (/render, /scene/render) ──
 
 fn execute_render_scene(
@@ -294,7 +204,8 @@ fn execute_render_scene(
     textures: ResolvedTextures,
     format: StaticFormat,
 ) -> RenderResult {
-    let scene = build_scene(&spec, renderer, &textures, true).map_err(AppError::Core)?;
+    let scene = eidolon_core::spec::build_scene_with(&spec, renderer, &textures, true)
+        .map_err(AppError::Core)?;
     let (width, height) = (spec.viewport.width, spec.viewport.height);
     let frame = renderer
         .render_scene(&scene, width, height)
@@ -364,7 +275,8 @@ fn skinrendermc_camera(job: &SkinRenderMcJob, back: bool) -> Camera {
 
 fn execute_skinrendermc(renderer: &Renderer, job: SkinRenderMcJob) -> RenderResult {
     let mut scene =
-        build_scene(&job.spec, renderer, &job.textures, false).map_err(AppError::Core)?;
+        eidolon_core::spec::build_scene_with(&job.spec, renderer, &job.textures, false)
+            .map_err(AppError::Core)?;
     let id = scene
         .ids()
         .next()

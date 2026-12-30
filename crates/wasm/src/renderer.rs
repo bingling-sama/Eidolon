@@ -4,13 +4,16 @@ use std::time::Duration;
 
 use eidolon_core::animation::LoopMode;
 use eidolon_core::back_equipment::{BackEquipment, BackEquipmentKind};
-use eidolon_core::background::{Background, BackgroundFit};
+use eidolon_core::background::BackgroundFit;
 use eidolon_core::camera::{Projection, ViewPreset};
 use eidolon_core::character::Character;
 use eidolon_core::error::EidolonError;
 use eidolon_core::renderer::Renderer;
 use eidolon_core::scene::CharacterId;
-use eidolon_core::spec::{apply_camera_spec, BackgroundSpec, SceneSpec, TextureRef};
+use eidolon_core::spec::{
+    apply_camera_spec, background_from_spec, build_character, BackgroundSpec, SceneSpec,
+    TextureRef, TextureResolver,
+};
 use eidolon_core::visibility::{BodyVisibility, PartVisibility};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -154,34 +157,18 @@ impl CanvasRenderer {
             next.choose_camera();
         }
 
+        let resolver = TextureTableResolver(&self.textures);
         let mut background = None;
         if let Some(spec_background) = &spec.background {
             background = Some(background_record_from_spec(spec_background));
-            let loaded = self.load_background_from_spec(spec_background)?;
+            let loaded = background_from_spec(spec_background, &self.inner, &resolver)?;
             next.set_background(Some(loaded));
         }
 
         let mut skin_keys = HashMap::new();
         let mut equipment_keys = HashMap::new();
         for spec_character in &spec.characters {
-            let bytes = self.resolve_texture(&spec_character.texture)?;
-            let body = self
-                .inner
-                .load_body_from_memory(bytes, spec_character.skin_type)?;
-            let mut character = Character::from_body(body);
-            character.position = spec_character.position;
-            character.rotation = spec_character.rotation;
-            character.nametag = spec_character.nametag.clone();
-            character.body_visibility = spec_character.visibility;
-
-            if let Some(equipment) = &spec_character.back_equipment {
-                let equipment_bytes = self.resolve_texture(&equipment.texture)?;
-                let atlas = self
-                    .inner
-                    .load_back_equipment_atlas_from_memory(equipment_bytes)?;
-                character.equip(BackEquipment::new(atlas, equipment.kind));
-            }
-
+            let character = build_character(spec_character, &self.inner, &resolver)?;
             let id = next.add(character);
             next.animate(
                 id,
@@ -860,14 +847,6 @@ impl CanvasRenderer {
         key
     }
 
-    fn resolve_texture(&self, key: &TextureRef) -> Result<&[u8], EidolonError> {
-        self.textures.get(key).map(Vec::as_slice).ok_or_else(|| {
-            EidolonError::not_found(format!(
-                "texture '{key}' is not registered; call registerTexture first"
-            ))
-        })
-    }
-
     fn equip(&mut self, id: u32, bytes: &[u8], kind: BackEquipmentKind) -> Result<(), WasmError> {
         let id = character_id(id);
         if let Some((old_key, _)) = self.equipment_keys.remove(&id) {
@@ -881,24 +860,16 @@ impl CanvasRenderer {
         Ok(())
     }
 
-    fn load_background_from_spec(&self, spec: &BackgroundSpec) -> Result<Background, EidolonError> {
-        if let Some(color) = spec.color {
-            return Ok(Background::Color(color));
-        }
-        if let Some(image) = &spec.image {
-            let bytes = self.resolve_texture(&image.texture)?;
-            return Ok(self
-                .inner
-                .load_background_image_from_memory(bytes)?
-                .with_fit(image.fit));
-        }
-        if let Some(panorama) = &spec.panorama {
-            let bytes = self.resolve_texture(panorama)?;
-            return self.inner.load_panorama_from_memory(bytes);
-        }
-        Err(EidolonError::invalid_value(
-            "background must specify color, image, or panorama",
-        ))
+}
+
+/// Adapts the WASM texture table (key → bytes) to core's [`TextureResolver`].
+struct TextureTableResolver<'a>(&'a TextureTable);
+
+impl TextureResolver for TextureTableResolver<'_> {
+    fn resolve(&self, key: &TextureRef) -> Result<Vec<u8>, EidolonError> {
+        self.0.get(key).cloned().ok_or_else(|| {
+            EidolonError::not_found(format!("texture '{key}' is not registered"))
+        })
     }
 }
 

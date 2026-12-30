@@ -478,30 +478,53 @@ impl LoadedScene {
     }
 }
 
-/// Materialize a [`SceneSpec`] into a [`Scene`]. Textures are resolved through
-/// `resolver` to raw bytes and uploaded through `renderer`.
+/// Build a single [`Character`] from a [`CharacterSpec`]: resolve and upload its skin, set its
+/// placement/visibility/nametag, equip any back equipment, and pose it at the representative
+/// frame. Shared by [`build_scene_with`] and the WASM bindings.
+pub fn build_character(
+    spec: &CharacterSpec,
+    renderer: &Renderer,
+    resolver: &dyn TextureResolver,
+) -> Result<Character, EidolonError> {
+    let skin = resolver.resolve(&spec.texture)?;
+    let mut built = Character::from_body(renderer.load_body_from_memory(&skin, spec.skin_type)?);
+    built.nametag = spec.nametag.clone();
+    built.position = spec.position;
+    built.rotation = spec.rotation;
+    built.body_visibility = spec.visibility;
+    if let Some(back_equipment) = &spec.back_equipment {
+        let atlas = resolver.resolve(&back_equipment.texture)?;
+        let atlas = renderer.load_back_equipment_atlas_from_memory(&atlas)?;
+        built.equip(BackEquipment::new(atlas, back_equipment.kind));
+    }
+    built.posture = spec.animation.sample(spec.animation.representative_time());
+    Ok(built)
+}
+
+/// Materialize a [`SceneSpec`] into a [`Scene`], always auto-framing the camera first. Textures
+/// are resolved through `resolver` to raw bytes and uploaded through `renderer`.
 pub fn build_scene(
     spec: &SceneSpec,
     renderer: &Renderer,
     resolver: &dyn TextureResolver,
 ) -> Result<Scene, EidolonError> {
+    build_scene_with(spec, renderer, resolver, true)
+}
+
+/// Materialize a [`SceneSpec`] into a [`Scene`]. When `auto_frame` is set, the camera is
+/// auto-framed to the characters before [`apply_camera_spec`] is applied; otherwise it starts from
+/// the default camera. This is the single spec→scene path every entry point shares.
+pub fn build_scene_with(
+    spec: &SceneSpec,
+    renderer: &Renderer,
+    resolver: &dyn TextureResolver,
+    auto_frame: bool,
+) -> Result<Scene, EidolonError> {
     let mut scene = Scene::new(Camera::default());
 
     for character in &spec.characters {
-        let skin = resolver.resolve(&character.texture)?;
-        let mut built =
-            Character::from_body(renderer.load_body_from_memory(&skin, character.skin_type)?);
-        built.nametag = character.nametag.clone();
-        built.position = character.position;
-        built.rotation = character.rotation;
-        built.body_visibility = character.visibility;
-        if let Some(back_equipment) = &character.back_equipment {
-            let atlas = resolver.resolve(&back_equipment.texture)?;
-            let atlas = renderer.load_back_equipment_atlas_from_memory(&atlas)?;
-            built.equip(BackEquipment::new(atlas, back_equipment.kind));
-        }
+        let built = build_character(character, renderer, resolver)?;
         let representative = character.animation.representative_time();
-        built.posture = character.animation.sample(representative);
         let id = scene.add_character(built);
         scene.switch(id, character.animation, representative)?;
         if character.loop_mode == LoopMode::Once {
@@ -513,13 +536,15 @@ pub fn build_scene(
         scene.background = Some(background_from_spec(background, renderer, resolver)?);
     }
 
-    let (width, height) = (spec.viewport.width, spec.viewport.height);
-    let aspect = if width > 0 && height > 0 {
-        width as f32 / height as f32
-    } else {
-        16.0 / 9.0
-    };
-    scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
+    if auto_frame {
+        let (width, height) = (spec.viewport.width, spec.viewport.height);
+        let aspect = if width > 0 && height > 0 {
+            width as f32 / height as f32
+        } else {
+            16.0 / 9.0
+        };
+        scene.auto_frame_camera(DEFAULT_FOV_DEG, aspect);
+    }
     if let Some(camera_spec) = &spec.camera {
         apply_camera_spec(&mut scene.camera, camera_spec);
     }
@@ -561,7 +586,7 @@ fn camera_to_spec(camera: &Camera) -> CameraSpec {
     }
 }
 
-fn background_from_spec(
+pub fn background_from_spec(
     spec: &BackgroundSpec,
     renderer: &Renderer,
     resolver: &dyn TextureResolver,
