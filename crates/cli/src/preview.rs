@@ -13,7 +13,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
-use crate::args::SceneArgs;
+use crate::args::{SceneArgs, ViewportArgs};
 use crate::scene::{load_scene, LoadedScene, PostureOverrides};
 
 pub struct PreviewApp {
@@ -21,9 +21,7 @@ pub struct PreviewApp {
     scene_config: Option<PathBuf>,
     args: SceneArgs,
     initial_size: PhysicalSize<u32>,
-    /// The caller's explicit `--width`/`--height`, merged over the scene-config viewport. The
-    /// window's measured physical size is used for rendering/framing, not to override the spec.
-    explicit_viewport: Option<(Option<u32>, Option<u32>)>,
+    viewport: ViewportArgs,
     transparent: bool,
     renderer: Option<Renderer>,
     window: Option<Arc<Window>>,
@@ -42,7 +40,7 @@ impl PreviewApp {
         scene_config: Option<PathBuf>,
         args: SceneArgs,
         initial_size: PhysicalSize<u32>,
-        explicit_viewport: Option<(Option<u32>, Option<u32>)>,
+        viewport: ViewportArgs,
         transparent: bool,
     ) -> Self {
         Self {
@@ -50,7 +48,7 @@ impl PreviewApp {
             scene_config,
             args,
             initial_size,
-            explicit_viewport,
+            viewport,
             transparent,
             renderer: None,
             window: None,
@@ -152,8 +150,8 @@ impl PreviewApp {
             self.skin.as_deref(),
             self.scene_config.as_deref(),
             &self.args,
-            (size.width, size.height),
-            self.explicit_viewport,
+            &self.viewport,
+            Some((size.width, size.height)),
         )?;
 
         self.scene = Some(PreviewScene::new(loaded));
@@ -637,10 +635,43 @@ mod tests {
             skin,
             config,
             &preview_args(flags),
-            (200, 150),
-            Some((Some(200), Some(150))),
-        );
-        PreviewScene::new(loaded.expect("load preview scene"))
+            &ViewportArgs {
+                width: None,
+                height: None,
+            },
+            Some((200, 150)),
+        )
+        .expect("load preview scene");
+        assert_eq!(loaded.viewport, (200, 150));
+        PreviewScene::new(loaded)
+    }
+
+    #[test]
+    fn preview_frames_the_measured_portrait_window_even_with_explicit_landscape_flags() {
+        let renderer = Renderer::new().expect("create headless preview renderer");
+        let viewport = ViewportArgs {
+            width: Some(300),
+            height: Some(200),
+        };
+        let mut loaded = load_scene(
+            &renderer,
+            Some(&skin_path()),
+            None,
+            &preview_args(&[]),
+            &viewport,
+            Some((150, 300)),
+        )
+        .unwrap();
+        assert_eq!(loaded.viewport, (150, 300));
+        let zoom = loaded.scene.camera.zoom;
+        loaded
+            .scene
+            .auto_frame_camera(eidolon_core::limits::DEFAULT_FOV_DEG, 0.5);
+        assert!((zoom - loaded.scene.camera.zoom).abs() < f32::EPSILON);
+        loaded
+            .scene
+            .auto_frame_camera(eidolon_core::limits::DEFAULT_FOV_DEG, 1.5);
+        assert!(zoom < loaded.scene.camera.zoom);
     }
 
     fn skin_preview(flags: &[&str]) -> PreviewScene {
@@ -679,7 +710,7 @@ mod tests {
 
     fn configured_preview(characters: serde_json::Value) -> PreviewScene {
         let config = serde_json::json!({
-            "viewport": { "width": 200, "height": 150 },
+            "viewport": { "width": 300, "height": 200 },
             "characters": characters,
         });
         let path = std::env::temp_dir().join(format!(
