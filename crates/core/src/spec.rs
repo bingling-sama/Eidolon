@@ -63,6 +63,23 @@ impl Default for Viewport {
     }
 }
 
+/// Partial [`Viewport`] override: a `Some` side replaces the corresponding viewport side, `None`
+/// leaves it unchanged. Lets a caller name only `--width` or only `--height` without clobbering the
+/// other side from a scene config.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ViewportOverrides {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+impl ViewportOverrides {
+    /// Build a partial viewport override from optionally-set sides.
+    pub fn new(width: Option<u32>, height: Option<u32>) -> Self {
+        Self { width, height }
+    }
+}
+
 /// The camera framing a scene. `None` on [`SceneSpec`] means "auto-frame".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -440,7 +457,12 @@ impl SceneSpec {
     /// spec has none; a background override replaces the background entirely.
     pub fn with_overrides(mut self, overrides: SpecOverrides) -> Self {
         if let Some(viewport) = overrides.viewport {
-            self.viewport = viewport;
+            if let Some(width) = viewport.width {
+                self.viewport.width = width;
+            }
+            if let Some(height) = viewport.height {
+                self.viewport.height = height;
+            }
         }
         self.camera = apply_camera_overrides(self.camera, overrides.camera);
         if let Some(background) = overrides.background {
@@ -653,7 +675,7 @@ fn apply_camera_overrides(
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct SpecOverrides {
-    pub viewport: Option<Viewport>,
+    pub viewport: Option<ViewportOverrides>,
     pub camera: CameraSpecOverrides,
     pub background: Option<BackgroundSpec>,
     pub character: CharacterSpecOverrides,
@@ -1015,9 +1037,9 @@ mod tests {
     fn with_overrides_applies_viewport_camera_background_and_character() {
         let spec = scene();
         let overrides = SpecOverrides {
-            viewport: Some(Viewport {
-                width: 640,
-                height: 480,
+            viewport: Some(ViewportOverrides {
+                width: Some(640),
+                height: Some(480),
             }),
             camera: CameraSpecOverrides {
                 yaw: Some(42.0),
@@ -1055,6 +1077,21 @@ mod tests {
         assert_eq!(merged.characters[0].nametag.as_deref(), Some("Steve"));
         // Unspecified overrides leave the original values untouched.
         assert_eq!(merged.characters[0].skin_type, SkinType::Classic);
+    }
+
+    #[test]
+    fn with_overrides_single_sided_viewport_leaves_other_side() {
+        let spec = scene();
+        // Only width is named: the config's height stays 600.
+        let merged = spec.with_overrides(SpecOverrides {
+            viewport: Some(ViewportOverrides {
+                width: Some(400),
+                height: None,
+            }),
+            ..SpecOverrides::default()
+        });
+        assert_eq!(merged.viewport.width, 400);
+        assert_eq!(merged.viewport.height, 600);
     }
 
     #[test]

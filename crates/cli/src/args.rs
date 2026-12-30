@@ -116,13 +116,15 @@ impl ViewportArgs {
         (self.width.unwrap_or(800), self.height.unwrap_or(600))
     }
 
-    /// The caller-specified size, or `None` when neither `--width` nor `--height` was given (so a
-    /// scene-config viewport is left untouched).
-    pub fn explicit(&self) -> Option<(u32, u32)> {
+    /// The sides the caller named, or `None` when neither `--width` nor `--height` was given.
+    ///
+    /// A side is `None` when its flag is absent, so a caller can override only the named side of a
+    /// scene-config viewport and leave the other untouched.
+    pub fn explicit(&self) -> Option<(Option<u32>, Option<u32>)> {
         if self.width.is_none() && self.height.is_none() {
             None
         } else {
-            Some(self.size())
+            Some((self.width, self.height))
         }
     }
 }

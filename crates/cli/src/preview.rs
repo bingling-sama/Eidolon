@@ -148,7 +148,7 @@ impl PreviewApp {
             self.scene_config.as_deref(),
             &self.args,
             (size.width, size.height),
-            Some((size.width, size.height)),
+            Some((Some(size.width), Some(size.height))),
         )?;
 
         self.scene = Some(PreviewScene::new(loaded));
@@ -633,7 +633,7 @@ mod tests {
             config,
             &preview_args(flags),
             (200, 150),
-            Some((200, 150)),
+            Some((Some(200), Some(150))),
         );
         PreviewScene::new(loaded.expect("load preview scene"))
     }

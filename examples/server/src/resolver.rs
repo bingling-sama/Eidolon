@@ -29,8 +29,10 @@ pub struct ResolvedTextures {
 }
 
 impl ResolvedTextures {
+    /// Look up a texture by its reference, trimming surrounding whitespace so a spec that names
+    /// `" skin.png "` resolves to the same bytes the fetcher stored under `"skin.png"`.
     pub fn get(&self, key: &str) -> Option<&Vec<u8>> {
-        self.map.get(key)
+        self.map.get(key.trim())
     }
 
     /// An empty resolver for unit tests that never submit real textures.
@@ -65,7 +67,7 @@ impl ResolvedTextures {
 impl TextureResolver for ResolvedTextures {
     fn resolve(&self, key: &TextureRef) -> Result<Vec<u8>, EidolonError> {
         self.map
-            .get(key)
+            .get(key.trim())
             .cloned()
             .ok_or_else(|| EidolonError::not_found(format!("texture '{key}' was not resolved")))
     }
@@ -159,5 +161,21 @@ pub fn apply_auto_skin_types(spec: &mut SceneSpec, auto: &[bool], resolved: &Res
         if let Some(skin_type) = classifier::detect_skin_type(bytes) {
             character.skin_type = skin_type;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolved_textures_trims_whitespace_on_lookup() {
+        let textures = ResolvedTextures::with_texture_for_test("skin.png", vec![1, 2, 3]);
+        assert_eq!(textures.get(" skin.png ").map(Vec::as_slice), Some(&[1, 2, 3][..]));
+        assert_eq!(
+            textures.resolve(&" skin.png ".to_string()).unwrap(),
+            vec![1, 2, 3]
+        );
+        assert!(textures.get("missing.png").is_none());
     }
 }

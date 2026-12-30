@@ -17,7 +17,7 @@ use eidolon_core::{
     scene::Scene,
     spec::{
         BackEquipmentSpec, BackgroundSpec, CameraSpecOverrides, CharacterSpecOverrides, SceneSpec,
-        SpecOverrides, Viewport,
+        SpecOverrides, Viewport, ViewportOverrides,
     },
     visibility::{BodyPartId, BodyVisibility},
 };
@@ -61,10 +61,10 @@ pub fn load_scene(
     scene_config: Option<&Path>,
     args: &SceneArgs,
     output_size: (u32, u32),
-    explicit_viewport: Option<(u32, u32)>,
+    explicit_viewport: Option<(Option<u32>, Option<u32>)>,
 ) -> Result<LoadedScene, EidolonError> {
     let mut overrides = SpecOverrides::default();
-    overrides.viewport = explicit_viewport.map(|(width, height)| Viewport::new(width, height));
+    overrides.viewport = explicit_viewport.map(|(width, height)| ViewportOverrides::new(width, height));
     overrides.camera = camera_overrides_from_args(args);
     overrides.background = background_spec_from_args(args);
 
