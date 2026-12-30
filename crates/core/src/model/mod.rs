@@ -7,7 +7,9 @@ use crate::character::SkinType;
 use crate::error::EidolonError;
 use log::info;
 use std::collections::HashMap;
-use tobj::{load_obj, GPU_LOAD_OPTIONS};
+#[cfg(not(target_arch = "wasm32"))]
+use tobj::load_obj;
+use tobj::GPU_LOAD_OPTIONS;
 use wgpu::util::DeviceExt;
 
 use cape::build_cape;
@@ -85,6 +87,7 @@ impl Model {
     /// Required object names: `Head`, `Hat Layer`, `Body`, `Body Layer`, `Right Arm`,
     /// `Right Arm Layer`, `Left Arm`, `Left Arm Layer`, `Right Leg`, `Right Leg Layer`,
     /// `Left Leg`, `Left Leg Layer`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_from_obj(device: &wgpu::Device, path: &str) -> Result<Self, EidolonError> {
         info!("Loading OBJ file: {}", path);
         let (models, _materials) = load_obj(path, &GPU_LOAD_OPTIONS)

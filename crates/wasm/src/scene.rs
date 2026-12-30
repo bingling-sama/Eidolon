@@ -95,13 +95,16 @@ impl CanvasScene {
         Ok(())
     }
 
-    /// Remove every character and let the next one frame the camera again. The camera and
-    /// background stay as they are; IDs start over because the underlying scene is replaced.
+    /// Remove every character and let the next one frame the camera again. The camera,
+    /// background, and animation clock stay as they are; IDs start over because the underlying
+    /// scene is replaced.
     pub fn clear(&mut self) {
         let camera = self.controller.scene().camera;
         let background = self.controller.scene_mut().background.take();
+        let clock = *self.controller.scene().clock();
         self.controller = SceneController::new(Scene::new(camera));
         self.controller.scene_mut().background = background;
+        *self.controller.scene_mut().clock_mut() = clock;
         self.elytra_overrides.clear();
         self.loop_modes.clear();
         self.camera_chosen = false;

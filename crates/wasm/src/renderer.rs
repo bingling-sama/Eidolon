@@ -5,13 +5,13 @@ use std::time::Duration;
 use eidolon_core::animation::LoopMode;
 use eidolon_core::back_equipment::{BackEquipment, BackEquipmentKind};
 use eidolon_core::background::{Background, BackgroundFit};
-use eidolon_core::camera::{Camera, Projection, ViewPreset};
+use eidolon_core::camera::{Projection, ViewPreset};
 use eidolon_core::character::Character;
 use eidolon_core::error::EidolonError;
 use eidolon_core::renderer::Renderer;
 use eidolon_core::scene::CharacterId;
 use eidolon_core::spec::{apply_camera_spec, BackgroundSpec, SceneSpec, TextureRef};
-use eidolon_core::visibility::{BodyPartId, BodyVisibility, PartVisibility};
+use eidolon_core::visibility::{BodyVisibility, PartVisibility};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{DynamicImage, ImageFormat, RgbaImage};
@@ -293,8 +293,12 @@ impl CanvasRenderer {
     pub fn remove_character(&mut self, id: u32) -> Result<(), WasmError> {
         let id = character_id(id);
         self.scene.remove(id)?;
-        self.skin_keys.remove(&id);
-        self.equipment_keys.remove(&id);
+        if let Some(key) = self.skin_keys.remove(&id) {
+            self.textures.remove(&key);
+        }
+        if let Some((key, _)) = self.equipment_keys.remove(&id) {
+            self.textures.remove(&key);
+        }
         log::info!("Removed character {id}");
         Ok(())
     }
@@ -303,6 +307,12 @@ impl CanvasRenderer {
     #[wasm_bindgen(js_name = clearCharacters)]
     pub fn clear_characters(&mut self) {
         self.scene.clear();
+        for key in self.skin_keys.values() {
+            self.textures.remove(key);
+        }
+        for (key, _) in self.equipment_keys.values() {
+            self.textures.remove(key);
+        }
         self.skin_keys.clear();
         self.equipment_keys.clear();
         log::info!("Cleared all characters");
@@ -322,13 +332,15 @@ impl CanvasRenderer {
         skin_bytes: &[u8],
         skin_type: &str,
     ) -> Result<(), WasmError> {
+        let id = character_id(id);
         let skin_type = parse_skin_type(skin_type)?;
         let body = self.inner.load_body_from_memory(skin_bytes, skin_type)?;
+        if let Some(old_key) = self.skin_keys.remove(&id) {
+            self.textures.remove(&old_key);
+        }
         let key = self.stage_texture("skin", skin_bytes);
-        self.scene
-            .character_mut(character_id(id))?
-            .attach_body(body);
-        self.skin_keys.insert(character_id(id), key);
+        self.scene.character_mut(id)?.attach_body(body);
+        self.skin_keys.insert(id, key);
         Ok(())
     }
 
@@ -341,8 +353,11 @@ impl CanvasRenderer {
     /// Remove a character's cape or elytra.
     #[wasm_bindgen(js_name = clearCharacterCape)]
     pub fn clear_character_cape(&mut self, id: u32) -> Result<(), WasmError> {
-        let _ = self.scene.character_mut(character_id(id))?.unequip();
-        self.equipment_keys.remove(&character_id(id));
+        let id = character_id(id);
+        let _ = self.scene.character_mut(id)?.unequip();
+        if let Some((key, _)) = self.equipment_keys.remove(&id) {
+            self.textures.remove(&key);
+        }
         Ok(())
     }
 
@@ -854,11 +869,15 @@ impl CanvasRenderer {
     }
 
     fn equip(&mut self, id: u32, bytes: &[u8], kind: BackEquipmentKind) -> Result<(), WasmError> {
+        let id = character_id(id);
+        if let Some((old_key, _)) = self.equipment_keys.remove(&id) {
+            self.textures.remove(&old_key);
+        }
         let key = self.stage_texture("equipment", bytes);
         let atlas = self.inner.load_back_equipment_atlas_from_memory(bytes)?;
-        let character = self.scene.character_mut(character_id(id))?;
+        let character = self.scene.character_mut(id)?;
         character.equip(BackEquipment::new(atlas, kind));
-        self.equipment_keys.insert(character_id(id), (key, kind));
+        self.equipment_keys.insert(id, (key, kind));
         Ok(())
     }
 
@@ -875,7 +894,7 @@ impl CanvasRenderer {
         }
         if let Some(panorama) = &spec.panorama {
             let bytes = self.resolve_texture(panorama)?;
-            return Ok(self.inner.load_panorama_from_memory(bytes)?);
+            return self.inner.load_panorama_from_memory(bytes);
         }
         Err(EidolonError::invalid_value(
             "background must specify color, image, or panorama",
