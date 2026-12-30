@@ -32,6 +32,7 @@ import { CanvasRenderer, inspectTexture } from "./pkg/eidolon.js";
 // ---- DOM ----
 const fileInput = document.getElementById("file-input");
 const fileName = document.getElementById("file-name");
+const skinError = document.getElementById("skin-error");
 const btnClearSkin = document.getElementById("btn-clear-skin");
 const accessoryInput = document.getElementById("accessory-input");
 const accessoryFileName = document.getElementById("accessory-file-name");
@@ -92,6 +93,7 @@ let skinBytes = null;
 /** @type {Uint8Array | null} */
 let accessoryBytes = null;
 let elytraOverridden = false;
+let outputBusy = false;
 
 function hasModel() {
   return characterId !== null;
@@ -120,8 +122,10 @@ function dressCharacter(skin, accessory) {
     const isNew = characterId === null;
     const id = isNew ? renderer.addCharacter(body, skinTypeSelect.value) : characterId;
     try {
-      if (!isNew) renderer.setCharacterSkin(id, body, skinTypeSelect.value);
-      if (!accessory) {
+      // A skin change keeps the existing equipment. An accessory change keeps the skin.
+      if (!isNew && skin !== skinBytes) {
+        renderer.setCharacterSkin(id, body, skinTypeSelect.value);
+      } else if (!accessory) {
         renderer.clearCharacterCape(id);
       } else if (selectAccessoryMode.value === "elytra") {
         renderer.setCharacterElytra(id, accessory);
@@ -150,8 +154,8 @@ function updateModelActiveState() {
   const active = hasModel();
   if (active) {
     resultHint.classList.add("hidden");
-    btnCopy.disabled = false;
-    btnExport.disabled = false;
+    btnCopy.disabled = outputBusy;
+    btnExport.disabled = outputBusy;
     inputSizeW.disabled = false;
     inputSizeH.disabled = false;
     resultDiv.style.cursor = "grab";
@@ -199,6 +203,7 @@ async function boot() {
     updatePlaybackControls();
     updateElytraAngleOutputs();
     cameraViewSelect.disabled = false;
+    fileInput.disabled = false;
     resultDiv.dataset.rendererReady = "true";
     console.log("Renderer ready");
     requestAnimationFrame(frame);
@@ -521,9 +526,11 @@ function syncBackground() {
 }
 
 // ---- Background image / panorama ----
+let backgroundRequest = 0;
 
 /** Remove the background image/panorama and reset the related UI state. */
 function clearBackgroundImage() {
+  backgroundRequest++;
   if (renderer) renderer.clearBackground();
   inputBgImage.value = "";
   inputBgPanorama.value = "";
@@ -532,50 +539,31 @@ function clearBackgroundImage() {
   selectBgFit.disabled = true;
 }
 
-async function readFileBytes(file) {
-  const buffer = await file.arrayBuffer();
-  return new Uint8Array(buffer);
-}
-
-function showBackgroundStatus(kind, name) {
-  const text = `${kind}: ${name}`;
-  bgStatus.textContent = text;
+async function loadBackground(input) {
+  const file = input.files?.[0];
+  if (!renderer || !file) return;
+  input.value = "";
+  const request = ++backgroundRequest;
+  const panorama = input === inputBgPanorama;
+  const kind = panorama ? "Panorama" : "Background image";
+  // Clear must also cancel the first selection while its bytes are still being read.
   btnBgClear.disabled = false;
-}
-
-async function setBackgroundImageFromFile(file) {
-  if (!renderer) return;
   try {
-    renderer.setBackgroundImage(await readFileBytes(file));
-    selectBgFit.disabled = false;
-    showBackgroundStatus("Background image", file.name);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (request !== backgroundRequest) return;
+    if (panorama) renderer.setPanorama(bytes);
+    else renderer.setBackgroundImage(bytes);
+    selectBgFit.disabled = panorama;
+    bgStatus.textContent = `${kind}: ${file.name}`;
   } catch (err) {
-    console.error("Failed to load background image:", err);
-    bgStatus.textContent = `Failed to load background image: ${file.name}`;
+    if (request !== backgroundRequest) return;
+    console.error(`Failed to load ${kind.toLowerCase()}:`, err);
+    bgStatus.textContent = `Failed to load ${kind.toLowerCase()}: ${file.name}`;
   }
 }
 
-async function setPanoramaFromFile(file) {
-  if (!renderer) return;
-  try {
-    renderer.setPanorama(await readFileBytes(file));
-    selectBgFit.disabled = true;
-    showBackgroundStatus("Panorama", file.name);
-  } catch (err) {
-    console.error("Failed to load panorama:", err);
-    bgStatus.textContent = `Failed to load panorama: ${file.name}`;
-  }
-}
-
-inputBgImage.addEventListener("change", () => {
-  const file = inputBgImage.files?.[0];
-  if (file) setBackgroundImageFromFile(file);
-});
-
-inputBgPanorama.addEventListener("change", () => {
-  const file = inputBgPanorama.files?.[0];
-  if (file) setPanoramaFromFile(file);
-});
+inputBgImage.addEventListener("change", () => loadBackground(inputBgImage));
+inputBgPanorama.addEventListener("change", () => loadBackground(inputBgPanorama));
 
 btnBgClear.addEventListener("click", () => {
   clearBackgroundImage();
@@ -603,84 +591,79 @@ function setFileLabel(el, name, tagText, tagClass) {
 }
 
 // ---- File picker ----
-fileInput.addEventListener("change", () => {
-  const file = fileInput.files?.[0];
-  if (!file) return;
+let skinRequest = 0;
 
-  if (!renderer) {
-    showError(
-      "Renderer not ready",
-      "Renderer is not initialized. Please ensure your browser supports WebGPU or WebGL2.",
+function applySkinFile(file, bytes) {
+  let report;
+  try {
+    report = inspectTexture(bytes);
+  } catch (err) {
+    // Inspection is optional. The renderer makes the final decision about the bytes.
+    console.debug("Texture inspection failed:", err);
+  }
+
+  if (report?.kind === "cape" || report?.kind === "elytra") {
+    const previousMode = selectAccessoryMode.value;
+    selectAccessoryMode.value = report.kind;
+    try {
+      applyAccessory(bytes);
+    } catch (err) {
+      selectAccessoryMode.value = previousMode;
+      throw err;
+    }
+    setFileLabel(
+      accessoryFileName,
+      file.name,
+      report.kind === "elytra" ? "Elytra" : "Cape",
+      "badge-cape",
     );
     return;
   }
 
-  fileName.textContent = file.name;
-  console.log("loading:", file.name);
+  // Commit the label only after the renderer accepts the skin.
+  dressCharacter(bytes, accessoryBytes);
+  if (report) {
+    const tag = report.canAutoUpgrade
+      ? "Legacy 64x32 (Auto 2x)"
+      : (report.isHd ? `HD (${report.hdScale}x)` : "Standard");
+    setFileLabel(fileName, file.name, tag, report.canAutoUpgrade ? "badge-warn" : "badge-skin");
+  } else {
+    fileName.textContent = file.name;
+  }
+  btnClearSkin?.classList.remove("hidden");
+  cameraViewSelect.value = "perspective";
+  customAngles = null;
+  renderer.frameCamera();
+  renderer.setCamera(180, 90, renderer.cameraZoom());
+  renderer.setPerspectiveView();
+}
 
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files?.[0];
+  if (!renderer || !file) return;
+  fileInput.value = ""; // Allow retrying the same file.
+  const request = ++skinRequest;
   const reader = new FileReader();
   reader.onload = () => {
-    if (!renderer) return;
-    const bytes = new Uint8Array(/** @type {ArrayBuffer} */ (reader.result));
-
-    let detectedKind = "skin_double_layer";
+    if (request !== skinRequest) return;
     try {
-      const rep = inspectTexture(bytes);
-      detectedKind = rep.kind;
-      console.log("Skin inspection report:", {
-        kind: rep.kind,
-        dimensions: `${rep.width}x${rep.height}`,
-        isHd: rep.isHd,
-        canAutoUpgrade: rep.canAutoUpgrade,
-        desc: rep.description,
-      });
-
-      // Mis-upload redirect: if user uploaded a cape/elytra into Skin picker,
-      // route it directly to accessory!
-      if (rep.kind === "cape" || rep.kind === "elytra") {
-        fileInput.value = "";
-        fileName.textContent = "";
-        accessoryFileName.textContent = "";
-        setFileLabel(
-          accessoryFileName,
-          file.name,
-          rep.kind === "elytra" ? "Elytra" : "Cape",
-          "badge-cape",
-        );
-        selectAccessoryMode.value = rep.kind === "elytra" ? "elytra" : "cape";
-        applyAccessory(bytes);
-        return;
-      }
-
-      // Format tag decoration
-      const tagText = rep.canAutoUpgrade
-        ? "Legacy 64x32 (Auto 2x)"
-        : (rep.isHd ? `HD (${rep.hdScale}x)` : "Standard");
-      const tagClass = rep.canAutoUpgrade ? "badge-warn" : "badge-skin";
-      setFileLabel(fileName, file.name, tagText, tagClass);
-    } catch (e) {
-      console.debug("Texture inspection failed:", e);
-      fileName.textContent = file.name;
+      applySkinFile(file, new Uint8Array(/** @type {ArrayBuffer} */ (reader.result)));
+      skinError.textContent = "";
+    } catch (err) {
+      console.error("Failed to apply texture:", err);
+      skinError.textContent = `Failed to load ${file.name}. Try another PNG.`;
     }
-
-    dressCharacter(bytes, accessoryBytes);
-    // Reset the camera to a front, framed view (the renderer re-frames and the view is chosen).
-    cameraViewSelect.value = "perspective";
-    customAngles = null;
-    renderer.frameCamera();
-    renderer.setCamera(180, 90, renderer.cameraZoom());
-    renderer.setPerspectiveView();
-    btnClearSkin?.classList.remove("hidden");
   };
   reader.onerror = () => {
-    fileName.textContent = "";
-    showError(`Failed to read ${file.name}.`, reader.error?.message);
+    if (request === skinRequest) skinError.textContent = `Failed to read ${file.name}. Try again.`;
   };
   reader.readAsArrayBuffer(file);
 });
 
 btnClearSkin?.addEventListener("click", () => {
   if (!renderer) return;
+  skinRequest++;
+  skinError.textContent = "";
   dressCharacter(null, accessoryBytes);
   fileInput.value = "";
   fileName.textContent = "";
@@ -846,19 +829,40 @@ canvas.addEventListener("wheel", (e) => {
   renderer.zoom(next / scale);
 }, { passive: false });
 
-// ---- Copy to Clipboard ----
-btnCopy.addEventListener("click", async () => {
-  if (!renderer || !hasModel()) return;
-  btnCopy.disabled = true;
-  btnCopy.textContent = "Copying…";
+// Use the chosen alpha only for the capture. Resume the preview before opening a picker
+// or waiting for clipboard permission, even when the renderer rejects the frame.
+async function captureForOutput(format) {
+  const w = Math.max(64, Math.min(4096, parseInt(inputSizeW.value, 10) || 800));
+  const h = Math.max(64, Math.min(4096, parseInt(inputSizeH.value, 10) || 600));
+  const { r, g, b, a } = backgroundColor();
+  const suspended = window.__eidolon_suspend_raf ?? false;
+  window.__eidolon_suspend_raf = true;
   try {
-    const w = Math.max(64, Math.min(4096, parseInt(inputSizeW.value, 10) || 800));
-    const h = Math.max(64, Math.min(4096, parseInt(inputSizeH.value, 10) || 600));
-    const { r, g, b, a } = backgroundColor();
     renderer.setBackground(r, g, b, a);
-    window.__eidolon_suspend_raf = true;
-    const pngBytes = await renderer.captureFrame(w, h, "png");
+    return await renderer.captureFrame(w, h, format);
+  } finally {
+    window.__eidolon_suspend_raf = suspended;
+    lastTimestamp = null;
     syncBackground();
+  }
+}
+
+function setOutputBusy(busy) {
+  outputBusy = busy;
+  updateModelActiveState();
+}
+
+// ---- Copy to Clipboard ----
+const copyLabel = btnCopy.querySelector("span");
+const copyIdleText = copyLabel.textContent;
+let copyReset;
+btnCopy.addEventListener("click", async () => {
+  if (!renderer || !hasModel() || outputBusy) return;
+  setOutputBusy(true);
+  clearTimeout(copyReset);
+  copyLabel.textContent = "Copying…";
+  try {
+    const pngBytes = await captureForOutput("png");
     const blob = new Blob([pngBytes], { type: "image/png" });
 
     if (!navigator.clipboard?.write) {
@@ -868,60 +872,33 @@ btnCopy.addEventListener("click", async () => {
     await navigator.clipboard.write([
       new ClipboardItem({ "image/png": blob }),
     ]);
-    btnCopy.textContent = "Copied!";
-    setTimeout(() => {
-      btnCopy.textContent = "Copy to Clipboard";
-    }, 2000);
+    copyLabel.textContent = "Copied!";
   } catch (e) {
     console.error("Copy to clipboard failed:", e);
-    btnCopy.textContent = "Failed";
-    setTimeout(() => {
-      btnCopy.textContent = "Copy to Clipboard";
-    }, 2000);
+    copyLabel.textContent = "Failed";
   } finally {
-    window.__eidolon_suspend_raf = false;
-    btnCopy.disabled = false;
+    setOutputBusy(false);
+    copyReset = setTimeout(() => {
+      copyLabel.textContent = copyIdleText;
+    }, 2000);
   }
 });
 
 // ---- Export ----
 btnExport.addEventListener("click", async () => {
-  if (!renderer || !hasModel()) return;
-  btnExport.disabled = true;
+  if (!renderer || !hasModel() || outputBusy) return;
+  const format = currentFormat;
+  setOutputBusy(true);
   if (btnExportText) {
     btnExportText.textContent = "Exporting…";
   } else {
     btnExport.textContent = "Exporting…";
   }
   try {
-    const w = Math.max(64, Math.min(4096, parseInt(inputSizeW.value, 10) || 800));
-    const h = Math.max(64, Math.min(4096, parseInt(inputSizeH.value, 10) || 600));
-    // Set true RGBA for export (supports transparency), then restore preview color.
-    const { r, g, b, a } = backgroundColor();
-    renderer.setBackground(r, g, b, a);
-    window.__eidolon_suspend_raf = true;
-    const bytes = await renderer.captureFrame(w, h, currentFormat);
-    syncBackground(); // restore preview-adapted color
-
-    const mimeMap = {
-      png: "image/png",
-      webp: "image/webp",
-      jpeg: "image/jpeg",
-    };
-    const extMap = {
-      png: "png",
-      webp: "webp",
-      jpeg: "jpg",
-    };
-    const descMap = {
-      png: "PNG Image",
-      webp: "WebP Image",
-      jpeg: "JPEG Image",
-    };
-
-    const mime = mimeMap[currentFormat] || "image/png";
-    const ext = extMap[currentFormat] || "png";
-    const desc = descMap[currentFormat] || "Image";
+    const bytes = await captureForOutput(format);
+    const mime = `image/${format}`;
+    const ext = format === "jpeg" ? "jpg" : format;
+    const desc = `${formatLabels[format]} Image`;
     const fileName = `rendered_skin.${ext}`;
 
     const blob = new Blob([bytes], { type: mime });
@@ -949,8 +926,7 @@ btnExport.addEventListener("click", async () => {
   } catch (e) {
     console.error("Export failed:", e);
   } finally {
-    window.__eidolon_suspend_raf = false;
-    btnExport.disabled = false;
+    setOutputBusy(false);
     setExportFormat(currentFormat);
   }
 });

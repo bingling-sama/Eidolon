@@ -1,0 +1,176 @@
+import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+const skin = readFileSync(new URL("../../../resources/bingling_sama.png", import.meta.url));
+const background = readFileSync(new URL("../../../resources/SSSSSteven.png", import.meta.url));
+const png = (name, buffer = skin) => ({ name, mimeType: "image/png", buffer });
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#result")).toHaveAttribute("data-renderer-ready", "true");
+});
+
+async function loadSkin(page) {
+  await page.locator("#file-input").setInputFiles(png("skin.png"));
+  await expect(page.locator("#btn-export")).toBeEnabled();
+}
+
+test("an export keeps its original encoder, name and MIME while the next format changes", async ({ page }) => {
+  await loadSkin(page);
+  await page.evaluate(() => {
+    const renderer = window.__eidolon_renderer;
+    const capture = renderer.captureFrame.bind(renderer);
+    const gate = new Promise(resolve => window.resumeCapture = resolve);
+    renderer.captureFrame = async (...args) => {
+      await gate;
+      return capture(...args);
+    };
+    window.saved = [];
+    window.showSaveFilePicker = async ({ suggestedName, types }) => ({
+      createWritable: async () => ({
+        write: async (blob) => {
+          const header = [...new Uint8Array(await blob.slice(0, 3).arrayBuffer())];
+          window.saved.push([suggestedName, blob.type, header, types[0]]);
+        },
+        close: async () => {},
+      }),
+    });
+  });
+  await page.locator("#btn-export").click();
+  await expect(page.locator("#btn-copy")).toBeDisabled();
+  await page.locator(".format-preset[data-format=\"jpeg\"]").click();
+  await page.evaluate(() => window.resumeCapture());
+  await expect(page.locator("#btn-export")).toBeEnabled();
+  await page.locator("#btn-export").click();
+  await expect(page.locator("#btn-export")).toBeEnabled();
+  expect(await page.evaluate(() => window.saved)).toEqual([
+    ["rendered_skin.png", "image/png", [137, 80, 78], {
+      description: "PNG Image",
+      accept: { "image/png": [".png"] },
+    }],
+    ["rendered_skin.jpg", "image/jpeg", [255, 216, 255], {
+      description: "JPEG Image",
+      accept: { "image/jpeg": [".jpg"] },
+    }],
+  ]);
+});
+
+test("failed copies and exports restore the preview color, animation and controls", async ({ page }) => {
+  await loadSkin(page);
+  await page.evaluate(() => {
+    const renderer = window.__eidolon_renderer;
+    const set = renderer.setBackground.bind(renderer);
+    window.colors = [];
+    renderer.setBackground = (...rgba) => {
+      window.colors.push(rgba);
+      set(...rgba);
+    };
+    renderer.captureFrame = async () => {
+      throw new Error("capture failed");
+    };
+  });
+  for (const id of ["btn-copy", "btn-export"]) {
+    await page.locator("#" + id).click();
+    await expect(page.locator("#btn-export")).toBeEnabled();
+    await expect(page.locator("#btn-copy")).toBeEnabled();
+    await expect(page.locator("#btn-copy svg")).toHaveCount(1);
+    const state = await page.evaluate(() => ({
+      colors: window.colors.splice(0),
+      suspended: window.__eidolon_suspend_raf,
+      time: window.__eidolon_renderer.animationTime(),
+    }));
+    expect(state.colors[0][3]).toBe(0);
+    expect(state.colors.at(-1)).toEqual([0.98, 0.98, 0.98, 1]);
+    expect(state.suspended).toBe(false);
+    await expect.poll(() => page.evaluate(() => window.__eidolon_renderer.animationTime()))
+      .toBeGreaterThan(state.time);
+  }
+});
+
+test("a rejected skin keeps the canvas and last successful skin through retries", async ({ page }) => {
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsArrayBuffer;
+    FileReader.prototype.readAsArrayBuffer = function(file) {
+      if (file.name === "unreadable.png") {
+        queueMicrotask(() => this.dispatchEvent(new ProgressEvent("error")));
+      } else {
+        read.call(this, file);
+      }
+    };
+    window.initialCanvas = document.querySelector("#result canvas");
+  });
+  const picker = page.locator("#file-input");
+  const error = page.locator("#skin-error");
+  const label = page.locator("#file-name");
+  const key = () =>
+    page.evaluate(() => JSON.parse(window.__eidolon_renderer.toSceneSpec()).characters[0].texture);
+  await picker.setInputFiles(png("unreadable.png"));
+  await expect(error).toContainText("unreadable.png");
+  await expect(page.locator("#btn-export")).toBeDisabled();
+  await expect(page.locator("#result-hint")).toBeVisible();
+  await loadSkin(page);
+  await expect(error).toBeEmpty();
+  const original = await key();
+  for (const file of [png("unreadable.png"), png("invalid.png", Buffer.from("invalid"))]) {
+    await picker.setInputFiles(file);
+    await expect(error).toContainText(file.name);
+    await expect(label).toContainText("skin.png");
+    await expect(page.locator("#btn-export")).toBeEnabled();
+    expect(await key()).toBe(original);
+  }
+  await picker.setInputFiles(png("retry.png"));
+  await expect(label).toContainText("retry.png");
+  await expect(error).toBeEmpty();
+  await expect(page.locator("#result canvas")).toHaveCount(1);
+  await expect(page.locator("#result canvas")).toBeVisible();
+  expect(
+    await page.evaluate(() => document.querySelector("#result canvas") === window.initialCanvas),
+  ).toBe(true);
+  expect(await key()).not.toBe(original);
+  await expect(page.locator("#btn-export")).toBeEnabled();
+});
+
+test("pending image reads cannot undo clear or overwrite a newer panorama", async ({ page }) => {
+  const image = page.locator("#input-bg-image");
+  const panorama = page.locator("#input-bg-panorama");
+  const clear = page.locator("#btn-bg-clear");
+  const fit = page.locator("#select-bg-fit");
+  const status = page.locator("#bg-status");
+  const current = () =>
+    page.evaluate(() => JSON.parse(window.__eidolon_renderer.toSceneSpec()).background);
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function() {
+      if (!this.name.startsWith("slow")) return read.call(this);
+      return new Promise((resolve, reject) => {
+        window.finishRead = async (fail) => {
+          if (fail) reject(new Error("stale read"));
+          else resolve(await read.call(this));
+        };
+      });
+    };
+  });
+  await image.setInputFiles(png("first.png", background));
+  await expect(fit).toBeEnabled();
+  await image.setInputFiles(png("slow-clear.png", background));
+  await clear.click();
+  await page.evaluate(() => window.finishRead(false));
+  await expect(status).toBeEmpty();
+  await expect(clear).toBeDisabled();
+  await expect(fit).toBeDisabled();
+  expect(await current()).toBeNull();
+
+  for (const fail of [false, true]) {
+    const name = "sky-" + fail + ".png";
+    await image.setInputFiles(png("slow-" + fail + ".png", background));
+    await panorama.setInputFiles(png(name, background));
+    await expect(status).toHaveText("Panorama: " + name);
+    const sky = await current();
+    expect(sky.panorama).toBeTruthy();
+    await page.evaluate(failed => window.finishRead(failed), fail);
+    await expect(status).toHaveText("Panorama: " + name);
+    await expect(clear).toBeEnabled();
+    await expect(fit).toBeDisabled();
+    expect(await current()).toEqual(sky);
+  }
+});
