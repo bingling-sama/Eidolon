@@ -5,6 +5,7 @@
   "scripts": {
     "release": "bash scripts/release.sh",
     "check:release-gate": "node --test scripts/release-gate.test.mjs",
+    "check:release-version": "node --test scripts/release-version.test.mjs",
     "format": "dprint fmt",
     "format:check": "dprint check",
     "build:wasm": "pnpm --filter @eidolonmc/wasm run build",

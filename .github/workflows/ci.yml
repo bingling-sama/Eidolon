@@ -38,6 +38,9 @@ jobs:
       - name: Check the release gate
         run: pnpm run check:release-gate
 
+      - name: Check release version derivation
+        run: pnpm run check:release-version
+
   rust-lint:
     name: Format & Clippy
     runs-on: ubuntu-latest
