@@ -498,12 +498,46 @@ impl LoadedScene {
         })
     }
 
-    /// Export the loaded scene back to a [`SceneSpec`], reflecting the current
-    /// camera framing.
+    /// Export the loaded scene back to a [`SceneSpec`], reflecting the current runtime state.
+    ///
+    /// Camera fields the source spec left unset stay unset (so a `None` camera still means
+    /// "auto-frame"), while fields the source *did* set are refreshed from the runtime camera.
+    /// Characters are re-emitted in runtime order with their current position, rotation,
+    /// visibility, and nametag; characters removed from the scene no longer appear.
     pub fn to_spec(&self) -> SceneSpec {
         let mut spec = self.source.clone();
-        spec.camera = Some(camera_to_spec(&self.scene.camera));
+        spec.camera = self
+            .source
+            .camera
+            .as_ref()
+            .map(|source| camera_to_spec(&self.scene.camera, source));
+        spec.characters = self.runtime_characters();
         spec
+    }
+
+    /// Rebuild the character list from the runtime scene. Each character keeps its source
+    /// texture/skin/animation/back-equipment/id, while position, rotation, visibility, and
+    /// nametag are taken from the live character. A character added beyond the source list has
+    /// no texture key to export, so it is skipped rather than producing a dangling reference.
+    fn runtime_characters(&self) -> Vec<CharacterSpec> {
+        self.scene
+            .iter()
+            .filter_map(|entry| {
+                let mut spec = self
+                    .source
+                    .characters
+                    .get(entry.id().raw() as usize)?
+                    .clone();
+                let character = entry.character();
+                spec.position = character.position;
+                spec.rotation = character.rotation;
+                spec.visibility = character.body_visibility;
+                spec.nametag = character.nametag.clone();
+                spec.nametag_see_through = character.nametag_see_through;
+                spec.animation = self.scene.preset(entry.id()).ok()?;
+                Some(spec)
+            })
+            .collect()
     }
 }
 
@@ -605,14 +639,17 @@ pub fn apply_camera_spec(camera: &mut Camera, spec: &CameraSpec) {
     }
 }
 
-fn camera_to_spec(camera: &Camera) -> CameraSpec {
+/// Build a [`CameraSpec`] for the runtime camera, keeping the source spec's field shape: a field
+/// the source left `None` stays `None` (so re-loading still auto-frames it), while a field the
+/// source set is refreshed from the runtime camera.
+fn camera_to_spec(camera: &Camera, source: &CameraSpec) -> CameraSpec {
     CameraSpec {
-        target: Some(camera.target),
-        yaw: Some(camera.yaw),
-        pitch: Some(camera.pitch),
-        zoom: Some(camera.zoom),
-        projection: Some(camera.projection),
-        view_preset: None,
+        target: source.target.map(|_| camera.target),
+        yaw: source.yaw.map(|_| camera.yaw),
+        pitch: source.pitch.map(|_| camera.pitch),
+        zoom: source.zoom.map(|_| camera.zoom),
+        projection: source.projection.map(|_| camera.projection),
+        view_preset: source.view_preset,
     }
 }
 

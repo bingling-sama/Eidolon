@@ -20,7 +20,7 @@ use std::path::Path;
 
 use eidolon_core::error::EidolonError;
 use eidolon_core::renderer::Renderer;
-use eidolon_core::spec::{CameraSpec, SceneSpec, TextureResolver};
+use eidolon_core::spec::{CameraSpec, LoadedScene, SceneSpec, TextureResolver};
 
 const CONTRACT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/contract");
 
@@ -94,6 +94,113 @@ fn partial_camera_spec_auto_frames_then_applies_yaw() {
     // explicit yaw.
     assert_ne!(scene.camera.zoom, 1.0, "camera should be auto-framed");
     assert_eq!(scene.camera.yaw, 200.0);
+}
+
+#[test]
+fn loaded_scene_to_spec_keeps_unset_camera_fields_and_reflects_runtime_state() {
+    let renderer = Renderer::new().expect("create headless renderer");
+
+    // A minimal spec (no camera, no back equipment) round-trips with its camera still unset, so
+    // re-loading it keeps auto-framing.
+    let minimal: SceneSpec = serde_json::from_str(&format!(
+        r#"{{
+            "viewport": {{ "width": 256, "height": 256 }},
+            "characters": [{{
+                "texture": "{}",
+                "skinType": "classic",
+                "animation": "idle",
+                "loopMode": "loop",
+                "visibility": {{
+                    "head": {{ "inner": true, "outer": true }},
+                    "body": {{ "inner": true, "outer": true }},
+                    "rightArm": {{ "inner": true, "outer": true }},
+                    "leftArm": {{ "inner": true, "outer": true }},
+                    "rightLeg": {{ "inner": true, "outer": true }},
+                    "leftLeg": {{ "inner": true, "outer": true }}
+                }},
+                "position": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0]
+            }}]
+        }}"#,
+        common::resource_str("bingling_sama.png")
+    ))
+    .unwrap();
+    let loaded = LoadedScene::from_spec(minimal, &renderer, &ResourceResolver).unwrap();
+    assert!(loaded.to_spec().camera.is_none());
+
+    // A two-character scene: move one character and remove the other, then export. The exported
+    // spec reflects the move and the removal, and keeps the source's external ids.
+    let two: SceneSpec = serde_json::from_str(&format!(
+        r#"{{
+            "viewport": {{ "width": 256, "height": 256 }},
+            "camera": {{ "yaw": 200.0 }},
+            "characters": [
+                {{
+                    "id": "steve",
+                    "texture": "{}",
+                    "skinType": "classic",
+                    "animation": "idle",
+                    "loopMode": "loop",
+                    "visibility": {{
+                        "head": {{ "inner": true, "outer": true }},
+                        "body": {{ "inner": true, "outer": true }},
+                        "rightArm": {{ "inner": true, "outer": true }},
+                        "leftArm": {{ "inner": true, "outer": true }},
+                        "rightLeg": {{ "inner": true, "outer": true }},
+                        "leftLeg": {{ "inner": true, "outer": true }}
+                    }},
+                    "position": [0.0, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0]
+                }},
+                {{
+                    "id": "alex",
+                    "texture": "{}",
+                    "skinType": "slim",
+                    "animation": "wave",
+                    "loopMode": "loop",
+                    "visibility": {{
+                        "head": {{ "inner": true, "outer": true }},
+                        "body": {{ "inner": true, "outer": true }},
+                        "rightArm": {{ "inner": true, "outer": true }},
+                        "leftArm": {{ "inner": true, "outer": true }},
+                        "rightLeg": {{ "inner": true, "outer": true }},
+                        "leftLeg": {{ "inner": true, "outer": true }}
+                    }},
+                    "position": [1.0, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0]
+                }}
+            ]
+        }}"#,
+        common::resource_str("bingling_sama.png"),
+        common::resource_str("bingling_sama.png")
+    ))
+    .unwrap();
+    let mut loaded = LoadedScene::from_spec(two, &renderer, &ResourceResolver).unwrap();
+
+    // Move the first character (id 0) and remove the second (id 1).
+    loaded
+        .scene
+        .get_mut(eidolon_core::scene::CharacterId::from_raw(0))
+        .unwrap()
+        .position = [5.0, 1.0, 2.0];
+    loaded
+        .scene
+        .remove_character(eidolon_core::scene::CharacterId::from_raw(1))
+        .unwrap();
+
+    let exported = loaded.to_spec();
+    assert_eq!(exported.characters.len(), 1);
+    assert_eq!(exported.characters[0].id.as_deref(), Some("steve"));
+    assert_eq!(exported.characters[0].position, [5.0, 1.0, 2.0]);
+
+    // The source named only yaw, so the exported camera keeps the other fields unset; yaw is the
+    // runtime value.
+    let camera = exported.camera.unwrap();
+    assert_eq!(camera.yaw, Some(200.0));
+    assert!(camera.pitch.is_none());
+    assert!(camera.zoom.is_none());
+    assert!(camera.projection.is_none());
+    assert!(camera.target.is_none());
 }
 
 fn reference() -> image::RgbaImage {

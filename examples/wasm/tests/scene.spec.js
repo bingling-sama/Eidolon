@@ -8,6 +8,10 @@ const skinPath = fileURLToPath(
 const capePath = fileURLToPath(
   new URL("../../../resources/Turtle_Cape.png", import.meta.url),
 );
+// 64×32 (2:1) skin atlas used as a background image in the fit tests.
+const backgroundPath = fileURLToPath(
+  new URL("../../../resources/SSSSSteven.png", import.meta.url),
+);
 
 /** Evaluate `body` in the page after giving it a renderer of its own in `window.__scene_test`. */
 async function withRenderer(page, body) {
@@ -27,6 +31,7 @@ async function withRenderer(page, body) {
   }, Array.from(fs.readFileSync(skinPath)));
   return page.evaluate(body, {
     cape: Array.from(fs.readFileSync(capePath)),
+    background: Array.from(fs.readFileSync(backgroundPath)),
   });
 }
 
@@ -308,7 +313,7 @@ test("a partial camera spec keeps auto-framing then applies preset and explicit 
   expect(result.overlaid.yaw).toBe(200);
 });
 
-test("removing a character keeps a shared registered texture for the others", async ({ page }) => {
+test("removing one character keeps a shared registered texture for the other", async ({ page }) => {
   const result = await withRenderer(page, () => {
     const { renderer, skin } = window.__scene_test;
     renderer.registerTexture("shared", skin);
@@ -328,29 +333,62 @@ test("removing a character keeps a shared registered texture for the others", as
       position: [0, 0, 0],
       rotation: [0, 0, 0],
     });
-    const spec = {
+    renderer.loadScene({
       viewport: { width: 200, height: 150 },
       characters: [character("shared"), character("shared")],
-    };
-    renderer.loadScene(spec);
+    });
 
     // Removing one character must not evict the "shared" key the other still references.
     const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
     renderer.removeCharacter(Number(ids[0]));
     renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
-    const afterRemoval = renderer.getCharacterCount();
+    const remaining = JSON.parse(renderer.toSceneSpec()).characters;
 
-    // Replacing one character's skin with a fresh (unregistered) texture keeps the other intact,
-    // and the remaining character still resolves "shared".
-    renderer.setCharacterSkin(Number(ids[1]), skin, "classic");
-    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
-    const afterSkinSwap = renderer.getCharacterCount();
-
-    return { afterRemoval, afterSkinSwap };
+    return { count: renderer.getCharacterCount(), texture: remaining[0].texture };
   });
 
-  expect(result.afterRemoval).toBe(1);
-  expect(result.afterSkinSwap).toBe(1);
+  expect(result.count).toBe(1);
+  expect(result.texture).toBe("shared");
+});
+
+test("replacing one character's skin keeps the other's shared texture", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    renderer.registerTexture("shared", skin);
+    const character = (texture) => ({
+      texture,
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+    });
+    renderer.loadScene({
+      viewport: { width: 200, height: 150 },
+      characters: [character("shared"), character("shared")],
+    });
+
+    // Replace only one character's skin with a fresh (unregistered) texture. The other keeps
+    // referencing "shared", so the round-trip still resolves for both.
+    const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
+    renderer.setCharacterSkin(Number(ids[1]), skin, "classic");
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const characters = JSON.parse(renderer.toSceneSpec()).characters;
+
+    return { count: renderer.getCharacterCount(), textures: characters.map((c) => c.texture) };
+  });
+
+  expect(result.count).toBe(2);
+  // Exactly one character still references the shared registered key.
+  expect(result.textures.filter((t) => t === "shared")).toHaveLength(1);
 });
 
 test("a failed equipment replacement keeps the previous cape and its texture", async ({ page }) => {
@@ -401,4 +439,258 @@ test("a failed equipment replacement keeps the previous cape and its texture", a
   expect(result.backEquipment.kind).toBe("cape");
   expect(result.backEquipment.texture).toBe("cape:good");
   expect(result.count).toBe(1);
+});
+
+test("generated texture keys avoid caller-registered keys", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    // Reserve an internal-looking key, then add a character. The generated key must skip "skin:0"
+    // instead of overwriting the caller's bytes.
+    renderer.registerTexture("skin:0", skin);
+    const id = renderer.addCharacter(skin, "classic");
+    const texture = JSON.parse(renderer.toSceneSpec()).characters.find(
+      (c) => c.id === String(id),
+    ).texture;
+    // The caller's "skin:0" is still the registered skin: a scene naming it loads and renders.
+    renderer.registerTexture("shared", skin);
+    renderer.loadScene({
+      viewport: { width: 200, height: 150 },
+      characters: [{
+        texture: "skin:0",
+        skinType: "classic",
+        animation: "idle",
+        loopMode: "loop",
+        visibility: {
+          head: { inner: true, outer: true },
+          body: { inner: true, outer: true },
+          rightArm: { inner: true, outer: true },
+          leftArm: { inner: true, outer: true },
+          rightLeg: { inner: true, outer: true },
+          leftLeg: { inner: true, outer: true },
+        },
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+      }],
+    });
+    return { generated: texture, registeredSurvived: renderer.getCharacterCount() === 1 };
+  });
+
+  expect(result.generated).not.toBe("skin:0");
+  expect(result.registeredSurvived).toBe(true);
+});
+
+test("a shared internal key survives removing one character", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    const character = (texture) => ({
+      texture,
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+    });
+    // Both characters name the same renderer-generated key obtained from a prior toSceneSpec.
+    renderer.addCharacter(skin, "classic");
+    const internalKey = JSON.parse(renderer.toSceneSpec()).characters[0].texture;
+    renderer.loadScene({
+      viewport: { width: 200, height: 150 },
+      characters: [character(internalKey), character(internalKey)],
+    });
+
+    // Removing one must not drop the shared internal key the other still references.
+    const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
+    renderer.removeCharacter(Number(ids[0]));
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const remaining = JSON.parse(renderer.toSceneSpec()).characters;
+    return {
+      count: renderer.getCharacterCount(),
+      sharedSurvived: remaining.length === 1 && remaining[0].texture === internalKey,
+    };
+  });
+
+  expect(result.count).toBe(1);
+  expect(result.sharedSurvived).toBe(true);
+});
+
+test("a shared internal key survives re-skinning one character", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    const character = (texture) => ({
+      texture,
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+    });
+    // Both characters name the same renderer-generated internal key.
+    renderer.addCharacter(skin, "classic");
+    const internalKey = JSON.parse(renderer.toSceneSpec()).characters[0].texture;
+    renderer.loadScene({
+      viewport: { width: 200, height: 150 },
+      characters: [character(internalKey), character(internalKey)],
+    });
+
+    // Re-skin only one character with fresh bytes; the other still references the shared key.
+    const ids = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id);
+    renderer.setCharacterSkin(Number(ids[1]), skin, "classic");
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const textures = JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.texture);
+
+    return {
+      count: renderer.getCharacterCount(),
+      sharedSurvived: textures.filter((t) => t === internalKey).length === 1,
+    };
+  });
+
+  expect(result.count).toBe(2);
+  expect(result.sharedSurvived).toBe(true);
+});
+
+test("external ids and nametag see-through survive a load/export round-trip", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    renderer.registerTexture("skin:steve", skin);
+    renderer.registerTexture("skin:alex", skin);
+    const character = (id, seeThrough) => ({
+      id,
+      texture: id === "steve" ? "skin:steve" : "skin:alex",
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      nametag: id.toUpperCase(),
+      nametagSeeThrough: seeThrough,
+    });
+    renderer.loadScene({
+      viewport: { width: 200, height: 150 },
+      characters: [character("steve", true), character("alex", false)],
+    });
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const afterRoundtrip = JSON.parse(renderer.toSceneSpec()).characters;
+    const byId = Object.fromEntries(afterRoundtrip.map((c) => [c.id, c]));
+
+    // Removing the first character (runtime id 0) keeps the second's external id intact.
+    renderer.removeCharacter(0);
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const afterRemoval = JSON.parse(renderer.toSceneSpec()).characters;
+
+    return {
+      ids: afterRoundtrip.map((c) => c.id).sort(),
+      steve: byId.steve,
+      alex: byId.alex,
+      remaining: afterRemoval.map((c) => c.id),
+    };
+  });
+
+  expect(result.ids).toEqual(["alex", "steve"]);
+  expect(result.steve.nametag).toBe("STEVE");
+  expect(result.steve.nametagSeeThrough).toBe(true);
+  expect(result.alex.nametag).toBe("ALEX");
+  expect(result.alex.nametagSeeThrough).toBe(false);
+  expect(result.remaining).toEqual(["alex"]);
+});
+
+test("setCamera rejects an out-of-range zoom and keeps the previous camera", async ({ page }) => {
+  const result = await withRenderer(page, () => {
+    const { renderer, skin } = window.__scene_test;
+    renderer.addCharacter(skin, "classic");
+    renderer.setCamera(180, 90, 1);
+    const before = JSON.parse(renderer.toSceneSpec()).camera;
+
+    const rejected = [];
+    for (const zoom of [0.09, 20]) {
+      try {
+        renderer.setCamera(180, 90, zoom);
+        rejected.push({ zoom, error: null });
+      } catch (error) {
+        rejected.push({ zoom, error: String(error) });
+      }
+    }
+    const after = JSON.parse(renderer.toSceneSpec()).camera;
+
+    // A legal zoom still round-trips through loadScene.
+    renderer.setCamera(180, 90, 10);
+    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+    const ten = JSON.parse(renderer.toSceneSpec()).camera.zoom;
+
+    return { before, after, rejected, ten };
+  });
+
+  expect(result.rejected.every((r) => r.error !== null)).toBe(true);
+  expect(result.after.zoom).toBe(1);
+  expect(result.after.yaw).toBe(180);
+  expect(result.ten).toBe(10);
+});
+
+test("a loaded background image keeps its spec fit", async ({ page }) => {
+  const result = await withRenderer(page, async (args) => {
+    const { renderer, skin } = window.__scene_test;
+    renderer.registerTexture("bg:two-to-one", new Uint8Array(args.background));
+    renderer.registerTexture("skin:bg", skin);
+    const character = {
+      texture: "skin:bg",
+      skinType: "classic",
+      animation: "idle",
+      loopMode: "loop",
+      visibility: {
+        head: { inner: true, outer: true },
+        body: { inner: true, outer: true },
+        rightArm: { inner: true, outer: true },
+        leftArm: { inner: true, outer: true },
+        rightLeg: { inner: true, outer: true },
+        leftLeg: { inner: true, outer: true },
+      },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+    };
+    const frames = {};
+    for (const fit of ["contain", "cover", "stretch"]) {
+      renderer.loadScene({
+        viewport: { width: 200, height: 200 },
+        background: { image: { texture: "bg:two-to-one", fit } },
+        characters: [character],
+      });
+      frames[fit] = {
+        exported: JSON.parse(renderer.toSceneSpec()).background.image.fit,
+        shot: await renderer.captureFrame(200, 200, "png").then((b) => b.join()),
+      };
+    }
+    return frames;
+  });
+
+  // The spec fit is preserved verbatim for each mode.
+  expect(result.contain.exported).toBe("contain");
+  expect(result.cover.exported).toBe("cover");
+  expect(result.stretch.exported).toBe("stretch");
+  // Different fit modes actually frame differently on a square canvas with a 2:1 image.
+  expect(result.contain.shot === result.cover.shot).toBe(false);
+  expect(result.contain.shot === result.stretch.shot).toBe(false);
+  expect(result.cover.shot === result.stretch.shot).toBe(false);
 });

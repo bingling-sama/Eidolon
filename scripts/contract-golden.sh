@@ -47,7 +47,7 @@ echo "cli: pixel-identical"
 # 2) Server: `POST /scene/render` with the fixture body. Start it against the
 #    repo `resources/` directory so the texture ref resolves to the bundled skin.
 SERVER_WORK="$(mktemp -d)"
-cargo run -q -p eidolon-server \
+cargo run -q -p eidolon-server -- \
   --port 8787 \
   --texture-dir "$ROOT/resources" \
   >"$SERVER_WORK/server.log" 2>&1 &
@@ -60,6 +60,11 @@ for _ in $(seq 1 50); do
   if curl -fsS "$BASE_URL/health" >/dev/null 2>&1; then break; fi
   sleep 0.2
 done
+if ! curl -fsS "$BASE_URL/health" >/dev/null 2>&1; then
+  echo "error: server did not become healthy; server log follows" >&2
+  cat "$SERVER_WORK/server.log" >&2
+  exit 1
+fi
 curl -fsS -X POST "$BASE_URL/scene/render" \
   -H 'content-type: application/json' \
   --data-binary "@$FIXTURE" \

@@ -8,6 +8,7 @@ use eidolon_core::background::BackgroundFit;
 use eidolon_core::camera::{Projection, ViewPreset};
 use eidolon_core::character::Character;
 use eidolon_core::error::EidolonError;
+use eidolon_core::limits::ZOOM_RANGE;
 use eidolon_core::renderer::Renderer;
 use eidolon_core::scene::CharacterId;
 use eidolon_core::spec::{
@@ -87,9 +88,16 @@ pub struct CanvasRenderer {
     /// in several characters, so they are never reclaimed by character mutation; only the
     /// renderer-generated keys (from `addCharacter` / `setCharacterSkin` / equipment) are.
     registered_keys: HashSet<TextureRef>,
+    /// Reference count per renderer-generated key (caller-registered keys are never counted).
+    /// Bytes are dropped only when the count reaches zero, so a key still used by another
+    /// character survives a removal or skin/equipment swap.
+    refcounts: HashMap<TextureRef, usize>,
     next_texture: u64,
     skin_keys: HashMap<CharacterId, String>,
     equipment_keys: HashMap<CharacterId, (String, BackEquipmentKind)>,
+    /// Caller-supplied `SceneSpec` ids, keyed by runtime [`CharacterId`]. `toSceneSpec` exports
+    /// these in place of the runtime handle so external ids survive a load/export round-trip.
+    external_ids: HashMap<CharacterId, String>,
     background: Option<BackgroundRecord>,
 }
 
@@ -106,9 +114,11 @@ impl CanvasRenderer {
             scene: CanvasScene::new(canvas_size),
             textures: HashMap::new(),
             registered_keys: HashSet::new(),
+            refcounts: HashMap::new(),
             next_texture: 0,
             skin_keys: HashMap::new(),
             equipment_keys: HashMap::new(),
+            external_ids: HashMap::new(),
             background: None,
         })
     }
@@ -145,11 +155,17 @@ impl CanvasRenderer {
         if let Some(spec_background) = &spec.background {
             background = Some(background_record_from_spec(spec_background));
             let loaded = background_from_spec(spec_background, &self.inner, &resolver)?;
+            // `set_background` re-applies the scene's default fit (cover), so sync the spec's own
+            // image fit first; otherwise a `contain`/`stretch` spec is silently redrawn as cover.
+            if let Some(image) = &spec_background.image {
+                next.set_background_fit(image.fit);
+            }
             next.set_background(Some(loaded));
         }
 
         let mut skin_keys = HashMap::new();
         let mut equipment_keys = HashMap::new();
+        let mut external_ids = HashMap::new();
         for spec_character in &spec.characters {
             let character = build_character(spec_character, &self.inner, &resolver)?;
             let id = next.add(character);
@@ -164,6 +180,9 @@ impl CanvasRenderer {
             if let Some(equipment) = &spec_character.back_equipment {
                 equipment_keys.insert(id, (equipment.texture.clone(), equipment.kind));
             }
+            if let Some(external) = &spec_character.id {
+                external_ids.insert(id, external.clone());
+            }
         }
 
         // Auto-framing happens as characters are added; only now overlay a camera spec so a
@@ -173,9 +192,28 @@ impl CanvasRenderer {
             apply_camera_spec(next.choose_camera(), camera_spec);
         }
 
+        // Swap the texture references. Acquire the new spec's keys before releasing the old
+        // scene's, so a renderer-generated key shared by both (e.g. a round-tripped toSceneSpec
+        // where two characters name the same internal key) is not dropped to zero mid-swap.
+        let old_skin_keys = std::mem::take(&mut self.skin_keys);
+        let old_equipment_keys = std::mem::take(&mut self.equipment_keys);
+        for key in skin_keys.values() {
+            self.acquire_texture(key);
+        }
+        for (key, _) in equipment_keys.values() {
+            self.acquire_texture(key);
+        }
+        for key in old_skin_keys.values() {
+            self.release_texture(key);
+        }
+        for (key, _) in old_equipment_keys.values() {
+            self.release_texture(key);
+        }
+
         self.scene = next;
         self.skin_keys = skin_keys;
         self.equipment_keys = equipment_keys;
+        self.external_ids = external_ids;
         self.background = background;
         Ok(())
     }
@@ -209,7 +247,7 @@ impl CanvasRenderer {
                 .get(&id)
                 .map(|(key, kind)| serde_json::json!({ "texture": key, "kind": kind.as_str() }));
             characters.push(serde_json::json!({
-                "id": id.to_string(),
+                "id": self.external_ids.get(&id).cloned().unwrap_or_else(|| id.to_string()),
                 "texture": skin_key,
                 "skinType": body.skin_type().as_str(),
                 "animation": posture.as_str(),
@@ -217,6 +255,7 @@ impl CanvasRenderer {
                 "visibility": serde_json::to_value(character.body_visibility).expect("serialize visibility"),
                 "backEquipment": back_equipment,
                 "nametag": character.nametag,
+                "nametagSeeThrough": character.nametag_see_through,
                 "position": [character.position[0], character.position[1], character.position[2]],
                 "rotation": [character.rotation[0], character.rotation[1], character.rotation[2]],
             }));
@@ -271,6 +310,7 @@ impl CanvasRenderer {
         let id = character_id(id);
         self.scene.remove(id)?;
         self.release_character_textures(id);
+        self.external_ids.remove(&id);
         log::info!("Removed character {id}");
         Ok(())
     }
@@ -281,6 +321,7 @@ impl CanvasRenderer {
         self.scene.clear();
         let skin_keys = std::mem::take(&mut self.skin_keys);
         let equipment_keys = std::mem::take(&mut self.equipment_keys);
+        self.external_ids.clear();
         for key in skin_keys.values() {
             self.release_texture(key);
         }
@@ -307,6 +348,8 @@ impl CanvasRenderer {
         let id = character_id(id);
         let skin_type = parse_skin_type(skin_type)?;
         let body = self.inner.load_body_from_memory(skin_bytes, skin_type)?;
+        // Resolve the character before staging any bytes, so an unknown id leaves state intact.
+        self.scene.character_mut(id)?;
         if let Some(old_key) = self.skin_keys.remove(&id) {
             self.release_texture(&old_key);
         }
@@ -692,13 +735,24 @@ impl CanvasRenderer {
         self.scene.frame_camera();
     }
 
-    /// Set camera orbit without changing its projection or target. `yaw`/`pitch` in degrees, `zoom` > 0 (higher = closer).
+    /// Set camera orbit without changing its projection or target. `yaw`/`pitch` in degrees,
+    /// `zoom` in 0.1–10 (higher = closer). An out-of-range or non-finite value is rejected and
+    /// the camera is left unchanged, so this can never produce a camera `loadScene` would refuse.
     #[wasm_bindgen(js_name = setCamera)]
-    pub fn set_camera(&mut self, yaw: f32, pitch: f32, zoom: f32) {
+    pub fn set_camera(&mut self, yaw: f32, pitch: f32, zoom: f32) -> Result<(), WasmError> {
+        if !zoom.is_finite() || !ZOOM_RANGE.contains(&zoom) {
+            return Err(
+                EidolonError::invalid_value(format!("zoom must be within {ZOOM_RANGE:?}")).into(),
+            );
+        }
+        if !yaw.is_finite() || !pitch.is_finite() {
+            return Err(EidolonError::invalid_value("yaw and pitch must be finite").into());
+        }
         let camera = self.scene.choose_camera();
         camera.yaw = yaw;
         camera.pitch = pitch;
         camera.zoom = zoom;
+        Ok(())
     }
 
     /// Orbit the camera by a pointer drag `(dx right, dy down)` in pixels, clamped by core.
@@ -825,28 +879,60 @@ impl CanvasRenderer {
 }
 
 impl CanvasRenderer {
+    /// Stage a renderer-generated texture under a fresh key, returning the key. The key is chosen
+    /// so it never collides with an existing table entry (including a caller-registered key like
+    /// `skin:0`), and its reference count starts at one for the caller that is about to bind it.
     fn stage_texture(&mut self, prefix: &str, bytes: &[u8]) -> String {
-        let key = format!("{prefix}:{}", self.next_texture);
-        self.next_texture += 1;
+        let key = loop {
+            let candidate = format!("{prefix}:{}", self.next_texture);
+            self.next_texture += 1;
+            if !self.textures.contains_key(&candidate) {
+                break candidate;
+            }
+        };
         self.textures.insert(key.clone(), bytes.to_vec());
+        self.refcounts.insert(key.clone(), 1);
         key
     }
 
-    /// Reclaim the textures a character owned that were generated by this renderer. Keys the
-    /// caller registered with `registerTexture` are shared references and stay put, so removing
-    /// one character never breaks another that names the same key.
+    /// Record that a character now references `key`. Caller-registered keys are shared references
+    /// outside the refcount table, so only renderer-generated keys are tracked.
+    fn acquire_texture(&mut self, key: &str) {
+        if self.registered_keys.contains(key) {
+            return;
+        }
+        if let Some(count) = self.refcounts.get_mut(key) {
+            *count += 1;
+        }
+    }
+
+    /// Release one character's reference to `key`, dropping the bytes only when the last
+    /// renderer-generated reference is gone. Caller-registered keys are never dropped here.
+    fn release_texture(&mut self, key: &str) {
+        if self.registered_keys.contains(key) {
+            return;
+        }
+        let drop = match self.refcounts.get_mut(key) {
+            Some(count) => {
+                *count -= 1;
+                *count == 0
+            }
+            None => false,
+        };
+        if drop {
+            self.refcounts.remove(key);
+            self.textures.remove(key);
+        }
+    }
+
+    /// Reclaim the textures a character owned, releasing one reference to each key. Caller-
+    /// registered keys and keys still referenced by another character survive.
     fn release_character_textures(&mut self, id: CharacterId) {
         if let Some(key) = self.skin_keys.remove(&id) {
             self.release_texture(&key);
         }
         if let Some((key, _)) = self.equipment_keys.remove(&id) {
             self.release_texture(&key);
-        }
-    }
-
-    fn release_texture(&mut self, key: &str) {
-        if !self.registered_keys.contains(key) {
-            self.textures.remove(key);
         }
     }
 
