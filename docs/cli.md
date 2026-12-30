@@ -123,7 +123,6 @@ Example `scene.json`:
 
 ```json
 {
-  "$schema": "./schemas/scene.json",
   "camera": {
     "yaw": 200.0,
     "pitch": 80.0,
