@@ -67,7 +67,8 @@ pub fn load_scene(
     explicit_viewport: Option<(Option<u32>, Option<u32>)>,
 ) -> Result<LoadedScene, EidolonError> {
     let mut overrides = SpecOverrides::default();
-    overrides.viewport = explicit_viewport.map(|(width, height)| ViewportOverrides::new(width, height));
+    overrides.viewport =
+        explicit_viewport.map(|(width, height)| ViewportOverrides::new(width, height));
     overrides.camera = camera_overrides_from_args(args);
     overrides.background = background_spec_from_args(args);
 

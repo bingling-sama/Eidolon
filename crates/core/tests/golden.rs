@@ -87,8 +87,8 @@ fn partial_camera_spec_auto_frames_then_applies_yaw() {
     spec.camera = Some(camera);
 
     let renderer = Renderer::new().expect("create headless renderer");
-    let scene = eidolon_core::spec::build_scene(&spec, &renderer, &ResourceResolver)
-        .expect("build scene");
+    let scene =
+        eidolon_core::spec::build_scene(&spec, &renderer, &ResourceResolver).expect("build scene");
 
     // A partial camera spec must still auto-frame (zoom changes from the default), then apply the
     // explicit yaw.

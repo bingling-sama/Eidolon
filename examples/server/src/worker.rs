@@ -274,9 +274,8 @@ fn skinrendermc_camera(job: &SkinRenderMcJob, back: bool) -> Camera {
 }
 
 fn execute_skinrendermc(renderer: &Renderer, job: SkinRenderMcJob) -> RenderResult {
-    let mut scene =
-        eidolon_core::spec::build_scene_with(&job.spec, renderer, &job.textures, false)
-            .map_err(AppError::Core)?;
+    let mut scene = eidolon_core::spec::build_scene_with(&job.spec, renderer, &job.textures, false)
+        .map_err(AppError::Core)?;
     let id = scene
         .ids()
         .next()

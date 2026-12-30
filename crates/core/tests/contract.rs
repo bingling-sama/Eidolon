@@ -139,7 +139,9 @@ fn error_kinds_match_contract_fixture() {
     // No orphan keys on the fixture side either.
     for key in object.keys() {
         assert!(
-            ErrorKind::ALL.iter().any(|kind| kind.as_str() == key.as_str()),
+            ErrorKind::ALL
+                .iter()
+                .any(|kind| kind.as_str() == key.as_str()),
             "errors.json has an unknown key {key}"
         );
     }

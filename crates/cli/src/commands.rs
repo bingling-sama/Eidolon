@@ -274,9 +274,9 @@ pub(crate) fn report_to_json(report: &Report) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
     use eidolon_core::check::{CheckOptions, PixelRef, Severity as CheckSeverity};
     use eidolon_core::error::SurfaceError;
-    use clap::Parser;
 
     fn sample_path(name: &str) -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/")).join(name)
@@ -682,8 +682,7 @@ mod tests {
         argv.push("-o");
         argv.push(output_path.to_str().unwrap());
         argv.extend(flags);
-        let (skin, scene_config, output, viewport, scene, animation) =
-            render_args(&argv[..]);
+        let (skin, scene_config, output, viewport, scene, animation) = render_args(&argv[..]);
 
         let result = run_render(skin, scene_config, output, viewport, scene, animation);
 
@@ -702,8 +701,14 @@ mod tests {
         // No size flags: the config's own size wins (previously written as the 800×600 default).
         assert_eq!(render_config_dimensions((300, 200), &[]), (300, 200));
         // Single-sided overrides keep the other config side.
-        assert_eq!(render_config_dimensions((300, 200), &["--width", "400"]), (400, 200));
-        assert_eq!(render_config_dimensions((300, 200), &["--height", "240"]), (300, 240));
+        assert_eq!(
+            render_config_dimensions((300, 200), &["--width", "400"]),
+            (400, 200)
+        );
+        assert_eq!(
+            render_config_dimensions((300, 200), &["--height", "240"]),
+            (300, 240)
+        );
     }
 
     #[test]

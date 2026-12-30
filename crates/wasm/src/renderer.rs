@@ -864,7 +864,6 @@ impl CanvasRenderer {
         self.equipment_keys.insert(id, (key, kind));
         Ok(())
     }
-
 }
 
 /// Adapts the WASM texture table (key → bytes) to core's [`TextureResolver`].
@@ -872,9 +871,10 @@ struct TextureTableResolver<'a>(&'a TextureTable);
 
 impl TextureResolver for TextureTableResolver<'_> {
     fn resolve(&self, key: &TextureRef) -> Result<Vec<u8>, EidolonError> {
-        self.0.get(key).cloned().ok_or_else(|| {
-            EidolonError::not_found(format!("texture '{key}' is not registered"))
-        })
+        self.0
+            .get(key)
+            .cloned()
+            .ok_or_else(|| EidolonError::not_found(format!("texture '{key}' is not registered")))
     }
 }
 

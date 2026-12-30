@@ -171,7 +171,10 @@ mod tests {
     #[test]
     fn resolved_textures_trims_whitespace_on_lookup() {
         let textures = ResolvedTextures::with_texture_for_test("skin.png", vec![1, 2, 3]);
-        assert_eq!(textures.get(" skin.png ").map(Vec::as_slice), Some(&[1, 2, 3][..]));
+        assert_eq!(
+            textures.get(" skin.png ").map(Vec::as_slice),
+            Some(&[1, 2, 3][..])
+        );
         assert_eq!(
             textures.resolve(&" skin.png ".to_string()).unwrap(),
             vec![1, 2, 3]
