@@ -632,38 +632,29 @@ test("mixed explicit and omitted ids never produce duplicate exported ids", asyn
       position: [0, 0, 0],
       rotation: [0, 0, 0],
     });
-    const roundtrip = (characters) => {
+    const roundtrip = (characters, append = false) => {
       renderer.loadScene({ viewport: { width: 200, height: 150 }, characters });
-      renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
-      const out = JSON.parse(renderer.toSceneSpec()).characters;
-      return { count: renderer.getCharacterCount(), ids: out.map((c) => c.id) };
+      if (append) renderer.addCharacter(skin, "classic");
+      const ids = [];
+      for (let i = 0; i < 2; i++) {
+        renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+        ids.push(JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id ?? null));
+      }
+      return ids;
     };
 
     // First explicit "1", second omitted: export must not emit two "1".
-    const a = roundtrip([character("1"), character(undefined)]);
+    const explicitFirst = roundtrip([character("1"), character(undefined)]);
     // First omitted, second explicit "0".
-    const b = roundtrip([character(undefined), character("0")]);
+    const explicitLast = roundtrip([character(undefined), character("0")]);
     // Load an explicit "1", then addCharacter appends a fresh (omitted) id.
-    renderer.loadScene({
-      viewport: { width: 200, height: 150 },
-      characters: [character("1")],
-    });
-    renderer.addCharacter(skin, "classic");
-    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
-    const c = JSON.parse(renderer.toSceneSpec()).characters;
-    return { a, b, cIds: c.map((x) => x.id), cCount: renderer.getCharacterCount() };
+    const appended = roundtrip([character("1")], true);
+    return { explicitFirst, explicitLast, appended };
   });
 
-  // Each round-trip succeeds with the same character count and no duplicate explicit id.
-  expect(result.a.count).toBe(2);
-  expect(new Set(result.a.ids).size).toBe(result.a.ids.length);
-  expect(result.a.ids).toContain("1");
-  expect(result.b.count).toBe(2);
-  expect(new Set(result.b.ids).size).toBe(result.b.ids.length);
-  expect(result.b.ids).toContain("0");
-  expect(result.cCount).toBe(2);
-  expect(new Set(result.cIds).size).toBe(result.cIds.length);
-  expect(result.cIds).toContain("1");
+  expect(result.explicitFirst).toEqual([["1", null], ["1", null]]);
+  expect(result.explicitLast).toEqual([[null, "0"], [null, "0"]]);
+  expect(result.appended).toEqual(result.explicitFirst);
 });
 
 test("setCamera rejects an out-of-range zoom and keeps the previous camera", async ({ page }) => {
