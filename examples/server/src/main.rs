@@ -426,7 +426,7 @@ async fn shutdown_signal() {
 mod tests {
     use super::*;
     use crate::fetcher::TEST_CACHE;
-    use crate::test_fixtures::{encode_png, wrap_ico};
+    use crate::test_fixtures::{encode_png, wrap_ico, SKINRENDERMC_DIMENSIONS};
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -1125,6 +1125,66 @@ mod tests {
         assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
         let body: serde_json::Value = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap();
         assert_eq!(body["error"]["code"], "bad_request");
+    }
+
+    #[tokio::test]
+    async fn test_skinrendermc_http_png_and_embedded_image_sizes() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
+        async fn response_bytes(request: reqwest::RequestBuilder) -> axum::body::Bytes {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+        }
+
+        fn dimensions(png: &[u8]) -> (u32, u32) {
+            image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png)
+                .into_dimensions()
+                .expect("valid PNG header")
+        }
+
+        if eidolon_core::renderer::Renderer::new().is_err() {
+            return;
+        }
+
+        let base = serve(create_app(test_state(1), ServerConfig::default())).await;
+        let client = reqwest::Client::new();
+        let skin = encode_png(&image::DynamicImage::new_rgba8(64, 64));
+        let uri = format!("data:image/png;base64,{}", STANDARD.encode(skin));
+        for &(definition, width, height) in SKINRENDERMC_DIMENSIONS {
+            let definition = definition.to_string();
+            let query = serde_urlencoded::to_string([
+                ("skinUrl", uri.as_str()),
+                ("definition", definition.as_str()),
+            ])
+            .unwrap();
+            let get = |path: &str| response_bytes(client.get(format!("{base}/url/{path}?{query}")));
+            let json = get("json/all").await;
+            let all: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            for (view, expected) in [
+                ("front", (width, height)),
+                ("back", (width, height)),
+                ("both", (2 * width, height)),
+            ] {
+                let png = get(&format!("image/{view}")).await;
+                let embedded = STANDARD
+                    .decode(all[format!("{view}_b64")].as_str().unwrap())
+                    .unwrap();
+                for (source, bytes) in [("PNG", &png[..]), ("JSON", &embedded[..])] {
+                    assert_eq!(
+                        dimensions(bytes),
+                        expected,
+                        "{source} {view} at {definition}"
+                    );
+                }
+            }
+        }
     }
 
     #[tokio::test]

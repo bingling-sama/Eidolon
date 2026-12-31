@@ -1,6 +1,15 @@
-//! Shared byte-level fixtures for server tests: PNG encoding and ICO wrapping.
+//! Shared fixtures for server tests.
 
 use image::{DynamicImage, ImageFormat};
+
+/// Requested definition and expected single-view width and height, including the 3.5 cap.
+pub const SKINRENDERMC_DIMENSIONS: &[(f32, u32, u32)] = &[
+    (0.8, 280, 536),
+    (2.0, 700, 1340),
+    (3.2, 1120, 2144),
+    (3.5, 1225, 2345),
+    (10.0, 1225, 2345),
+];
 
 /// Encode an image as PNG bytes for tests.
 pub fn encode_png(img: &DynamicImage) -> Vec<u8> {
