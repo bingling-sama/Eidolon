@@ -515,6 +515,7 @@ async fn render_skinrendermc(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::SKINRENDERMC_DIMENSIONS;
 
     #[test]
     fn view_mode_parses_case_insensitively() {
@@ -526,20 +527,18 @@ mod tests {
 
     #[test]
     fn skinrendermc_dimensions_follow_definition() {
-        assert_eq!(single_dimensions(2.0), (700, 1340));
-        assert_eq!(both_dimensions(2.0), (1400, 1340));
         assert_eq!(single_dimensions(1.0), (350, 670));
-        // Clamped at the bottom and to the static-image ceiling, so large but legal
-        // definitions keep their aspect ratio (a 3.5x render is 1225×2345, not cropped to 2048).
-        assert_eq!(single_dimensions(0.8), (280, 536));
-        assert_eq!(single_dimensions(3.2), (1120, 2144));
-        assert_eq!(single_dimensions(3.5), (1225, 2345));
-        assert_eq!(both_dimensions(3.5), (2450, 2345));
-        // The definition is clamped to 0.8..=3.5, so an out-of-range value collapses to 3.5.
-        let (w, h) = single_dimensions(resolved_definition(Some(10.0)));
-        assert_eq!((w, h), (1225, 2345));
-        assert!(w <= MAX_IMAGE_DIMENSION);
-        assert!(h <= MAX_IMAGE_DIMENSION);
+        for &(definition, width, height) in SKINRENDERMC_DIMENSIONS {
+            let scale = resolved_definition(Some(definition));
+            let single = single_dimensions(scale);
+            assert_eq!(single, (width, height), "single at {definition}");
+            assert_eq!(
+                both_dimensions(scale),
+                (2 * width, height),
+                "both at {definition}"
+            );
+            assert!(single.0 <= MAX_IMAGE_DIMENSION && single.1 <= MAX_IMAGE_DIMENSION);
+        }
     }
 
     #[test]
