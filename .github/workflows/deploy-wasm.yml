@@ -30,31 +30,19 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Rust (WASM target)
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           targets: wasm32-unknown-unknown
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm
-          workspaces: |
+          cache-shared-key: wasm
+          cache-workspaces: |
             .
             examples/wasm
 
       - name: Install wasm-pack
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
+      - name: Setup pnpm and Node.js
+        uses: ./.github/actions/setup-pnpm-node
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -66,6 +54,12 @@ jobs:
         run: pnpm --filter eidolon-wasm-example run build
         env:
           BASE_URL: /Eidolon/
+
+      - name: Install Playwright Chromium with dependencies
+        run: pnpm --dir examples/wasm exec playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        run: pnpm --dir examples/wasm run test:e2e
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

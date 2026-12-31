@@ -1,0 +1,48 @@
+name: MSRV Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "examples/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/msrv.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "examples/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/msrv.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Blocking gate that proves the workspace still builds on the declared MSRV.
+  # Any dependency or source that requires a newer toolchain fails this check.
+  msrv-check:
+    name: MSRV Check (Rust 1.95)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install Rust 1.95 toolchain
+        uses: dtolnay/rust-toolchain@1.95
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-test
+
+      - name: Verify workspace builds on MSRV
+        run: cargo check --locked --workspace

@@ -3,6 +3,7 @@ name = "eidolon-cli"
 version.workspace = true
 description = "Minecraft skin renderer CLI"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true

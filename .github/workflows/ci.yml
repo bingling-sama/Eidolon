@@ -15,22 +15,59 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      wasm: ${{ steps.filter.outputs.wasm }}
+      release: ${{ steps.filter.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Filter changed paths
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          # On push to main, compare against the previous commit on the same branch.
+          base: ${{ github.ref }}
+          filters: |
+            rust:
+              - 'crates/**'
+              - 'examples/rust/**'
+              - 'examples/server/**'
+              - 'resources/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/ci.yml'
+            wasm:
+              - 'crates/wasm/**'
+              - 'crates/core/**'
+              - 'examples/wasm/**'
+              - 'resources/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.github/workflows/ci.yml'
+            release:
+              - 'scripts/**'
+              - 'Cargo.toml'
+              - 'package.json'
+              - '.github/workflows/**'
+
   release-gate-check:
     name: Release Gate Check
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.release == 'true'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
+      - name: Setup pnpm and Node.js
+        uses: ./.github/actions/setup-pnpm-node
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -43,17 +80,16 @@ jobs:
 
   rust-lint:
     name: Format & Clippy
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
         with:
           components: clippy
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
 
       - name: Check code formatting
         uses: dprint/check@v2
@@ -65,24 +101,19 @@ jobs:
 
   rust-test:
     name: Rust Tests (Headless wgpu)
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
         with:
-          shared-key: workspace-test
+          cache-shared-key: workspace-test
 
       - name: Install software graphics drivers
-        run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            libegl1 libegl-mesa0 libgbm1 libgl1 libglx-mesa0 libgl1-mesa-dri \
-            libosmesa6-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers
+        uses: ./.github/actions/install-graphics-drivers
 
       - name: Run cargo tests
         env:
@@ -98,6 +129,8 @@ jobs:
 
   camera-presets:
     name: Camera snapshots (Lavapipe)
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'))
     runs-on: ubuntu-24.04
     container: rust:1.100.1-trixie
     steps:
@@ -126,6 +159,8 @@ jobs:
 
   rust-check-cross:
     name: Rust Check (${{ matrix.os }})
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'))
     strategy:
       fail-fast: false
       matrix:
@@ -134,47 +169,112 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
 
       - name: Check workspace compilation
         run: cargo check --workspace
 
-  wasm-and-e2e:
-    name: WASM Build & Playwright E2E
+  feature-matrix:
+    name: Feature matrix checks
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'))
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: serde
+            features: "serde"
+          - name: webgl
+            features: "webgl"
+          - name: serde-webgl
+            features: "serde,webgl"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
+
+      - name: Check all features
+        run: cargo check --locked --workspace --all-features
+
+      - name: Check no-default-features
+        run: cargo check --locked -p eidolon-core --no-default-features
+
+      - name: Check features (${{ matrix.name }})
+        run: cargo check --locked -p eidolon-core --features ${{ matrix.features }}
+
+  rust-test-macos:
+    name: Rust Tests (macOS, soft gate)
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'))
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
+
+      - name: Run core library tests
+        run: cargo test --locked -p eidolon-core --lib
+
+  coverage:
+    name: Coverage (cargo-llvm-cov)
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Rust (WASM target)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
+        with:
+          components: llvm-tools-preview
+
+      - name: Install software graphics drivers
+        uses: ./.github/actions/install-graphics-drivers
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Run coverage
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 1
+          MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
+        run: cargo llvm-cov --workspace --tests --codecov --output-path codecov.json
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          files: codecov.json
+          fail_ci_if_error: false
+
+  wasm-and-e2e:
+    name: WASM Build & Playwright E2E
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.wasm == 'true'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain and cache (WASM target)
+        uses: ./.github/actions/setup-rust
         with:
           targets: wasm32-unknown-unknown
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm
-          workspaces: |
+          cache-shared-key: wasm
+          cache-workspaces: |
             .
             examples/wasm
 
       - name: Install wasm-pack
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
+      - name: Setup pnpm and Node.js
+        uses: ./.github/actions/setup-pnpm-node
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
