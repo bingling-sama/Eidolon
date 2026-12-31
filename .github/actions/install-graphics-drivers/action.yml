@@ -1,0 +1,13 @@
+name: Install software graphics drivers
+description: Install Mesa/EGL/GLX/Vulkan software rendering drivers for headless GPU-less CI runs.
+
+runs:
+  using: composite
+  steps:
+    - name: Install software graphics drivers
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          libegl1 libegl-mesa0 libgbm1 libgl1 libglx-mesa0 libgl1-mesa-dri \
+          libosmesa6-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers

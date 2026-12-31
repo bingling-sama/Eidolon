@@ -1,0 +1,40 @@
+name: Setup Rust toolchain and cache
+description: Install the stable Rust toolchain and configure Cargo dependency caching.
+
+inputs:
+  components:
+    description: Comma-separated list of rustup components to install.
+    required: false
+    default: ''
+  targets:
+    description: Comma-separated list of target triples to install.
+    required: false
+    default: ''
+  cache-shared-key:
+    description: Cache key shared across jobs, passed to rust-cache `shared-key`.
+    required: false
+    default: ''
+  cache-save-if:
+    description: Whether the cache should be saved, passed to rust-cache `save-if`.
+    required: false
+    default: 'true'
+  cache-workspaces:
+    description: Newline-separated Cargo workspaces to cache, passed to rust-cache `workspaces`.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
+
+    - name: Cache Cargo dependencies
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache-shared-key }}
+        save-if: ${{ inputs.cache-save-if }}
+        workspaces: ${{ inputs.cache-workspaces }}
