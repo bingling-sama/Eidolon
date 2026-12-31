@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   # Blocking scan for pull requests that touch a lockfile. Runs on pull_request
@@ -39,6 +38,9 @@ jobs:
     name: Daily Advisory Report (SARIF)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
