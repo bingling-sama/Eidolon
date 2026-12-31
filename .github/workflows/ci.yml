@@ -37,12 +37,15 @@ jobs:
           filters: |
             rust:
               - 'crates/**'
-              - 'examples/**'
+              - 'examples/rust/**'
+              - 'examples/server/**'
+              - 'resources/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
             wasm:
-              - 'crates/**'
+              - 'crates/wasm/**'
+              - 'crates/core/**'
               - 'examples/wasm/**'
               - 'resources/**'
               - 'package.json'
