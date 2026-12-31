@@ -1,0 +1,60 @@
+name: Security Scan
+
+on:
+  pull_request:
+    paths:
+      - "**/Cargo.lock"
+      - "**/pnpm-lock.yaml"
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  # Blocking scan for pull requests that touch a lockfile. Runs on pull_request
+  # and manual dispatch, but never on the scheduled advisory run.
+  fs-scan:
+    name: File System Scan (Blocking)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Run Trivy vulnerability scanner in fs mode
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+          ignore-unfixed: true
+
+  # Non-blocking advisory report on a daily cron. Emits SARIF and uploads it to
+  # code scanning; never fails the run, and never runs on pull_request.
+  daily-advisories:
+    name: Daily Advisory Report (SARIF)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Run Trivy vulnerability scanner in fs mode
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-results.sarif
+
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-results.sarif
