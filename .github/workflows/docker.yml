@@ -113,7 +113,7 @@ jobs:
           cache-to: type=gha,scope=eidolon-server,mode=max
 
       - name: Scan image for vulnerabilities (blocking)
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: eidolon-server:ci
