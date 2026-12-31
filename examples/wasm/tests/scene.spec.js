@@ -632,38 +632,45 @@ test("mixed explicit and omitted ids never produce duplicate exported ids", asyn
       position: [0, 0, 0],
       rotation: [0, 0, 0],
     });
-    const roundtrip = (characters) => {
+    const load = (characters) =>
       renderer.loadScene({ viewport: { width: 200, height: 150 }, characters });
-      renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
-      const out = JSON.parse(renderer.toSceneSpec()).characters;
-      return { count: renderer.getCharacterCount(), ids: out.map((c) => c.id) };
+    const snapshot = () => {
+      const spec = JSON.parse(renderer.toSceneSpec());
+      const count = renderer.getCharacterCount();
+      return { spec, state: { count, ids: spec.characters.map((c) => c.id) } };
+    };
+    const trackTwoReloads = () => {
+      const initial = snapshot();
+      renderer.loadScene(initial.spec);
+      const first = snapshot();
+      renderer.loadScene(first.spec);
+      const second = snapshot();
+      return {
+        initial: initial.state,
+        afterFirstReload: first.state,
+        afterSecondReload: second.state,
+      };
     };
 
-    // First explicit "1", second omitted: export must not emit two "1".
-    const a = roundtrip([character("1"), character(undefined)]);
-    // First omitted, second explicit "0".
-    const b = roundtrip([character(undefined), character("0")]);
-    // Load an explicit "1", then addCharacter appends a fresh (omitted) id.
-    renderer.loadScene({
-      viewport: { width: 200, height: 150 },
-      characters: [character("1")],
-    });
+    load([character("1"), character()]);
+    const explicitFirst = trackTwoReloads();
+    load([character(), character("0")]);
+    const explicitLast = trackTwoReloads();
+    load([character("1")]);
     renderer.addCharacter(skin, "classic");
-    renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
-    const c = JSON.parse(renderer.toSceneSpec()).characters;
-    return { a, b, cIds: c.map((x) => x.id), cCount: renderer.getCharacterCount() };
+    const appended = trackTwoReloads();
+    return { explicitFirst, explicitLast, appended };
   });
 
-  // Each round-trip succeeds with the same character count and no duplicate explicit id.
-  expect(result.a.count).toBe(2);
-  expect(new Set(result.a.ids).size).toBe(result.a.ids.length);
-  expect(result.a.ids).toContain("1");
-  expect(result.b.count).toBe(2);
-  expect(new Set(result.b.ids).size).toBe(result.b.ids.length);
-  expect(result.b.ids).toContain("0");
-  expect(result.cCount).toBe(2);
-  expect(new Set(result.cIds).size).toBe(result.cIds.length);
-  expect(result.cIds).toContain("1");
+  const expectStable = (history, ids) => {
+    const expected = { count: ids.length, ids };
+    expect(history.initial).toEqual(expected);
+    expect(history.afterFirstReload).toEqual(expected);
+    expect(history.afterSecondReload).toEqual(expected);
+  };
+  expectStable(result.explicitFirst, ["1", null]);
+  expectStable(result.explicitLast, [null, "0"]);
+  expectStable(result.appended, ["1", null]);
 });
 
 test("setCamera rejects an out-of-range zoom and keeps the previous camera", async ({ page }) => {
