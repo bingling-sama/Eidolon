@@ -3,6 +3,7 @@ name = "eidolon-wasm"
 version.workspace = true
 description = "WebAssembly bindings for Eidolon Minecraft skin renderer"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
