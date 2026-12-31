@@ -383,6 +383,12 @@
       color: var(--text-muted);
       font-style: italic;
     }
+    .asset-error {
+      color: #b42318;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .asset-error:empty { display: none; }
     .file-tag {
       font-size: 10px;
       font-weight: 600;
@@ -963,7 +969,8 @@
               <!-- Skin -->
               <div class="asset-row">
                 <span class="asset-badge">Skin</span>
-                <input id="file-input" type="file" accept="image/png">
+                <input id="file-input" type="file" accept="image/png" aria-describedby="skin-error"
+                  disabled>
                 <span class="file-name" id="file-name"></span>
                 <div class="asset-actions">
                   <label class="btn btn-secondary btn-compact" for="file-input">Choose</label>
@@ -971,6 +978,8 @@
                     title="Clear skin">Clear</button>
                 </div>
               </div>
+
+              <p id="skin-error" class="asset-error" role="alert"></p>
 
               <!-- Merged Cape / Elytra -->
               <div class="asset-row" id="accessory-row">
