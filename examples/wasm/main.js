@@ -93,7 +93,6 @@ let skinBytes = null;
 /** @type {Uint8Array | null} */
 let accessoryBytes = null;
 let elytraOverridden = false;
-let outputBusy = false;
 
 function hasModel() {
   return characterId !== null;
@@ -110,10 +109,12 @@ function blankSkin() {
 }
 
 /**
- * Put `skin` and `accessory` (PNG bytes or `null`) on the character, creating or removing it as
- * needed. The previous character stays when a texture is rejected.
+ * Supply one texture to replace it, or null to remove it. Keep the other texture unchanged.
+ * @param {{ skin: Uint8Array | null } | { accessory: Uint8Array | null }} change
  */
-function dressCharacter(skin, accessory) {
+function dressCharacter(change) {
+  const skin = "skin" in change ? change.skin : skinBytes;
+  const accessory = "accessory" in change ? change.accessory : accessoryBytes;
   if (!skin && !accessory) {
     renderer.clearCharacters();
     characterId = null;
@@ -122,8 +123,7 @@ function dressCharacter(skin, accessory) {
     const isNew = characterId === null;
     const id = isNew ? renderer.addCharacter(body, skinTypeSelect.value) : characterId;
     try {
-      // A skin change keeps the existing equipment. An accessory change keeps the skin.
-      if (!isNew && skin !== skinBytes) {
+      if (!isNew && "skin" in change) {
         renderer.setCharacterSkin(id, body, skinTypeSelect.value);
       } else if (!accessory) {
         renderer.clearCharacterCape(id);
@@ -154,8 +154,8 @@ function updateModelActiveState() {
   const active = hasModel();
   if (active) {
     resultHint.classList.add("hidden");
-    btnCopy.disabled = outputBusy;
-    btnExport.disabled = outputBusy;
+    btnCopy.disabled = false;
+    btnExport.disabled = false;
     inputSizeW.disabled = false;
     inputSizeH.disabled = false;
     resultDiv.style.cursor = "grab";
@@ -176,6 +176,8 @@ let playbackStart = 0;
 let customAngles = null;
 /** rAF bookkeeping for frame deltas. */
 let lastTimestamp = null;
+// Overlapping captures share the output background until the last one finishes.
+let activeCaptures = 0;
 
 // ---- Init ----
 async function boot() {
@@ -229,7 +231,7 @@ window.addEventListener("resize", resizeCanvas);
 
 // ---- rAF render loop ----
 function frame(timestamp) {
-  if (renderer && !window.__eidolon_suspend_raf) {
+  if (renderer && activeCaptures === 0 && !window.__eidolon_suspend_raf) {
     if (hasModel()) {
       const wasPlaying = renderer.animationPlaying();
       if (lastTimestamp != null) {
@@ -507,7 +509,7 @@ function backgroundColor() {
 }
 
 function syncBackground() {
-  if (!renderer) return;
+  if (!renderer || activeCaptures > 0) return;
   const { r, g, b, a } = backgroundColor();
   // Canvas may be opaque — composite against page background for preview.
   if (a < 0.01) {
@@ -591,7 +593,11 @@ function setFileLabel(el, name, tagText, tagClass) {
 }
 
 // ---- File picker ----
-let skinRequest = 0;
+function accessoryModeFor(kind) {
+  if (kind === "elytra") return "elytra";
+  if (kind === "cape") return "cape";
+  return null;
+}
 
 function applySkinFile(file, bytes) {
   let report;
@@ -602,10 +608,11 @@ function applySkinFile(file, bytes) {
     console.debug("Texture inspection failed:", err);
   }
 
-  if (report?.kind === "cape" || report?.kind === "elytra") {
+  const mode = accessoryModeFor(report?.kind);
+  if (mode) {
     fileInput.value = "";
     const previousMode = selectAccessoryMode.value;
-    selectAccessoryMode.value = report.kind;
+    selectAccessoryMode.value = mode;
     try {
       applyAccessory(bytes);
     } catch (err) {
@@ -615,14 +622,14 @@ function applySkinFile(file, bytes) {
     setFileLabel(
       accessoryFileName,
       file.name,
-      report.kind === "elytra" ? "Elytra" : "Cape",
+      mode === "elytra" ? "Elytra" : "Cape",
       "badge-cape",
     );
     return;
   }
 
   // Commit the label only after the renderer accepts the skin.
-  dressCharacter(bytes, accessoryBytes);
+  dressCharacter({ skin: bytes });
   if (report) {
     const tag = report.canAutoUpgrade
       ? "Legacy 64x32 (Auto 2x)"
@@ -642,10 +649,9 @@ function applySkinFile(file, bytes) {
 fileInput.addEventListener("change", () => {
   const file = fileInput.files?.[0];
   if (!renderer || !file) return;
-  const request = ++skinRequest;
   const reader = new FileReader();
   reader.onload = () => {
-    if (request !== skinRequest) return;
+    if (fileInput.files?.[0] !== file) return;
     try {
       applySkinFile(file, new Uint8Array(/** @type {ArrayBuffer} */ (reader.result)));
       skinError.textContent = "";
@@ -656,7 +662,7 @@ fileInput.addEventListener("change", () => {
     }
   };
   reader.onerror = () => {
-    if (request !== skinRequest) return;
+    if (fileInput.files?.[0] !== file) return;
     fileInput.value = "";
     skinError.textContent = `Failed to read ${file.name}. Try again.`;
   };
@@ -665,9 +671,8 @@ fileInput.addEventListener("change", () => {
 
 btnClearSkin?.addEventListener("click", () => {
   if (!renderer) return;
-  skinRequest++;
   skinError.textContent = "";
-  dressCharacter(null, accessoryBytes);
+  dressCharacter({ skin: null });
   fileInput.value = "";
   fileName.textContent = "";
   btnClearSkin.classList.add("hidden");
@@ -675,7 +680,7 @@ btnClearSkin?.addEventListener("click", () => {
 
 function applyAccessory(bytes) {
   if (!renderer) return;
-  dressCharacter(skinBytes, bytes);
+  dressCharacter({ accessory: bytes });
   btnUploadAccessory.classList.add("hidden");
   accessoryModeWrap.classList.remove("hidden");
 }
@@ -701,15 +706,11 @@ accessoryInput.addEventListener("change", () => {
           desc: report.description,
         });
 
-        const kindLabel = report.kind === "elytra" ? "Elytra" : "Cape";
+        const mode = accessoryModeFor(report.kind);
+        if (mode) selectAccessoryMode.value = mode;
+        const kindLabel = selectAccessoryMode.value === "elytra" ? "Elytra" : "Cape";
         const tagText = report.isHd ? `${kindLabel} (${report.hdScale}x HD)` : kindLabel;
         setFileLabel(accessoryFileName, file.name, tagText, "badge-cape");
-
-        if (report.kind === "elytra") {
-          selectAccessoryMode.value = "elytra";
-        } else if (report.kind === "cape") {
-          selectAccessoryMode.value = "cape";
-        }
       } catch (err) {
         console.debug("Texture inspection skipped:", err);
         accessoryFileName.textContent = file.name;
@@ -738,7 +739,7 @@ function clearAccessory() {
   accessoryFileName.textContent = "";
   btnUploadAccessory.classList.remove("hidden");
   accessoryModeWrap.classList.add("hidden");
-  if (renderer) dressCharacter(skinBytes, null);
+  if (renderer) dressCharacter({ accessory: null });
 }
 
 btnClearAccessory.addEventListener("click", clearAccessory);
@@ -838,21 +839,17 @@ async function captureForOutput(format) {
   const w = Math.max(64, Math.min(4096, parseInt(inputSizeW.value, 10) || 800));
   const h = Math.max(64, Math.min(4096, parseInt(inputSizeH.value, 10) || 600));
   const { r, g, b, a } = backgroundColor();
-  const suspended = window.__eidolon_suspend_raf ?? false;
-  window.__eidolon_suspend_raf = true;
+  activeCaptures++;
   try {
-    renderer.setBackground(r, g, b, a);
+    if (activeCaptures === 1) renderer.setBackground(r, g, b, a);
     return await renderer.captureFrame(w, h, format);
   } finally {
-    window.__eidolon_suspend_raf = suspended;
-    lastTimestamp = null;
-    syncBackground();
+    activeCaptures--;
+    if (activeCaptures === 0) {
+      lastTimestamp = null;
+      syncBackground();
+    }
   }
-}
-
-function setOutputBusy(busy) {
-  outputBusy = busy;
-  updateModelActiveState();
 }
 
 // ---- Copy to Clipboard ----
@@ -860,8 +857,8 @@ const copyLabel = btnCopy.querySelector("span");
 const copyIdleText = copyLabel.textContent;
 let copyReset;
 btnCopy.addEventListener("click", async () => {
-  if (!renderer || !hasModel() || outputBusy) return;
-  setOutputBusy(true);
+  if (!renderer || !hasModel()) return;
+  btnCopy.disabled = true;
   clearTimeout(copyReset);
   copyLabel.textContent = "Copying…";
   try {
@@ -880,7 +877,7 @@ btnCopy.addEventListener("click", async () => {
     console.error("Copy to clipboard failed:", e);
     copyLabel.textContent = "Failed";
   } finally {
-    setOutputBusy(false);
+    btnCopy.disabled = !hasModel();
     copyReset = setTimeout(() => {
       copyLabel.textContent = copyIdleText;
     }, 2000);
@@ -889,9 +886,9 @@ btnCopy.addEventListener("click", async () => {
 
 // ---- Export ----
 btnExport.addEventListener("click", async () => {
-  if (!renderer || !hasModel() || outputBusy) return;
+  if (!renderer || !hasModel()) return;
   const format = currentFormat;
-  setOutputBusy(true);
+  btnExport.disabled = true;
   if (btnExportText) {
     btnExportText.textContent = "Exporting…";
   } else {
@@ -929,7 +926,7 @@ btnExport.addEventListener("click", async () => {
   } catch (e) {
     console.error("Export failed:", e);
   } finally {
-    setOutputBusy(false);
+    btnExport.disabled = !hasModel();
     setExportFormat(currentFormat);
   }
 });

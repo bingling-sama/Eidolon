@@ -2,8 +2,9 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
 const skin = readFileSync(new URL("../../../resources/bingling_sama.png", import.meta.url));
+const cape = readFileSync(new URL("../../../resources/Turtle_Cape.png", import.meta.url));
 const background = readFileSync(new URL("../../../resources/SSSSSteven.png", import.meta.url));
-const png = (name, buffer = skin) => ({ name, mimeType: "image/png", buffer });
+const pngFilePayload = (name, buffer = skin) => ({ name, mimeType: "image/png", buffer });
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -11,7 +12,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function loadSkin(page) {
-  await page.locator("#file-input").setInputFiles(png("skin.png"));
+  await page.locator("#file-input").setInputFiles(pngFilePayload("skin.png"));
   await expect(page.locator("#btn-export")).toBeEnabled();
 }
 
@@ -37,7 +38,8 @@ test("an export keeps its original encoder, name and MIME while the next format 
     });
   });
   await page.locator("#btn-export").click();
-  await expect(page.locator("#btn-copy")).toBeDisabled();
+  await expect(page.locator("#btn-export")).toBeDisabled();
+  await expect(page.locator("#btn-copy")).toBeEnabled();
   await page.locator(".format-preset[data-format=\"jpeg\"]").click();
   await page.evaluate(() => window.resumeCapture());
   await expect(page.locator("#btn-export")).toBeEnabled();
@@ -76,12 +78,10 @@ test("failed copies and exports restore the preview color, animation and control
     await expect(page.locator("#btn-copy svg")).toHaveCount(1);
     const state = await page.evaluate(() => ({
       colors: window.colors.splice(0),
-      suspended: window.__eidolon_suspend_raf,
       time: window.__eidolon_renderer.animationTime(),
     }));
     expect(state.colors[0][3]).toBe(0);
     expect(state.colors.at(-1)).toEqual([0.98, 0.98, 0.98, 1]);
-    expect(state.suspended).toBe(false);
     await expect.poll(() => page.evaluate(() => window.__eidolon_renderer.animationTime()))
       .toBeGreaterThan(state.time);
   }
@@ -104,14 +104,17 @@ test("a rejected skin keeps the canvas and last successful skin through retries"
   const label = page.locator("#file-name");
   const key = () =>
     page.evaluate(() => JSON.parse(window.__eidolon_renderer.toSceneSpec()).characters[0].texture);
-  await picker.setInputFiles(png("unreadable.png"));
+  await picker.setInputFiles(pngFilePayload("unreadable.png"));
   await expect(error).toContainText("unreadable.png");
   await expect(page.locator("#btn-export")).toBeDisabled();
   await expect(page.locator("#result-hint")).toBeVisible();
   await loadSkin(page);
   await expect(error).toBeEmpty();
   const original = await key();
-  for (const file of [png("unreadable.png"), png("retry.png", Buffer.from("invalid"))]) {
+  for (const file of [
+    pngFilePayload("unreadable.png"),
+    pngFilePayload("retry.png", Buffer.from("invalid")),
+  ]) {
     await picker.setInputFiles(file);
     await expect(error).toContainText(file.name);
     await expect(picker).toHaveValue("");
@@ -119,7 +122,7 @@ test("a rejected skin keeps the canvas and last successful skin through retries"
     await expect(page.locator("#btn-export")).toBeEnabled();
     expect(await key()).toBe(original);
   }
-  await picker.setInputFiles(png("retry.png"));
+  await picker.setInputFiles(pngFilePayload("retry.png"));
   await expect(label).toContainText("retry.png");
   await expect(picker).toHaveValue(/retry\.png$/);
   await expect(error).toBeEmpty();
@@ -130,6 +133,27 @@ test("a rejected skin keeps the canvas and last successful skin through retries"
   ).toBe(true);
   expect(await key()).not.toBe(original);
   await expect(page.locator("#btn-export")).toBeEnabled();
+});
+
+test("changing a skin or cape preserves the other texture", async ({ page }) => {
+  const picker = page.locator("#file-input");
+  const character = () =>
+    page.evaluate(() => JSON.parse(window.__eidolon_renderer.toSceneSpec()).characters[0]);
+  await loadSkin(page);
+  const original = await character();
+  await page.locator("#select-accessory-mode").evaluate(select => select.value = "elytra");
+  await picker.setInputFiles(pngFilePayload("cape.png", cape));
+  await expect(page.locator("#accessory-file-name")).toContainText("cape.png");
+  await expect(page.locator("#select-accessory-mode")).toHaveValue("cape");
+  const equipped = await character();
+  expect(equipped.texture).toBe(original.texture);
+  expect(equipped.backEquipment.kind).toBe("cape");
+
+  await picker.setInputFiles(pngFilePayload("replacement.png"));
+  await expect(page.locator("#file-name")).toContainText("replacement.png");
+  const changed = await character();
+  expect(changed.texture).not.toBe(original.texture);
+  expect(changed.backEquipment).toEqual(equipped.backEquipment);
 });
 
 test("pending image reads cannot undo clear or overwrite a newer panorama", async ({ page }) => {
@@ -152,20 +176,22 @@ test("pending image reads cannot undo clear or overwrite a newer panorama", asyn
       });
     };
   });
-  await image.setInputFiles(png("first.png", background));
-  await expect(fit).toBeEnabled();
-  await image.setInputFiles(png("slow-clear.png", background));
-  await clear.click();
-  await page.evaluate(() => window.finishRead(false));
-  await expect(status).toBeEmpty();
-  await expect(clear).toBeDisabled();
-  await expect(fit).toBeDisabled();
-  expect(await current()).toBeNull();
+  for (const fail of [false, true]) {
+    await image.setInputFiles(pngFilePayload("first.png", background));
+    await expect(fit).toBeEnabled();
+    await image.setInputFiles(pngFilePayload("slow-clear.png", background));
+    await clear.click();
+    await page.evaluate(failed => window.finishRead(failed), fail);
+    await expect(status).toBeEmpty();
+    await expect(clear).toBeDisabled();
+    await expect(fit).toBeDisabled();
+    expect(await current()).toBeNull();
+  }
 
   for (const fail of [false, true]) {
     const name = "sky-" + fail + ".png";
-    await image.setInputFiles(png("slow-" + fail + ".png", background));
-    await panorama.setInputFiles(png(name, background));
+    await image.setInputFiles(pngFilePayload("slow-" + fail + ".png", background));
+    await panorama.setInputFiles(pngFilePayload(name, background));
     await expect(status).toHaveText("Panorama: " + name);
     const sky = await current();
     expect(sky.panorama).toBeTruthy();
