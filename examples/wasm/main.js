@@ -152,21 +152,11 @@ function dressCharacter(change) {
 
 function updateModelActiveState() {
   const active = hasModel();
-  if (active) {
-    resultHint.classList.add("hidden");
-    btnCopy.disabled = false;
-    btnExport.disabled = false;
-    inputSizeW.disabled = false;
-    inputSizeH.disabled = false;
-    resultDiv.style.cursor = "grab";
-  } else {
-    resultHint.classList.remove("hidden");
-    btnCopy.disabled = true;
-    btnExport.disabled = true;
-    inputSizeW.disabled = true;
-    inputSizeH.disabled = true;
-    resultDiv.style.cursor = "default";
-  }
+  resultHint.classList.toggle("hidden", active);
+  inputSizeW.disabled = !active;
+  inputSizeH.disabled = !active;
+  resultDiv.style.cursor = active ? "grab" : "default";
+  syncOutputButtons();
 }
 
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -176,8 +166,7 @@ let playbackStart = 0;
 let customAngles = null;
 /** rAF bookkeeping for frame deltas. */
 let lastTimestamp = null;
-// Overlapping captures share the output background until the last one finishes.
-let activeCaptures = 0;
+let pendingCapture = null;
 
 // ---- Init ----
 async function boot() {
@@ -231,7 +220,7 @@ window.addEventListener("resize", resizeCanvas);
 
 // ---- rAF render loop ----
 function frame(timestamp) {
-  if (renderer && activeCaptures === 0 && !window.__eidolon_suspend_raf) {
+  if (renderer && !pendingCapture && !window.__eidolon_suspend_raf) {
     if (hasModel()) {
       const wasPlaying = renderer.animationPlaying();
       if (lastTimestamp != null) {
@@ -508,8 +497,14 @@ function backgroundColor() {
   return { r, g, b, a };
 }
 
+// WASM borrows the renderer until captureFrame settles. Run background changes and
+// subsequent captures in click order, even when the previous capture failed.
+function afterCapture(action) {
+  return pendingCapture ? pendingCapture.then(action, action) : action();
+}
+
 function syncBackground() {
-  if (!renderer || activeCaptures > 0) return;
+  if (!renderer || pendingCapture) return;
   const { r, g, b, a } = backgroundColor();
   // Canvas may be opaque — composite against page background for preview.
   if (a < 0.01) {
@@ -533,7 +528,7 @@ let backgroundRequest = 0;
 /** Remove the background image/panorama and reset the related UI state. */
 function clearBackgroundImage() {
   backgroundRequest++;
-  if (renderer) renderer.clearBackground();
+  if (renderer) afterCapture(() => renderer.clearBackground());
   inputBgImage.value = "";
   inputBgPanorama.value = "";
   bgStatus.textContent = "";
@@ -552,11 +547,13 @@ async function loadBackground(input) {
   btnBgClear.disabled = false;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (request !== backgroundRequest) return;
-    if (panorama) renderer.setPanorama(bytes);
-    else renderer.setBackgroundImage(bytes);
-    selectBgFit.disabled = panorama;
-    bgStatus.textContent = `${kind}: ${file.name}`;
+    await afterCapture(() => {
+      if (request !== backgroundRequest) return;
+      if (panorama) renderer.setPanorama(bytes);
+      else renderer.setBackgroundImage(bytes);
+      selectBgFit.disabled = panorama;
+      bgStatus.textContent = `${kind}: ${file.name}`;
+    });
   } catch (err) {
     if (request !== backgroundRequest) return;
     console.error(`Failed to load ${kind.toLowerCase()}:`, err);
@@ -573,7 +570,8 @@ btnBgClear.addEventListener("click", () => {
 
 selectBgFit.addEventListener("change", () => {
   if (!renderer) return;
-  renderer.setBackgroundFit(selectBgFit.value);
+  const fit = selectBgFit.value;
+  afterCapture(() => renderer.setBackgroundFit(fit));
 });
 
 // Build "<span>name</span> <span class=file-tag ...>tag</span>" without
@@ -599,6 +597,12 @@ function accessoryModeFor(kind) {
   return null;
 }
 
+function setAccessoryLabel(name, mode, report) {
+  const label = mode === "elytra" ? "Elytra" : "Cape";
+  const tag = report.isHd ? `${label} (${report.hdScale}x HD)` : label;
+  setFileLabel(accessoryFileName, name, tag, "badge-cape");
+}
+
 function applySkinFile(file, bytes) {
   let report;
   try {
@@ -619,12 +623,7 @@ function applySkinFile(file, bytes) {
       selectAccessoryMode.value = previousMode;
       throw err;
     }
-    setFileLabel(
-      accessoryFileName,
-      file.name,
-      mode === "elytra" ? "Elytra" : "Cape",
-      "badge-cape",
-    );
+    setAccessoryLabel(file.name, mode, report);
     return;
   }
 
@@ -706,11 +705,9 @@ accessoryInput.addEventListener("change", () => {
           desc: report.description,
         });
 
-        const mode = accessoryModeFor(report.kind);
-        if (mode) selectAccessoryMode.value = mode;
-        const kindLabel = selectAccessoryMode.value === "elytra" ? "Elytra" : "Cape";
-        const tagText = report.isHd ? `${kindLabel} (${report.hdScale}x HD)` : kindLabel;
-        setFileLabel(accessoryFileName, file.name, tagText, "badge-cape");
+        const mode = accessoryModeFor(report.kind) ?? selectAccessoryMode.value;
+        selectAccessoryMode.value = mode;
+        setAccessoryLabel(file.name, mode, report);
       } catch (err) {
         console.debug("Texture inspection skipped:", err);
         accessoryFileName.textContent = file.name;
@@ -833,32 +830,53 @@ canvas.addEventListener("wheel", (e) => {
   renderer.zoom(next / scale);
 }, { passive: false });
 
-// Use the chosen alpha only for the capture. Resume the preview before opening a picker
-// or waiting for clipboard permission, even when the renderer rejects the frame.
+// Snapshot the controls before waiting. Only the renderer work is shared, never the
+// save dialog or clipboard permission prompt.
 async function captureForOutput(format) {
   const w = Math.max(64, Math.min(4096, parseInt(inputSizeW.value, 10) || 800));
   const h = Math.max(64, Math.min(4096, parseInt(inputSizeH.value, 10) || 600));
   const { r, g, b, a } = backgroundColor();
-  activeCaptures++;
+  const capture = afterCapture(async () => {
+    renderer.setBackground(r, g, b, a);
+    return renderer.captureFrame(w, h, format);
+  });
+  pendingCapture = capture;
   try {
-    if (activeCaptures === 1) renderer.setBackground(r, g, b, a);
-    return await renderer.captureFrame(w, h, format);
+    return await capture;
   } finally {
-    activeCaptures--;
-    if (activeCaptures === 0) {
+    if (pendingCapture === capture) {
+      pendingCapture = null;
       lastTimestamp = null;
       syncBackground();
     }
   }
 }
 
+function syncOutputButtons() {
+  for (const button of [btnCopy, btnExport]) {
+    button.disabled = !hasModel() || button.ariaBusy === "true";
+  }
+}
+
+function bindOutput(button, action) {
+  button.addEventListener("click", async () => {
+    if (!renderer || button.disabled) return;
+    button.ariaBusy = "true";
+    syncOutputButtons();
+    try {
+      await action();
+    } finally {
+      button.ariaBusy = null;
+      syncOutputButtons();
+    }
+  });
+}
+
 // ---- Copy to Clipboard ----
 const copyLabel = btnCopy.querySelector("span");
 const copyIdleText = copyLabel.textContent;
 let copyReset;
-btnCopy.addEventListener("click", async () => {
-  if (!renderer || !hasModel()) return;
-  btnCopy.disabled = true;
+bindOutput(btnCopy, async () => {
   clearTimeout(copyReset);
   copyLabel.textContent = "Copying…";
   try {
@@ -877,7 +895,6 @@ btnCopy.addEventListener("click", async () => {
     console.error("Copy to clipboard failed:", e);
     copyLabel.textContent = "Failed";
   } finally {
-    btnCopy.disabled = !hasModel();
     copyReset = setTimeout(() => {
       copyLabel.textContent = copyIdleText;
     }, 2000);
@@ -885,10 +902,8 @@ btnCopy.addEventListener("click", async () => {
 });
 
 // ---- Export ----
-btnExport.addEventListener("click", async () => {
-  if (!renderer || !hasModel()) return;
+bindOutput(btnExport, async () => {
   const format = currentFormat;
-  btnExport.disabled = true;
   if (btnExportText) {
     btnExportText.textContent = "Exporting…";
   } else {
@@ -926,7 +941,6 @@ btnExport.addEventListener("click", async () => {
   } catch (e) {
     console.error("Export failed:", e);
   } finally {
-    btnExport.disabled = !hasModel();
     setExportFormat(currentFormat);
   }
 });

@@ -6,18 +6,48 @@ const cape = readFileSync(new URL("../../../resources/Turtle_Cape.png", import.m
 const background = readFileSync(new URL("../../../resources/SSSSSteven.png", import.meta.url));
 const pngFilePayload = (name, buffer = skin) => ({ name, mimeType: "image/png", buffer });
 
-test.beforeEach(async ({ page }) => {
+async function openStudio(page) {
   await page.goto("/");
   await expect(page.locator("#result")).toHaveAttribute("data-renderer-ready", "true");
-});
+}
 
 async function loadSkin(page) {
   await page.locator("#file-input").setInputFiles(pngFilePayload("skin.png"));
   await expect(page.locator("#btn-export")).toBeEnabled();
 }
 
+test("the skin picker stays disabled until Studio is ready", async ({ page }) => {
+  const { promise: start, resolve: resume } = Promise.withResolvers();
+  await page.route("**/main.js*", async (route) => {
+    await start;
+    await route.continue();
+  });
+  await page.goto("/", { waitUntil: "commit" });
+  const picker = page.locator("#file-input");
+  await expect(picker).toBeDisabled();
+  resume();
+  await expect(page.locator("#result")).toHaveAttribute("data-renderer-ready", "true");
+  await expect(picker).toBeEnabled();
+});
+
+async function recordSaves(page) {
+  await page.evaluate(() => {
+    window.saved = [];
+    window.showSaveFilePicker = async ({ suggestedName, types }) => ({
+      createWritable: async () => ({
+        write: async (blob) => {
+          window.saved.push({ suggestedName, blob, options: types[0] });
+        },
+        close: async () => {},
+      }),
+    });
+  });
+}
+
 test("an export keeps its original encoder, name and MIME while the next format changes", async ({ page }) => {
+  await openStudio(page);
   await loadSkin(page);
+  await recordSaves(page);
   await page.evaluate(() => {
     const renderer = window.__eidolon_renderer;
     const capture = renderer.captureFrame.bind(renderer);
@@ -26,16 +56,6 @@ test("an export keeps its original encoder, name and MIME while the next format 
       await gate;
       return capture(...args);
     };
-    window.saved = [];
-    window.showSaveFilePicker = async ({ suggestedName, types }) => ({
-      createWritable: async () => ({
-        write: async (blob) => {
-          const header = [...new Uint8Array(await blob.slice(0, 3).arrayBuffer())];
-          window.saved.push([suggestedName, blob.type, header, types[0]]);
-        },
-        close: async () => {},
-      }),
-    });
   });
   await page.locator("#btn-export").click();
   await expect(page.locator("#btn-export")).toBeDisabled();
@@ -45,7 +65,13 @@ test("an export keeps its original encoder, name and MIME while the next format 
   await expect(page.locator("#btn-export")).toBeEnabled();
   await page.locator("#btn-export").click();
   await expect(page.locator("#btn-export")).toBeEnabled();
-  expect(await page.evaluate(() => window.saved)).toEqual([
+  const saved = await page.evaluate(() =>
+    Promise.all(window.saved.map(async ({ suggestedName, blob, options }) => {
+      const header = [...new Uint8Array(await blob.slice(0, 3).arrayBuffer())];
+      return [suggestedName, blob.type, header, options];
+    }))
+  );
+  expect(saved).toEqual([
     ["rendered_skin.png", "image/png", [137, 80, 78], {
       description: "PNG Image",
       accept: { "image/png": [".png"] },
@@ -57,8 +83,7 @@ test("an export keeps its original encoder, name and MIME while the next format 
   ]);
 });
 
-test("failed copies and exports restore the preview color, animation and controls", async ({ page }) => {
-  await loadSkin(page);
+async function recordBackground(page) {
   await page.evaluate(() => {
     const renderer = window.__eidolon_renderer;
     const set = renderer.setBackground.bind(renderer);
@@ -67,7 +92,56 @@ test("failed copies and exports restore the preview color, animation and control
       window.colors.push(rgba);
       set(...rgba);
     };
+  });
+}
+
+test("overlapping copy and export keep their own background even if the first capture fails", async ({ page }) => {
+  await openStudio(page);
+  await loadSkin(page);
+  const copy = page.locator("#btn-copy");
+  const save = page.locator("#btn-export");
+  const transparent = page.locator(".bg-swatch.transparent");
+  await transparent.click();
+  await recordSaves(page);
+  await recordBackground(page);
+  await page.evaluate(() => {
+    const renderer = window.__eidolon_renderer;
+    const capture = renderer.captureFrame.bind(renderer);
+    const gate = new Promise(resolve => window.finishCopy = resolve);
     renderer.captureFrame = async () => {
+      renderer.captureFrame = capture;
+      await gate;
+      window.copyColor = window.colors.at(-1);
+      throw new Error("copy failed");
+    };
+  });
+  await copy.click();
+  await expect(copy).toBeDisabled();
+  await expect(save).toBeEnabled();
+  await page.locator(".bg-swatch[title=\"White\"]").click();
+  await save.click();
+  await transparent.click();
+  await page.evaluate(() => window.finishCopy());
+  await expect(copy).toBeEnabled();
+  await expect(save).toBeEnabled();
+  expect(await page.evaluate(() => window.copyColor)).toEqual([0, 0, 0, 0]);
+  const corner = await page.evaluate(async () => {
+    const image = await createImageBitmap(window.saved[0].blob);
+    const context = document.createElement("canvas").getContext("2d");
+    context.drawImage(image, 0, 0);
+    image.close();
+    return [...context.getImageData(0, 0, 1, 1).data];
+  });
+  expect(corner).toEqual([255, 255, 255, 255]);
+  expect(await page.evaluate(() => window.colors.at(-1))).toEqual([0.98, 0.98, 0.98, 1]);
+});
+
+test("failed copies and exports restore the preview color, animation and controls", async ({ page }) => {
+  await openStudio(page);
+  await loadSkin(page);
+  await recordBackground(page);
+  await page.evaluate(() => {
+    window.__eidolon_renderer.captureFrame = async () => {
       throw new Error("capture failed");
     };
   });
@@ -88,6 +162,7 @@ test("failed copies and exports restore the preview color, animation and control
 });
 
 test("a rejected skin keeps the canvas and last successful skin through retries", async ({ page }) => {
+  await openStudio(page);
   await page.evaluate(() => {
     const read = FileReader.prototype.readAsArrayBuffer;
     FileReader.prototype.readAsArrayBuffer = function(file) {
@@ -136,6 +211,7 @@ test("a rejected skin keeps the canvas and last successful skin through retries"
 });
 
 test("changing a skin or cape preserves the other texture", async ({ page }) => {
+  await openStudio(page);
   const picker = page.locator("#file-input");
   const character = () =>
     page.evaluate(() => JSON.parse(window.__eidolon_renderer.toSceneSpec()).characters[0]);
@@ -157,6 +233,7 @@ test("changing a skin or cape preserves the other texture", async ({ page }) => 
 });
 
 test("pending image reads cannot undo clear or overwrite a newer panorama", async ({ page }) => {
+  await openStudio(page);
   const image = page.locator("#input-bg-image");
   const panorama = page.locator("#input-bg-panorama");
   const clear = page.locator("#btn-bg-clear");
