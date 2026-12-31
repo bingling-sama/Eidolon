@@ -776,51 +776,75 @@ test("a background reusing a character's internal key survives a re-skin", async
   expect(result.reloaded.characters[0].texture).not.toBe(result.reloaded.background.image.texture);
 });
 
-test("replacing, switching, clearing, and failing a background keeps the table consistent", async ({ page }) => {
+test("failed image and panorama decodes preserve the background without staging textures", async ({ page }) => {
   const result = await withRenderer(page, (args) => {
     const { renderer, skin } = window.__scene_test;
     const bg = new Uint8Array(args.background);
-    // A character keeps the scene non-empty so the round-trip loadScene passes validation.
+    const invalid = new Uint8Array([1, 2, 3, 4]);
     renderer.addCharacter(skin, "classic");
+    renderer.setBackgroundImage(bg);
+    const first = JSON.parse(renderer.toSceneSpec()).background;
 
-    const saved = () => JSON.parse(renderer.toSceneSpec());
-    const empty = saved();
-    // A released internal key must fail lookup, not just fail to load for some other reason.
+    const expectDecodeFailure = (kind, apply) => {
+      try {
+        apply();
+      } catch (error) {
+        if (error.name !== "EidolonError" || error.code !== "texture") throw error;
+        const retained = JSON.parse(renderer.toSceneSpec());
+        renderer.loadScene(retained);
+        return retained.background;
+      }
+      throw new Error(`Invalid ${kind} unexpectedly decoded`);
+    };
+    const afterImage = expectDecodeFailure("image", () => renderer.setBackgroundImage(invalid));
+    const afterPanorama = expectDecodeFailure("panorama", () => renderer.setPanorama(invalid));
+
+    renderer.setBackgroundImage(bg);
+    const next = JSON.parse(renderer.toSceneSpec()).background;
+    return { first, afterImage, afterPanorama, next };
+  });
+
+  expect(result.afterImage).toEqual(result.first);
+  expect(result.afterPanorama).toEqual(result.first);
+  // Both setters share the renderer's monotonic key sequence. Staging before decode
+  // would leave a gap even though the orphaned bytes never appear in toSceneSpec().
+  const [prefix, index] = result.first.image.texture.split(":");
+  expect(result.next.image.texture).toBe(`${prefix}:${Number(index) + 1}`);
+});
+
+test("replacing, switching and clearing backgrounds releases only internal textures", async ({ page }) => {
+  const result = await withRenderer(page, (args) => {
+    const { renderer, skin } = window.__scene_test;
+    const bg = new Uint8Array(args.background);
+    renderer.addCharacter(skin, "classic");
+    const empty = JSON.parse(renderer.toSceneSpec());
+
     const expectReleased = (spec, operation) => {
+      const key = spec.background.image?.texture ?? spec.background.panorama;
       try {
         renderer.loadScene(spec);
       } catch (error) {
-        if (error.code === "not_found") return;
-        throw error;
+        if (error.code !== "not_found" || !error.message.includes(`texture '${key}'`)) throw error;
+        // The character and the current background must still resolve after the failed lookup.
+        renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
+        return;
       }
-      throw new Error(`The old background is still available after ${operation}`);
+      throw new Error(`Background '${key}' is still available after ${operation}`);
     };
     renderer.setBackgroundImage(bg);
-    const first = saved();
-    let failures = 0;
-    for (const method of ["setBackgroundImage", "setPanorama"]) {
-      try {
-        renderer[method](new Uint8Array([1, 2, 3, 4]));
-      } catch {
-        failures++;
-      }
-    }
-    const retained = saved();
-    renderer.loadScene(retained);
-
+    const first = JSON.parse(renderer.toSceneSpec());
     renderer.setBackgroundImage(bg);
     expectReleased(first, "replacing the image");
-    const second = saved();
+    const second = JSON.parse(renderer.toSceneSpec());
     renderer.setPanorama(bg);
     expectReleased(second, "switching to a panorama");
-    const panorama = saved();
-    renderer.loadScene(panorama);
+    const panorama = JSON.parse(renderer.toSceneSpec());
     renderer.clearBackground();
     expectReleased(panorama, "clearing the panorama");
-    const cleared = saved().background;
+    const cleared = JSON.parse(renderer.toSceneSpec()).background;
 
     renderer.setBackgroundImage(bg);
-    const replaced = saved();
+    const replaced = JSON.parse(renderer.toSceneSpec());
     renderer.loadScene(empty);
     expectReleased(replaced, "loading another scene");
 
@@ -829,12 +853,10 @@ test("replacing, switching, clearing, and failing a background keeps the table c
     renderer.loadScene(registered);
     renderer.clearBackground();
     renderer.loadScene(registered);
-    return { failures, first, retained, panorama, cleared, reloaded: saved().background };
+    const reloaded = JSON.parse(renderer.toSceneSpec()).background;
+    return { panorama, cleared, reloaded };
   });
 
-  expect(result.failures).toBe(2);
-  expect(result.first.background.image).toBeTruthy();
-  expect(result.retained.background).toEqual(result.first.background);
   expect(result.panorama.background.panorama).toBeTruthy();
   expect(result.cleared).toBeNull();
   expect(result.reloaded.panorama).toBe("user-bg");
