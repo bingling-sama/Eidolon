@@ -58,21 +58,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
-
       # Tag runs can only restore caches from main, so reuse CI's rust-test cache
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/setup-rust
         with:
-          shared-key: workspace-test
-          save-if: false
+          cache-shared-key: workspace-test
+          cache-save-if: 'false'
 
-      - name: Install software graphics drivers
-        run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            libegl1 libegl-mesa0 libgbm1 libgl1 libglx-mesa0 libgl1-mesa-dri \
-            libosmesa6-dev libvulkan1 libvulkan-dev mesa-vulkan-drivers
+      - uses: ./.github/actions/install-graphics-drivers
 
       - name: Run workspace tests
         env:
@@ -109,7 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-rust
         with:
           targets: ${{ matrix.target }}
 
@@ -126,6 +118,12 @@ jobs:
             cargo build --release --target ${{ matrix.target }} -p eidolon-cli
           fi
         shell: bash
+
+      # Cross-compiled aarch64-unknown-linux-gnu binaries cannot run on this host
+      - name: Smoke test CLI (--help)
+        if: ${{ !matrix.use_cross }}
+        shell: bash
+        run: ./target/${{ matrix.target }}/release/${{ matrix.binary }} --help > /dev/null
 
       - name: Package archive (Unix)
         if: matrix.archive == 'tar.gz'
@@ -169,29 +167,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v6
+      - uses: ./.github/actions/setup-pnpm-node
         with:
-          version: 10
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
+          node-version: '22'
           registry-url: "https://registry.npmjs.org"
-          cache: pnpm
 
       - name: Upgrade npm for OIDC Trusted Publishing
         run: npm install -g npm@latest
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-rust
         with:
           targets: wasm32-unknown-unknown
-
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: wasm
-          save-if: false
-          workspaces: |
+          cache-shared-key: wasm
+          cache-save-if: 'false'
+          cache-workspaces: |
             .
             examples/wasm
 
@@ -242,14 +231,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
-
       # cargo publish compiles each crate to verify it; reuse CI's debug build cache
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/setup-rust
         with:
-          shared-key: workspace-test
-          save-if: false
+          cache-shared-key: workspace-test
+          cache-save-if: 'false'
 
       # May fail: the publish step then falls back to the CARGO_REGISTRY_TOKEN secret
       - name: Authenticate with crates.io (OIDC Trusted Publishing)
