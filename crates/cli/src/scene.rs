@@ -29,8 +29,7 @@ pub struct LoadedScene {
     pub scene: Scene,
     /// Joint angles that stay fixed while the characters are animated.
     pub posture_overrides: PostureOverrides,
-    /// The merged output size: the scene-config viewport with any `--width`/`--height` override.
-    /// Callers use this for validation, output intent, and rendering so framing and encoding agree.
+    /// The merged render size or the measured preview surface used for framing.
     pub viewport: (u32, u32),
 }
 
@@ -56,53 +55,55 @@ impl LoadedScene {
 
 /// Load the scene that `render` and `preview` show: a scene config, or a single skin.
 ///
-/// `output_size` is the requested viewport, used for validation and the aspect ratio of the
-/// initial auto-framing.
+/// Validate the requested viewport before using the measured window size for preview framing.
 pub fn load_scene(
     renderer: &Renderer,
     skin: Option<&str>,
     scene_config: Option<&Path>,
     args: &SceneArgs,
-    output_size: (u32, u32),
-    explicit_viewport: Option<(Option<u32>, Option<u32>)>,
+    viewport: &ViewportArgs,
+    window_size: Option<(u32, u32)>,
 ) -> Result<LoadedScene, EidolonError> {
     let mut overrides = SpecOverrides::default();
-    overrides.viewport =
-        explicit_viewport.map(|(width, height)| ViewportOverrides::new(width, height));
+    overrides.viewport = viewport
+        .explicit()
+        .map(|(width, height)| ViewportOverrides::new(width, height));
     overrides.camera = camera_overrides_from_args(args);
     overrides.background = background_spec_from_args(args);
 
-    if let Some(config_path) = scene_config {
-        let base_dir = config_path.parent().unwrap_or_else(|| Path::new("."));
-        // Character flags are rejected by clap when combined with `--scene-config`, so the
-        // character override stays empty and the config's characters are kept as-is.
-        let spec = load_scene_spec(config_path)?.with_overrides(overrides);
-        spec.validate()?;
-        let viewport = (spec.viewport.width, spec.viewport.height);
-        let scene = eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(base_dir))?;
-        Ok(LoadedScene {
-            scene,
-            posture_overrides: PostureOverrides::default(),
-            viewport,
-        })
+    let (spec, base_dir, posture_overrides) = if let Some(path) = scene_config {
+        // Character flags are rejected by clap when combined with `--scene-config`.
+        (
+            load_scene_spec(path)?,
+            path.parent().unwrap_or_else(|| Path::new(".")),
+            PostureOverrides::default(),
+        )
     } else if let Some(skin) = skin {
         overrides.character = character_overrides_from_args(args);
-        let spec = SceneSpec::single_skin(skin, Viewport::new(output_size.0, output_size.1))
-            .with_overrides(overrides);
-        spec.validate()?;
-        let viewport = (spec.viewport.width, spec.viewport.height);
-        let scene =
-            eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(Path::new(".")))?;
-        Ok(LoadedScene {
-            scene,
-            posture_overrides: PostureOverrides::from(args),
-            viewport,
-        })
+        (
+            SceneSpec::single_skin(skin, Viewport::default()),
+            Path::new("."),
+            PostureOverrides::from(args),
+        )
     } else {
-        Err(EidolonError::invalid_value(
+        return Err(EidolonError::invalid_value(
             "skin path or --scene-config must be provided",
-        ))
+        ));
+    };
+
+    let mut spec = spec.with_overrides(overrides);
+    spec.validate()?;
+    if let Some((width, height)) = window_size {
+        // Window managers can adjust the requested size. Use the surface aspect ratio before
+        // build_scene applies the user's explicit camera fields on top of auto-framing.
+        spec.viewport = Viewport::new(width, height);
     }
+    let scene = eidolon_core::spec::build_scene(&spec, renderer, &FileResolver::new(base_dir))?;
+    Ok(LoadedScene {
+        scene,
+        posture_overrides,
+        viewport: (spec.viewport.width, spec.viewport.height),
+    })
 }
 
 /// The window size `preview` should request before creating a window: the scene-config viewport

@@ -217,6 +217,12 @@ eidolon preview [OPTIONS] <SKIN>
 
 Accepts the same scene, camera, posture, and viewport options as `render`, plus all power-user overrides. No output path or format argument. The selected posture is shown at its representative frame with playback paused; `Space` starts the matching animation from that same frame. In a scene, every character plays the action configured as its `posture`.
 
+With `--scene-config`, the initial window size comes from the scene's `viewport`. A single skin
+defaults to 800×600. Each of `--width` and `--height` overrides only its own dimension. For example,
+`--width 400` requests a 400×200 window for a 300×200 scene. The merged request follows the scene
+limit of 1 to 8192 pixels per dimension. If the window manager adjusts the size, the camera uses
+the actual window dimensions in physical pixels for initial auto-framing.
+
 In the preview window, drag with the left mouse button to rotate, drag with the right mouse button (or Shift + left drag) to pan, and use the mouse wheel to zoom.
 All characters share one clock: `Space` plays or pauses it, Left/Right seek by one nominal 30fps
 frame, and `-`/`+` adjust its speed. Playback stops when no character has anything left to play, and

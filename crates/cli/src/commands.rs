@@ -63,7 +63,6 @@ pub fn run_render(
         AnimationFormat::from_path(&output_path)?;
     }
 
-    let size = viewport.size();
     info!("Minecraft skin renderer");
 
     info!("Creating renderer...");
@@ -76,13 +75,13 @@ pub fn run_render(
         skin.as_deref(),
         scene_config.as_deref(),
         &scene,
-        size,
-        viewport.explicit(),
+        &viewport,
+        None,
     )?;
     info!("Scene loaded with {} characters", loaded.scene.len());
 
     // The merged viewport (scene-config size with any single-sided --width/--height override) is
-    // the authoritative output size; `viewport.size()` above only supplied the default/skin case.
+    // the authoritative output size.
     let size = loaded.viewport;
     info!("Output: {} ({}x{})", output, size.0, size.1);
 
@@ -124,7 +123,7 @@ pub fn run_preview(
         scene_config,
         scene,
         initial_size,
-        viewport.explicit(),
+        viewport,
         transparent,
     );
     event_loop
