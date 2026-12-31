@@ -632,29 +632,45 @@ test("mixed explicit and omitted ids never produce duplicate exported ids", asyn
       position: [0, 0, 0],
       rotation: [0, 0, 0],
     });
-    const roundtrip = (characters, append = false) => {
+    const load = (characters) =>
       renderer.loadScene({ viewport: { width: 200, height: 150 }, characters });
-      if (append) renderer.addCharacter(skin, "classic");
-      const ids = [];
-      for (let i = 0; i < 2; i++) {
-        renderer.loadScene(JSON.parse(renderer.toSceneSpec()));
-        ids.push(JSON.parse(renderer.toSceneSpec()).characters.map((c) => c.id ?? null));
-      }
-      return ids;
+    const snapshot = () => {
+      const spec = JSON.parse(renderer.toSceneSpec());
+      const count = renderer.getCharacterCount();
+      return { spec, state: { count, ids: spec.characters.map((c) => c.id) } };
+    };
+    const trackTwoReloads = () => {
+      const initial = snapshot();
+      renderer.loadScene(initial.spec);
+      const first = snapshot();
+      renderer.loadScene(first.spec);
+      const second = snapshot();
+      return {
+        initial: initial.state,
+        afterFirstReload: first.state,
+        afterSecondReload: second.state,
+      };
     };
 
-    // First explicit "1", second omitted: export must not emit two "1".
-    const explicitFirst = roundtrip([character("1"), character(undefined)]);
-    // First omitted, second explicit "0".
-    const explicitLast = roundtrip([character(undefined), character("0")]);
-    // Load an explicit "1", then addCharacter appends a fresh (omitted) id.
-    const appended = roundtrip([character("1")], true);
+    load([character("1"), character()]);
+    const explicitFirst = trackTwoReloads();
+    load([character(), character("0")]);
+    const explicitLast = trackTwoReloads();
+    load([character("1")]);
+    renderer.addCharacter(skin, "classic");
+    const appended = trackTwoReloads();
     return { explicitFirst, explicitLast, appended };
   });
 
-  expect(result.explicitFirst).toEqual([["1", null], ["1", null]]);
-  expect(result.explicitLast).toEqual([[null, "0"], [null, "0"]]);
-  expect(result.appended).toEqual(result.explicitFirst);
+  const expectStable = (history, ids) => {
+    const expected = { count: ids.length, ids };
+    expect(history.initial).toEqual(expected);
+    expect(history.afterFirstReload).toEqual(expected);
+    expect(history.afterSecondReload).toEqual(expected);
+  };
+  expectStable(result.explicitFirst, ["1", null]);
+  expectStable(result.explicitLast, [null, "0"]);
+  expectStable(result.appended, ["1", null]);
 });
 
 test("setCamera rejects an out-of-range zoom and keeps the previous camera", async ({ page }) => {
