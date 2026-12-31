@@ -23,7 +23,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -75,6 +74,9 @@ jobs:
     name: Build, Scan & Publish Server Docker Image (GHCR)
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
 
@@ -113,7 +115,7 @@ jobs:
           cache-to: type=gha,scope=eidolon-server,mode=max
 
       - name: Scan image for vulnerabilities (blocking)
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: eidolon-server:ci

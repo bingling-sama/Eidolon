@@ -37,12 +37,15 @@ jobs:
           filters: |
             rust:
               - 'crates/**'
-              - 'examples/**'
+              - 'examples/rust/**'
+              - 'examples/server/**'
+              - 'resources/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
             wasm:
-              - 'crates/**'
+              - 'crates/wasm/**'
+              - 'crates/core/**'
               - 'examples/wasm/**'
               - 'resources/**'
               - 'package.json'
@@ -177,6 +180,16 @@ jobs:
     needs: changes
     if: always() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'))
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: serde
+            features: "serde"
+          - name: webgl
+            features: "webgl"
+          - name: serde-webgl
+            features: "serde,webgl"
     steps:
       - uses: actions/checkout@v7
 
@@ -189,14 +202,8 @@ jobs:
       - name: Check no-default-features
         run: cargo check --locked -p eidolon-core --no-default-features
 
-      - name: Check serde feature
-        run: cargo check --locked -p eidolon-core --features serde
-
-      - name: Check webgl feature
-        run: cargo check --locked -p eidolon-core --features webgl
-
-      - name: Check serde + webgl features
-        run: cargo check --locked -p eidolon-core --features serde,webgl
+      - name: Check features (${{ matrix.name }})
+        run: cargo check --locked -p eidolon-core --features ${{ matrix.features }}
 
   rust-test-macos:
     name: Rust Tests (macOS, soft gate)

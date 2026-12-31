@@ -55,6 +55,12 @@ jobs:
         env:
           BASE_URL: /Eidolon/
 
+      - name: Install Playwright Chromium with dependencies
+        run: pnpm --dir examples/wasm exec playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        run: pnpm --dir examples/wasm run test:e2e
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
