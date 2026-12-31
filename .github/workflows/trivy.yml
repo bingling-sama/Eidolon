@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Blocking scan for pull requests that touch a lockfile. Runs on pull_request
   # and manual dispatch, but never on the scheduled advisory run.
