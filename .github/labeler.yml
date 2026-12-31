@@ -5,6 +5,7 @@ rust:
   - changed-files:
       - any-glob-to-any-file:
           - "crates/**"
+          - "examples/**"
           - "Cargo.toml"
           - "Cargo.lock"
 
